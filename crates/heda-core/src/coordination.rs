@@ -4,7 +4,8 @@
 //! available fault current") and requires it of every overcurrent device of these
 //! systems "with all supply-side overcurrent protective devices":
 //!
-//! - emergency systems, 7.0.6.3;
+//! - emergency systems, 7.0.6.3; and a device common to an emergency system and other
+//!   loads with the next downstream device of those loads, 7.0.2.1(B)(5)(b)(ii);
 //! - legally required standby systems, 7.1.4.3;
 //! - critical operations power systems, 7.8.4.5;
 //! - critical operations data systems, 6.45.1.27.
@@ -127,6 +128,23 @@ pub fn coordination(
     let mut pairs = Vec::new();
     for node in graph.preorder(root) {
         let Some(system) = system_of(graph, node) else {
+            // 7.0.2.1(B)(5)(b)(ii): the device common to an emergency system and other loads
+            // is selectively coordinated with the next downstream device of those loads.
+            // One in a listed system already pairs with it below.
+            let common =
+                parent(graph, node).filter(|p| p.node_type == "panel" && feeds_emergency(graph, p));
+            if let Some(panel) = common.filter(|_| !feeds_emergency(graph, node)) {
+                let upstream = device(graph, panel, rows);
+                let downstream = device(graph, node, rows);
+                pairs.push(Pair {
+                    system: System::Emergency,
+                    section: "7.0.2.1(B)(5)(b)(ii)",
+                    status: status(node, &upstream, &downstream, false),
+                    upstream,
+                    downstream,
+                    available_fault_current: fault_at.get(node.id.as_str()).copied(),
+                });
+            }
             continue;
         };
         let downstream = device(graph, node, rows);
@@ -134,23 +152,8 @@ pub fn coordination(
         let mut fed = node;
         while let Some(panel) = parent(graph, fed).filter(|p| p.node_type == "panel") {
             let upstream = device(graph, panel, rows);
-            let status = if system.series_exception() && in_series(graph, panel, node) {
-                Status::Exempt
-            } else if downstream.at >= upstream.at {
-                Status::NotSelective
-            } else {
-                match node
-                    .coordination_reference
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|r| !r.is_empty())
-                {
-                    Some(reference) => Status::Documented {
-                        reference: reference.to_string(),
-                    },
-                    None => Status::NeedsDocumentation,
-                }
-            };
+            let exempt = system.series_exception() && in_series(graph, panel, node);
+            let status = status(node, &upstream, &downstream, exempt);
             pairs.push(Pair {
                 system,
                 section: system.section(),
@@ -163,6 +166,37 @@ pub fn coordination(
         }
     }
     pairs
+}
+
+/// The Exception when `exempt`; else not selective when `downstream` is rated at or above
+/// `upstream`; else `node`'s documented selection, or none yet.
+fn status(node: &Node, upstream: &Device, downstream: &Device, exempt: bool) -> Status {
+    if exempt {
+        Status::Exempt
+    } else if downstream.at >= upstream.at {
+        Status::NotSelective
+    } else {
+        match node
+            .coordination_reference
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+        {
+            Some(reference) => Status::Documented {
+                reference: reference.to_string(),
+            },
+            None => Status::NeedsDocumentation,
+        }
+    }
+}
+
+/// Whether `node` is, or feeds, a panel marked as an emergency system.
+fn feeds_emergency(graph: &Graph, node: &Node) -> bool {
+    let is_emergency = |n: &Node| {
+        System::of(n.panel_data.as_ref().and_then(|p| p.system.as_deref()))
+            == Some(System::Emergency)
+    };
+    is_emergency(node) || graph.preorder(node).into_iter().any(is_emergency)
 }
 
 fn parent<'g>(graph: &'g Graph, node: &Node) -> Option<&'g Node> {

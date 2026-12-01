@@ -1737,7 +1737,9 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 			['EP', 'Light 1', '7.0.6.3'],
 			['MDP', 'Light 1', '7.0.6.3'],
 			['EP', 'Light 2', '7.0.6.3'],
-			['MDP', 'Light 2', '7.0.6.3']
+			['MDP', 'Light 2', '7.0.6.3'],
+			// MDP is common to EP and the normal LP: 7.0.2.1(B)(5)(b)(ii).
+			['MDP', 'LP', '7.0.2.1(B)(5)(b)(ii)']
 		]);
 		expect(study.every((p) => p.status.kind === 'needs_documentation')).toBe(true);
 
