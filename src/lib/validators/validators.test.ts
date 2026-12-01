@@ -479,6 +479,20 @@ describe('validators', () => {
 				percent_voltage_drop: 0.0043
 			}).success
 		).toBe(true);
+		expect(
+			v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, {
+				from_node_name: 'LP-1',
+				to_node_name: 'Motor',
+				z: 1.1,
+				length: 61,
+				actual_z: 0.22,
+				voltage_per_segment: 8.325,
+				voltage_at_end_circuit: 9.753,
+				voltage_at_receiving_end: 220.247,
+				percent_voltage_drop: 4.2404,
+				notes: ['Branch circuit drop over 3 % (2.10.2.2(A) FPN No. 4)']
+			}).success
+		).toBe(true);
 	});
 
 	it('describes files, recent projects, presets and export helpers', () => {

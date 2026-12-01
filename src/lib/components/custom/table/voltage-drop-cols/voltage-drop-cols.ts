@@ -110,6 +110,12 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 		accessorKey: 'percent_voltage_drop',
 		cell: (info) => dashIfNone(info.getValue())
 	},
+	{
+		// 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2: recommendations, shown as notes.
+		header: 'NOTES',
+		accessorKey: 'notes',
+		cell: (info) => info.getValue<string[] | undefined>()?.join('; ') ?? ''
+	},
 
 	{
 		header: 'Actions',

@@ -342,6 +342,36 @@ fn d15_by_the_default_method_uses_note_2s_effective_z() {
 }
 
 #[test]
+fn notes_drops_over_the_3_and_5_percent_the_fpns_recommend() {
+    // PEC 2017 2.10.2.2(A) FPN No. 4 (PDF p. 65) and 2.15.1.2(A)(1) FPN No. 2 (PDF p. 74):
+    // no more than 3 % on a branch circuit or feeder, 5 % on both to the farthest outlet.
+    let notes = |session: &mut Session, id: &str| {
+        let drops = session.voltage_drops();
+        drops.iter().find(|d| d.id == id).unwrap().notes.clone()
+    };
+    // D15 as printed: 0.62 % + 1.81 % = 2.43 %, nothing to note.
+    let mut session = d15(json!({}), json!({}));
+    assert!(notes(&mut session, "P").is_empty());
+    assert!(notes(&mut session, "M").is_empty());
+    // The motor run doubled to 61 m: 8.325 V / 230 = 3.62 % on the branch, 4.24 % in all.
+    let mut session = d15(json!({}), json!({ "length": 61 }));
+    assert_eq!(
+        notes(&mut session, "M"),
+        ["Branch circuit drop over 3 % (2.10.2.2(A) FPN No. 4)"]
+    );
+    // The feeder at 91.2 m: 8.568 V = 3.73 %; at the motor 3.73 % + 1.81 % = 5.53 %.
+    let mut session = d15(json!({ "length": 91.2 }), json!({}));
+    assert_eq!(
+        notes(&mut session, "P"),
+        ["Feeder drop over 3 % (2.15.1.2(A)(1) FPN No. 2)"]
+    );
+    assert_eq!(
+        notes(&mut session, "M"),
+        ["Total drop over 5 % (2.10.2.2(A) FPN No. 4)"]
+    );
+}
+
+#[test]
 fn the_at_as_current_switch_drives_the_drop_it_shows() {
     // D15's 20 A motor with the switch on: Table 4.30.4.2 gives 250 % × 20 = 50 A, a
     // standard rating (Table 2.40.1.6(A)). The row shows 50 A, so D15 Eq. (1) runs on
