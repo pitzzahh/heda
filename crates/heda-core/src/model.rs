@@ -113,6 +113,9 @@ pub struct PanelData {
     /// where the PEC requires selective coordination; none for a normal panel.
     #[serde(default)]
     pub system: Option<String>,
+    /// Whether the feeder runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
+    #[serde(default, deserialize_with = "boolean")]
+    pub near_roof: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -152,6 +155,9 @@ pub struct LoadData {
     /// (`tables::GENERAL_LIGHTING_UNIT_LOADS`).
     #[serde(default)]
     pub occupancy: Option<String>,
+    /// Whether the circuit runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
+    #[serde(default, deserialize_with = "boolean")]
+    pub near_roof: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -68,6 +68,7 @@
 	} from '#lib/utils/computations/index.js';
 	import {
 		AmbientTempField,
+		NearRoofField,
 		NumberField,
 		TerminalTempField
 	} from '#lib/components/custom/fields/index.js';
@@ -133,6 +134,7 @@
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
 			motor_type: node_to_edit.load_data.motor_type,
+			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
 			length: node_to_edit.length
 		};
@@ -293,6 +295,7 @@
 			hint="Standard (PEC 2017 1.10.1.14(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
+		<NearRoofField {form} />
 	</div>
 
 	{#if !load_type}

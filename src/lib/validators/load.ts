@@ -12,6 +12,7 @@ import {
 	CONTINUOUS_FIELD,
 	LENGTH_FIELD,
 	LOAD_DESCRIPTION_FIELD,
+	NEAR_ROOF_FIELD,
 	QUANTITY_FIELD,
 	TERMINAL_TEMPERATURE_FIELD
 } from './shared.js';
@@ -70,6 +71,7 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 		circuit_number: CIRCUIT_NUMBER_FIELD,
 		terminal_temperature: TERMINAL_TEMPERATURE_FIELD,
 		ambient_temperature: AMBIENT_TEMPERATURE_FIELD,
+		near_roof: NEAR_ROOF_FIELD,
 		length: LENGTH_FIELD,
 		quantity: QUANTITY_FIELD,
 		load_description: LOAD_DESCRIPTION_FIELD,

@@ -202,8 +202,10 @@ pub fn load_row<'g>(
     let (voltage, phase) = voltage_and_phase(node, supply);
     let label = phases::label(&phase);
     let load_type = node.load_type();
-    let ambient_temp =
-        num::positive(node.load_data.as_ref().and_then(|d| d.ambient_temperature)).unwrap_or(30.0);
+    let ambient_temp = sizing::rooftop_ambient(
+        num::positive(node.load_data.as_ref().and_then(|d| d.ambient_temperature)).unwrap_or(30.0),
+        node.load_data.as_ref().and_then(|d| d.near_roof),
+    );
     let (va, current) = own_load(node, supply);
     let min_poles = phases::min_poles(node, phases::supply_phase_of(graph.root()));
     // Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
@@ -286,7 +288,10 @@ pub fn load_row<'g>(
         let service_at = trip.max(service_minimum);
         let main_at = num::positive(node.overrided_at).unwrap_or(service_at);
         let main_current = num::round(totals.current, 2);
-        let ambient_temp = num::positive(panel_data.ambient_temperature).unwrap_or(30.0);
+        let ambient_temp = sizing::rooftop_ambient(
+            num::positive(panel_data.ambient_temperature).unwrap_or(30.0),
+            panel_data.near_roof,
+        );
         let main_sizing = if motors {
             // The service conductors carry at least the 2.30.6.10 minimum, whatever the
             // motor breaker: PEC 2017 2.30.4.3(B) for the (A)–(D) minimums; heda holds the

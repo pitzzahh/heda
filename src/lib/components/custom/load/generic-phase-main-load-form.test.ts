@@ -94,7 +94,8 @@ describe('GenericPhaseMainLoadForm', () => {
 			element.textContent?.includes(DEFAULT_LOADS[0].description)
 		);
 		expect(selected_trigger?.textContent).toContain(DEFAULT_LOADS[0].description);
-		const continuous_box = document.querySelector('[role="checkbox"]');
+		// The continuous box is the last one, after the rooftop box (3.10.2.6(B)(3)(c)).
+		const continuous_box = [...document.querySelectorAll('[role="checkbox"]')].at(-1);
 		expect(continuous_box?.getAttribute('aria-checked')).toBe(String(DEFAULT_LOADS[0].continuous));
 		unmount(component);
 	});
@@ -114,7 +115,8 @@ describe('GenericPhaseMainLoadForm', () => {
 		flushSync();
 
 		expect(document.body.textContent).toContain('Bathroom, 2.10.1.11(C)(3)');
-		const continuous_box = document.querySelector('[role="checkbox"]');
+		// The continuous box is the last one, after the rooftop box (3.10.2.6(B)(3)(c)).
+		const continuous_box = [...document.querySelectorAll('[role="checkbox"]')].at(-1);
 		expect(continuous_box?.hasAttribute('disabled')).toBe(false);
 		unmount(component);
 	});

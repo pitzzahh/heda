@@ -26,6 +26,7 @@ import { SOLAR_PV_SCHEMA } from './solar.js';
 import {
 	CIRCUIT_PHASE_FIELD,
 	LINE_CURRENT_SCHEMA,
+	NEAR_ROOF_FIELD,
 	PAIR_VA_SCHEMA,
 	PHASE_ASSIGNMENT_FIELD,
 	PHASE_VA_SCHEMA
@@ -102,6 +103,10 @@ describe('validators', () => {
 		expect(
 			v.safeParse(NODE_DOC_SCHEMA, { id: 'n1', node_type: 'root', child_ids: [] }).success
 		).toBe(true);
+		// PEC 2017 3.10.2.6(B)(3)(c): the rooftop box is an optional flag.
+		expect(v.safeParse(NEAR_ROOF_FIELD, true).success).toBe(true);
+		expect(v.safeParse(NEAR_ROOF_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(NEAR_ROOF_FIELD, 'yes').success).toBe(false);
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit Wattage').success).toBe(true);
 		// PEC 2017 2.20.2.5(D), (I): luminaires and receptacles are calculated in VA.
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit VA').success).toBe(true);

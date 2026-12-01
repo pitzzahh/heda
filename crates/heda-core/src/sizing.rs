@@ -94,6 +94,17 @@ impl Serialize for Egc {
     }
 }
 
+/// The ambient a raceway or cable is corrected for: PEC 2017 3.10.2.6(B)(3)(c) adds 33 °C
+/// in direct sunlight less than 23 mm above a roof. Its exception exempts XHHW-2, which
+/// heda's conductor insulations do not include; the solar dc wiring leaves the box off for it.
+pub fn rooftop_ambient(ambient: f64, near_roof: Option<bool>) -> f64 {
+    if near_roof == Some(true) {
+        ambient + 33.0
+    } else {
+        ambient
+    }
+}
+
 /// Volt-amperes of a load. Common loads are quantity × unit VA; three-phase motors
 /// are 1.732 × line voltage × full-load current (PEC 2017 App. D Ex. D6 6.3, at
 /// 400 V on wye and 230 V on delta); other types (single-phase motors) are

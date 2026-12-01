@@ -4,6 +4,7 @@ import {
 	AMBIENT_TEMPERATURE_FIELD,
 	CIRCUIT_NUMBER_FIELD,
 	LENGTH_FIELD,
+	NEAR_ROOF_FIELD,
 	PHASE_FIELD,
 	TERMINAL_TEMPERATURE_FIELD
 } from './shared.js';
@@ -15,6 +16,7 @@ export const GENERIC_PHASE_PANEL_SCHEMA = v.object({
 	),
 	circuit_number: CIRCUIT_NUMBER_FIELD,
 	ambient_temperature: AMBIENT_TEMPERATURE_FIELD,
+	near_roof: NEAR_ROOF_FIELD,
 	length: LENGTH_FIELD,
 	terminal_temperature: TERMINAL_TEMPERATURE_FIELD,
 	type: v.optional(

@@ -265,16 +265,11 @@ pub fn source_protection(
     }
 }
 
-/// The ambient the dc wiring is corrected for: the outdoor temperature, plus 33 °C for a
-/// raceway or cable in sunlight less than 23 mm above the roof (3.10.2.6(B)(3)(c)). Its
-/// exception exempts XHHW-2, so the near-roof box is left off for XHHW-2 wiring.
+/// The ambient the dc wiring is corrected for: the outdoor temperature, plus the rooftop
+/// adder (`sizing::rooftop_ambient`, 3.10.2.6(B)(3)(c)).
 pub fn dc_ambient(pv: &SolarPv) -> Option<f64> {
-    let adder = if pv.near_roof == Some(true) {
-        33.0
-    } else {
-        0.0
-    };
-    pv.dc_ambient.map(|ambient| ambient + adder)
+    pv.dc_ambient
+        .map(|ambient| crate::sizing::rooftop_ambient(ambient, pv.near_roof))
 }
 
 /// The panel the inverter output connects to: none on the supply side (7.5.1.12(A)),
