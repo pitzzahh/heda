@@ -35,6 +35,8 @@ const COMPUTED_CIRCUIT_ENTRIES = {
 	ampacity: v.optional(v.number()),
 	/** A motor's largest overload relay rating, from its nameplate current (PEC 2017 4.30.3.2(A)(1)); absent without one. */
 	overload: v.optional(v.number()),
+	/** Why the engineer's conductor breaks a PEC rule (e.g. 3.10.2.1(H)(1) parallel sets under 50 mm²); absent when it does not. */
+	conductor_warning: v.optional(v.string()),
 	/** On a three-phase supply: the VA it puts on each phase (or line pair) in label order, null where none (heda's split; the PEC sets none). */
 	phase_loads: v.optional(
 		v.tuple([v.nullable(v.number()), v.nullable(v.number()), v.nullable(v.number())])

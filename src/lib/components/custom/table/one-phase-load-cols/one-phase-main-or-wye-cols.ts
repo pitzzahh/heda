@@ -47,7 +47,7 @@ export function onePhaseMainOrWyeCols(
 									'No conductor in PEC 2017 Table 3.10.2.6(B)(16) meets this circuit at its ambient and insulation: add conductor sets or change the insulation'
 							});
 						}
-						return info.getValue();
+						return conductorWarning(data) ?? info.getValue();
 					},
 					footer: () => {
 						if (current_node.conductor_size === -1) {
@@ -58,7 +58,7 @@ export function onePhaseMainOrWyeCols(
 							});
 						}
 
-						return current_node.conductor_size;
+						return conductorWarning(current_node) ?? current_node.conductor_size;
 					}
 				},
 				{
@@ -85,4 +85,15 @@ export function onePhaseMainOrWyeCols(
 		},
 		...createRightMostBaseColumns<PhaseLoadSchedule>(current_node, overload)
 	];
+}
+
+/** The engine's flag on an overridden conductor, shown on its size. */
+function conductorWarning(row: PhaseLoadSchedule) {
+	return (
+		row.conductor_warning &&
+		renderComponent(ErrorCell, {
+			trigger_value: String(row.conductor_size),
+			tooltip_content: row.conductor_warning
+		})
+	);
 }

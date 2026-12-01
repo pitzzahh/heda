@@ -354,7 +354,7 @@ describe('db', () => {
 					length: 5,
 					conductor_sets: 2,
 					conductor_qty: 2,
-					overrided_at: 200,
+					overrided_at: 250,
 					panel_data: {
 						name: 'LP-F',
 						ambient_temperature: 30,
@@ -365,9 +365,10 @@ describe('db', () => {
 			]
 		});
 		await settled();
-		// 200 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 100 A a set;
-		// 30 mm² THHN is 115 A × 0.8 = 92 A, 38 mm² 104 A (and 115 A at its 75 °C terminations).
-		expect(getNodeById('f')?.conductor_size).toBe(38);
+		// 250 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 125 A a set (sets
+		// in parallel are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A,
+		// 60 mm² 136 A (and 155 A at its 75 °C terminations).
+		expect(getNodeById('f')?.conductor_size).toBe(60);
 	});
 
 	it('rates branch breakers by duty and dwelling circuit (PEC 2017 2.10.2.3(A), 2.10.1.11(C))', async () => {

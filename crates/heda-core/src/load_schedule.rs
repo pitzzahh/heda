@@ -43,6 +43,10 @@ pub struct LoadRow {
     /// nameplate current is given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload: Option<f64>,
+    /// Why the circuit's conductor breaks a PEC rule, when the engineer's override does
+    /// (computed sizes never do).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conductor_warning: Option<String>,
     /// What the circuit adds to its panel's feeder load.
     #[serde(skip)]
     pub feeder: FeederShare,
@@ -138,6 +142,11 @@ fn conduit(node: &Node, conductor_size: f64) -> Conduit {
             Rating::of(node.conductor_insulation.as_deref()),
         ),
     }
+}
+
+/// Why the circuit's conductor of `size` breaks a PEC rule, else `None`.
+fn conductor_warning(node: &Node, size: f64) -> Option<String> {
+    sizing::parallel_error(count(node.conductor_sets), size)
 }
 
 /// The engineer's EGC, else Table 2.50.6.13's for `at`, grown by 2.50.6.13(B) when the
@@ -252,6 +261,7 @@ pub fn load_row<'g>(
             ampacity: sizing::allowable_ampacity(main_conductor_size, main_sizing),
             phase_loads: None,
             overload: None,
+            conductor_warning: conductor_warning(node, main_conductor_size),
             feeder: feeder.share.on(label),
         }
     } else {
@@ -288,6 +298,7 @@ pub fn load_row<'g>(
                     ))
                 })
                 .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false))),
+            conductor_warning: conductor_warning(node, conductor_size),
             feeder: if sizing::is_motor(load_type) {
                 FeederShare {
                     va,
@@ -531,6 +542,7 @@ mod tests {
             ampacity: None,
             phase_loads: None,
             overload: None,
+            conductor_warning: None,
             feeder: FeederShare::default(),
         }
     }

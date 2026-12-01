@@ -252,17 +252,29 @@ pub struct ConductorInput<'a> {
     pub rating: Rating,
 }
 
+/// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
+/// (Exception No. 1, control and instrument circuits, is not a circuit heda sizes).
+pub const MIN_PARALLEL_SIZE: f64 = 50.0;
+
+/// Why `size` cannot be the conductor of `sets` sets in parallel (3.10.2.1(H)(1)), else `None`.
+pub fn parallel_error(sets: f64, size: f64) -> Option<String> {
+    (sets > 1.0 && size > 0.0 && size < MIN_PARALLEL_SIZE).then(|| {
+        format!("Conductors in parallel must be {MIN_PARALLEL_SIZE} mm² or larger (PEC 2017 3.10.2.1(H)(1)): use one set or a larger size")
+    })
+}
+
 /// The smallest conductor (mm²) of PEC 2017 Table 3.10.2.6(B)(16) that meets both checks
 /// of App. D Ex. D21, the terminations and the conditions of use, for the current each set
 /// carries; -1 when none does (more sets are needed, or the insulation cannot take the
 /// ambient). The table starts at 2.0 mm², the smallest conductor PEC 2017 Table 3.10.3.3(A)
-/// allows, which 4.30.2.2(G) also sets for motors.
+/// allows, which 4.30.2.2(G) also sets for motors; sets in parallel start at 50 mm².
 pub fn conductor_size(input: ConductorInput) -> f64 {
     let required = required_ampacity(input) / input.sets;
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
     let size = COPPER_AMPACITIES
         .iter()
         .map(|(size, _)| *size)
+        .filter(|size| parallel_error(input.sets, *size).is_none())
         .find(|size| {
             termination_ampacity(*size, input.rating, input.at) >= required
                 && corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment)

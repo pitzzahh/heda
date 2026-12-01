@@ -272,12 +272,13 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn parallel_sets_in_one_raceway_are_adjusted() {
-        // 2 sets × 2 wires = 4 conductors, 80 %: 100 A a set; 30 mm² is 115 A × 0.8 = 92 A.
+        // 2 sets × 2 wires = 4 conductors, 80 %: 100 A a set; 30 mm² is 115 A × 0.8 = 92 A,
+        // 38 mm² would carry it, but 3.10.2.1(H)(1) parallels only 50 mm² and larger.
         let two_wire = ConductorInput {
             sets: 2.0,
             ..panel(200.0)
         };
-        assert_eq!(conductor_size(two_wire), 38.0);
+        assert_eq!(conductor_size(two_wire), 50.0);
         // 2 sets of a wye feeder = 6 conductors, 80 %: 125 A a set; 50 mm² is 120 A.
         let wye = ConductorInput {
             sets: 2.0,
@@ -292,6 +293,19 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
             ..panel(450.0)
         };
         assert_eq!(conductor_size(three_wire), 100.0);
+    }
+
+    /// PEC 2017 3.10.2.1(H)(1): conductors in parallel only in sizes 50 mm² and larger.
+    #[test]
+    fn parallel_sets_are_50_mm2_or_larger_per_3_10_2_1_h_1() {
+        // 2 sets for 20 A: 2.0 mm² would carry 10 A a set; parallel, 50 mm² at the least.
+        let small = ConductorInput {
+            sets: 2.0,
+            ..panel(20.0)
+        };
+        assert_eq!(conductor_size(small), 50.0);
+        // One set has no such floor: 3.5 mm² terminates at 20 A (60 °C).
+        assert_eq!(conductor_size(panel(20.0)), 3.5);
     }
 
     #[test]
@@ -488,5 +502,39 @@ mod egc_increased_pec_2017_2_50_6_13_b {
         // EGC larger than the circuit conductors: 60 mm².
         assert_eq!(egc_increased(14.0, 100.0, 22.0), 80.0);
         assert_eq!(egc_increased(30.0, 60.0, 22.0), 60.0);
+    }
+}
+
+/// PEC 2017 3.10.2.1(H)(1): an engineer's conductor below 50 mm² on more than one set is
+/// not permitted in parallel, so the row says so (the size stays as set).
+mod parallel_override_pec_2017_3_10_2_1_h_1 {
+    use heda_core::session::Session;
+    use serde_json::{json, Value};
+
+    fn warning(sets: u32, overridden: f64) -> Option<String> {
+        let tree: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": sets, "conductor_qty": 2,
+                "overrided_conductor_size": overridden,
+                "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } }),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), tree).unwrap();
+        let row = &all.rows["L"];
+        assert_eq!(row.conductor_size, overridden);
+        row.conductor_warning.clone()
+    }
+
+    #[test]
+    fn two_sets_of_38_mm2_are_flagged() {
+        assert!(warning(2, 38.0).is_some_and(|w| w.contains("3.10.2.1(H)(1)")));
+    }
+
+    #[test]
+    fn two_sets_of_50_mm2_or_one_set_of_38_mm2_are_not() {
+        assert_eq!(warning(2, 50.0), None);
+        assert_eq!(warning(1, 38.0), None);
     }
 }
