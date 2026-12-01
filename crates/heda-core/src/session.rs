@@ -484,6 +484,7 @@ impl Session {
         let root_id = self.graph.root().ok_or("no project is open")?.id.clone();
         let riser = self.riser(&root_id).unwrap_or_default();
         let voltage_drops = self.voltage_drops();
+        let coordination = self.coordination();
         let mut short_circuits = self.short_circuits();
         // Without a utility and transformer there is nothing to compute; no sheet of dashes.
         if short_circuits
@@ -543,6 +544,7 @@ impl Session {
             rows: &mut self.load_rows,
             voltage_drops,
             short_circuits,
+            coordination,
             riser,
             title_block,
             project_name,

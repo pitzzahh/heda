@@ -555,3 +555,43 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
         "{notes:?}"
     );
 }
+
+#[test]
+fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
+    // Without a panel of a 7.0.6.3-type system there is nothing to coordinate: no sheet.
+    assert!(sheets("760x1000", true)
+        .iter()
+        .all(|(title, _)| title != "PROTECTION COORDINATION"));
+    // LP-1 marked as an emergency system: its main and its circuits pair with every
+    // supply-side device (7.0.6.3). LP-1 alone on MDP is the series Exception; Lights'
+    // 15 A breaker is not selective with LP-1's 15 A main, and with MDP's 30 A prints the
+    // engineer's documented selection.
+    let mut nodes = nodes(true);
+    nodes[2]["panel_data"]["system"] = json!("emergency");
+    nodes[3]["coordination_reference"] = json!("Maker selectivity table T-1");
+    let mut session = Session::default();
+    session.open(project("760x1000"), nodes).unwrap();
+    let pairs = session.coordination();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+    let (_, texts) = sheets
+        .iter()
+        .find(|(title, _)| title == "PROTECTION COORDINATION")
+        .expect("a coordination sheet");
+    let has = |text: &str| texts.iter().any(|t| t == text);
+    assert!(has("7.0.6.3"));
+    assert!(has("Exempt: in series, nothing in parallel"));
+    let lights = pairs
+        .iter()
+        .find(|p| p.downstream.id == "Lights" && p.upstream.id == "MDP")
+        .unwrap();
+    assert_eq!((lights.downstream.at, lights.upstream.at), (15.0, 30.0));
+    assert!(has("Not selective: rated at or above supply side"));
+    assert!(has("Documented: Maker selectivity table T-1"), "{texts:?}");
+    // One row per pair.
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "7.0.6.3").count(),
+        pairs.len()
+    );
+}

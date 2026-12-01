@@ -7,6 +7,7 @@
 //! final sheet count), then written with krilla, which embeds a subset of Liberation
 //! Sans (SIL Open Font License, `fonts/`).
 
+use crate::coordination::{Device, Pair, Status};
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::{phases, Node};
@@ -87,6 +88,8 @@ pub struct SheetSetInputs<'a> {
     pub rows: &'a mut HashMap<String, LoadRow>,
     pub voltage_drops: Vec<VoltageDropRow>,
     pub short_circuits: Vec<ShortCircuitRow>,
+    /// The selective coordination pairs (`coordination::coordination`).
+    pub coordination: Vec<Pair>,
     pub riser: RiserLayout,
     pub title_block: TitleBlock,
     pub project_name: String,
@@ -977,6 +980,53 @@ fn draw_short_circuits(w: &mut Writer, input: &mut SheetSetInputs) {
     );
 }
 
+/// PEC 2017 1.3.2.1(F)(5) "Protection coordination of overcurrent protective devices": the
+/// pairs the PEC requires to be selectively coordinated, as the app's study lists them,
+/// on a sheet of its own when the project has any.
+fn draw_coordination(w: &mut Writer, input: &SheetSetInputs) {
+    if input.coordination.is_empty() {
+        return;
+    }
+    let device = |d: &Device| format!("{} ({} AT / {} AF)", d.name, num(d.at), num(d.af));
+    let rows: Vec<Row> = input
+        .coordination
+        .iter()
+        .map(|pair| Row {
+            cells: vec![
+                pair.section.into(),
+                device(&pair.downstream),
+                device(&pair.upstream),
+                amperes(pair.available_fault_current),
+                match &pair.status {
+                    Status::Exempt => "Exempt: in series, nothing in parallel".into(),
+                    Status::NotSelective => "Not selective: rated at or above supply side".into(),
+                    Status::Documented { reference } => format!("Documented: {reference}"),
+                    Status::NeedsDocumentation => "Needs documented selection".into(),
+                },
+            ],
+            ..Row::default()
+        })
+        .collect();
+    w.start("PROTECTION COORDINATION");
+    w.heading("PROTECTION COORDINATION", true);
+    w.heading(
+        "Selective coordination required by PEC 2017 7.0.6.3, 7.1.4.3, 7.8.4.5, 6.45.1.27 and 7.0.2.1(B)(5)(b)(ii), selected and documented by the engineer; read each pair in the manufacturer's selectivity table at the available fault current.",
+        false,
+    );
+    table(
+        w,
+        "PROTECTION COORDINATION",
+        &[
+            header("PEC", &[]),
+            header("DEVICE", &[]),
+            header("SUPPLY-SIDE DEVICE", &[]),
+            header("AVAILABLE FAULT (A)", &[]),
+            header("STATUS", &[]),
+        ],
+        &rows,
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // Riser diagram
 
@@ -1706,6 +1756,7 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
     draw_schedules(&mut w, &mut input);
     draw_voltage_drops(&mut w, &mut input);
     draw_short_circuits(&mut w, &mut input);
+    draw_coordination(&mut w, &input);
 
     let count = w.sheets.len();
     let frames: Vec<Vec<Op>> = w
