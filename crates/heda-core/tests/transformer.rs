@@ -99,3 +99,32 @@ fn a_load_wired_on_the_supply_counts_toward_the_transformer() {
         ["Load: 30 kVA, OVER", "Secondary OCPD ≤ 125 A, OVER"]
     );
 }
+
+#[test]
+fn the_transformer_load_adds_25_percent_of_the_largest_motor_2_20_3_11() {
+    // Article 2.20 calculates motor loads by 4.30.2.4 (2.20.3.11): 125 % of the largest
+    // motor plus the rest. LP: a 20 A motor (230 × 20 = 4600 VA) and 3000 VA of lighting;
+    // on the supply, a 10 A motor (2300 VA). 9900 VA + 25 % × 4600 = 11 050 VA, over 10 kVA.
+    let motor = |id: &str, parent: &str, circuit: u32, amps: u32| {
+        json!({ "id": id, "node_type": "load", "parent_id": parent, "circuit_number": circuit,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "one_phase_motor_rated_current", "quantity": 1, "varies": amps } })
+    };
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root", "highest_unit_form":
+            { "distribution_unit": "Service", "phase": "one_phase", "transformer_kva": 10 } }),
+        json!({ "id": "LP", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "panel_data": { "name": "LP", "phase": "one_phase", "ambient_temperature": 30 } }),
+        motor("M1", "LP", 1, 20),
+        json!({ "id": "L", "node_type": "load", "parent_id": "LP", "circuit_number": 2,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 3000 } }),
+        motor("M2", "root", 2, 10),
+    ];
+    let mut session = Session::default();
+    let computed = session.open(json!({}), nodes).unwrap();
+    assert_eq!(computed.rows["LP"].va + computed.rows["M2"].va, 9900.0);
+    let layout = session.riser("root").unwrap();
+    assert_eq!(layout.boxes[0].lines[2], "Load: 11.05 kVA, OVER");
+}
