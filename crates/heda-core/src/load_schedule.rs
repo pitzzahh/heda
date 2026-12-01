@@ -448,9 +448,10 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
             let (_, label, unit_load) = tables::GENERAL_LIGHTING_UNIT_LOADS
                 .iter()
                 .find(|(occupancy, _, _)| data.occupancy.as_deref() == Some(*occupancy))?;
-            (varies < *unit_load).then(|| {
-                format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies))
-            })
+            if varies < *unit_load {
+                return Some(format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies)));
+            }
+            office_receptacle_warning(graph, node)
         }
         CONVENIENCE_OUTLET => {
             let lighting = has_dwelling_lighting(graph, node);
@@ -470,6 +471,30 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
         _ => None,
     }
 }
+
+/// PEC 2017 2.20.2.5(K): the receptacle load of a bank or office is the larger of
+/// 2.20.2.5(I)'s and 11 VA/m² of its floor area, the quantity of its general lighting load.
+// shortcut: counts the receptacle outlets on the lighting load's own panel only.
+fn office_receptacle_warning(graph: &Graph, node: &Node) -> Option<String> {
+    let data = node.load_data.as_ref()?;
+    let bank_or_office = matches!(
+        data.occupancy.as_deref(),
+        Some(occupancies::BANKS | occupancies::OFFICES)
+    );
+    let area = data.quantity.filter(|_| bank_or_office)?;
+    let least = OFFICE_RECEPTACLE_VA_PER_M2 * area;
+    let receptacles: f64 = graph
+        .children(node.parent_id.as_deref()?)
+        .filter(|sibling| sibling.load_type() == Some(CONVENIENCE_OUTLET))
+        .filter_map(|sibling| sibling.load_data.as_ref())
+        .map(|d| d.quantity.unwrap_or(0.0) * num::stored(d.varies.as_ref()).unwrap_or(0.0))
+        .sum();
+    (receptacles < least).then(|| {
+        format!("PEC 2017 2.20.2.5(K) calculates the receptacle load of a bank or office at the larger of 180 VA an outlet and {OFFICE_RECEPTACLE_VA_PER_M2} VA/m², {} VA for {} m²: the receptacle outlets on this panel add {} VA", num::display(least), num::display(area), num::display(receptacles))
+    })
+}
+
+const OFFICE_RECEPTACLE_VA_PER_M2: f64 = 11.0;
 
 /// PEC 2017 2.20.2.5(I): the least load of a receptacle outlet, VA a yoke.
 const RECEPTACLE_VA: f64 = 180.0;

@@ -61,7 +61,7 @@ fn table_2_20_2_3_unit_loads_are_the_minimum_lighting_load() {
         office.contains("Table 2.20.2.3") && office.contains("28 VA/m²"),
         "{office}"
     );
-    assert_eq!(warning(lighting("L", "offices", 100.0, 28.0)), None);
+    assert_eq!(warning(lighting("L", "stores", 100.0, 24.0)), None);
     assert_eq!(warning(lighting("L", "warehouses", 100.0, 2.0)), None);
     // A load without an occupancy has no table row to check.
     assert_eq!(warning(load("L", "general_lighting", 100.0, 10.0)), None);
@@ -119,4 +119,25 @@ fn dwelling_receptacles_next_to_its_24_va_m2_count_twice_2_20_2_5_j_1() {
     assert_eq!(found[3].1, None);
     // Without the dwelling's lighting load on the panel nothing counts them twice.
     assert_eq!(warning(outlet("R", 4.0, 180.0)), None);
+}
+
+#[test]
+fn an_office_takes_at_least_11_va_m2_of_receptacles_2_20_2_5_k() {
+    // 2.20.2.5(K): the receptacle load of banks and office buildings is the larger of
+    // 180 VA an outlet (I) and 11 VA/m². 200 m² × 11 = 2200 VA; ten outlets give 1800.
+    let found = warnings(vec![
+        lighting("L", "offices", 200.0, 28.0),
+        outlet("R", 10.0, 180.0),
+    ]);
+    let low = found[0].1.as_deref().unwrap();
+    assert!(
+        low.contains("2.20.2.5(K)") && low.contains("2200 VA"),
+        "{low}"
+    );
+    // Thirteen outlets give 2340 VA.
+    let found = warnings(vec![
+        lighting("L", "banks", 200.0, 28.0),
+        outlet("R", 13.0, 180.0),
+    ]);
+    assert_eq!(found[0].1, None);
 }
