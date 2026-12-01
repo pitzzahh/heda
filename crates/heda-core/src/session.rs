@@ -6,11 +6,12 @@
 //! so a write recomputes the written nodes, their ancestors (old and new parents)
 //! and their direct children, plus the service disconnect, the first panel on the
 //! supply, before and after the write (its 2.30.6.10 minimum rating depends on every
-//! circuit on the supply); everything else stays cached. Each write answers with the
+//! circuit on the supply), and a small dwelling's single circuit (2.10.1.11(C)(5));
+//! everything else stays cached. Each write answers with the
 //! rows it recomputed.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, single_dwelling_circuit, LoadRow};
 use crate::model::Node;
 use crate::riser::{layout_riser, riser_tree, RiserLayout};
 use crate::sheet_set::{self, SheetSetInputs};
@@ -348,15 +349,20 @@ impl Session {
     /// (PEC 2017 2.30.6.10) depends on every circuit on the supply, under its siblings
     /// too, and the combined rating of 2.30.6.11 on its siblings'.
     fn service_panels(&self) -> Vec<String> {
-        self.graph
-            .root()
-            .and_then(|root| {
-                self.graph
-                    .children(&root.id)
-                    .find(|child| child.panel_data.is_some())
-            })
-            .map(|panel| vec![panel.id.clone()])
-            .unwrap_or_default()
+        let service = self.graph.root().and_then(|root| {
+            self.graph
+                .children(&root.id)
+                .find(|child| child.panel_data.is_some())
+        });
+        // The 2.10.1.11(C)(5) circuit is sized by how many circuits the project has.
+        let single = single_dwelling_circuit(&self.graph)
+            .map(|node| self.graph.ancestors_and_self(&node.id))
+            .unwrap_or_default();
+        service
+            .map(|panel| panel.id.clone())
+            .into_iter()
+            .chain(single)
+            .collect()
     }
 
     pub fn graph(&self) -> &Graph {

@@ -226,7 +226,8 @@ pub fn load_row<'g>(
     let continuous = load_data.and_then(|d| d.continuous).unwrap_or(true);
     let dwelling_circuit = load_data
         .and_then(|d| d.dwelling_circuit.as_deref())
-        .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c));
+        .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c))
+        || single_dwelling_circuit(graph).is_some_and(|only| only.id == node.id);
     let outlets = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
     let motor = sizing::is_motor(load_type);
     // A motor row is that many motors on one branch circuit (4.30.4.3); a quantity that is
@@ -553,6 +554,25 @@ fn split(supply: Supply, phase_va: Option<PhaseVa>, pair_va: Option<PairVa>) -> 
         Supply::Wye => phase_va.map(|p| [p.A, p.B, p.C]),
         Supply::Delta => pair_va.map(|p| [p.AB, p.BC, p.CA]),
         Supply::OnePhase => None,
+    }
+}
+
+/// The one branch circuit of a dwelling unit of at most 50 m² (the project's
+/// `small_dwelling`): PEC 2017 2.10.1.11(C)(5) permits it a single 20 A circuit.
+pub fn single_dwelling_circuit(graph: &Graph) -> Option<&Node> {
+    let root = graph.root().filter(|root| {
+        root.highest_unit_form
+            .as_ref()
+            .and_then(|f| f.small_dwelling)
+            == Some(true)
+    })?;
+    let mut loads = graph
+        .preorder(root)
+        .into_iter()
+        .filter(|n| n.load_data.is_some() && n.panel_data.is_none());
+    match (loads.next(), loads.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
     }
 }
 

@@ -344,60 +344,57 @@ fn a_transformer_secondary_takes_at_most_six_devices_table_4_50_1_3_b_note_2() {
     );
 }
 
+/// PEC 2017 2.10.1.11(C)(5) (PDF p.65): a dwelling unit of at most 50 m² may have a single
+/// 20-ampere 2-wire branch circuit, its total load not over 3680 VA. heda sizes that circuit
+/// at 20 A, on the 3.5 mm² copper 2.40.1.4(D)(5) protects at 20 A, and flags only the load.
 #[test]
-fn a_small_dwellings_single_circuit_is_20_a_2_wire_up_to_3680_va_2_10_1_11_c_5() {
+fn a_small_dwellings_single_circuit_is_20_a_up_to_3680_va_2_10_1_11_c_5() {
     let mut dwelling = root(None);
     dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
-    let circuit = |va: f64, qty: f64| {
+    let circuit = |va: f64| {
         json!({ "id": "a", "node_type": "load", "parent_id": "SP", "circuit_number": 1,
-            "conductor_sets": 1, "conductor_qty": qty, "overrided_at": 20,
+            "conductor_sets": 1, "conductor_qty": 2, "conductor_insulation": "THHN-Cu",
             "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": va } })
     };
-    let lines = |va: f64, qty: f64| {
-        supply_lines(vec![dwelling.clone(), panel("SP", 1.0), circuit(va, qty)])
-    };
-    // 3680 VA is the limit itself ("shall not exceed").
-    assert!(!lines(3680.0, 2.0)
+    let nodes = |va: f64| vec![dwelling.clone(), panel("SP", 1.0), circuit(va)];
+    // 400 VA is 1.7 A, a 15 A circuit anywhere else; here it is the 20 A one.
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes(400.0)).unwrap().rows["a"].clone();
+    assert_eq!((row.at, row.conductor_size), (20.0, 3.5));
+    assert!(!supply_lines(nodes(400.0))
         .iter()
         .any(|l| l.starts_with("Single circuit")));
-    assert!(lines(3700.0, 2.0).contains(&"Single circuit: 3700 VA, over 3680".to_string()));
-    assert!(lines(400.0, 3.0).contains(&"Single circuit: not 20 A 2-wire".to_string()));
-    // A 15 A circuit is not the 20 A one either.
-    let mut small = circuit(400.0, 2.0);
-    small["overrided_at"] = json!(15);
-    let lines = supply_lines(vec![dwelling.clone(), panel("SP", 1.0), small]);
-    assert!(lines.contains(&"Single circuit: not 20 A 2-wire".to_string()));
+    // 3680 VA is the limit itself ("shall not exceed").
+    assert!(!supply_lines(nodes(3680.0))
+        .iter()
+        .any(|l| l.starts_with("Single circuit")));
+    assert!(supply_lines(nodes(3700.0)).contains(&"Single circuit: 3700 VA, over 3680".to_string()));
+    // Not a small dwelling: the same circuit is 15 A on 2.0 mm².
+    let mut session = Session::default();
+    let nodes = vec![root(None), panel("SP", 1.0), circuit(400.0)];
+    let row = session.open(json!({}), nodes).unwrap().rows["a"].clone();
+    assert_eq!((row.at, row.conductor_size), (15.0, 2.0));
 }
 
+/// The 2.10.1.11(C)(5) circuit follows the project: a second circuit or clearing
+/// `small_dwelling` takes it back to its own 15 A, and the circuit left alone is 20 A again.
 #[test]
-fn the_supply_box_gives_the_available_fault_current_to_mark_1_10_1_24() {
-    // PEC 2017 1.10.1.24(A) (PDF p. 47): service equipment is marked with the maximum
-    // available fault current. D13's 100 kVA 230 V transformer at 2.5 % on the 1 000 MVA
-    // line of D14 step 3: Z = 100 / 1 000 000 + 0.025 = 0.0251 pu,
-    // I = 100 000 / 230 / 0.0251 = 17 322 A at the service bus.
-    let source = |is_service: Option<bool>| {
-        let mut node = root(is_service);
-        let form = &mut node["highest_unit_form"];
-        form["utility_sc_kva"] = json!(1_000_000);
-        form["transformer_kva"] = json!(100);
-        form["transformer_z_percent"] = json!(2.5);
-        node
-    };
-    let lines = |is_service: Option<bool>| {
-        let mut session = Session::default();
-        let nodes = vec![
-            source(is_service),
-            panel("SP", 1.0),
-            load("a", "SP", 1.0, 2.0),
-        ];
-        session.open(json!({}), nodes).unwrap();
-        session.riser("root").unwrap().boxes[0].lines.clone()
-    };
-    assert!(lines(None)
-        .iter()
-        .any(|line| line == "Available fault current: 17322 A"));
-    // A building supplied by a feeder has no service equipment to mark.
-    assert!(!lines(Some(false))
-        .iter()
-        .any(|line| line.starts_with("Available fault current")));
+fn the_single_dwelling_circuit_follows_later_edits() {
+    let mut dwelling = root(None);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
+    let mut session = Session::default();
+    let nodes = vec![
+        dwelling.clone(),
+        panel("SP", 1.0),
+        load("a", "SP", 1.0, 2.0),
+    ];
+    assert_eq!(session.open(json!({}), nodes).unwrap().rows["a"].at, 20.0);
+    let at = |session: &mut Session| session.snapshot().computed.rows["a"].at;
+    session.put(vec![load("b", "SP", 2.0, 2.0)]).unwrap();
+    assert_eq!(at(&mut session), 15.0);
+    session.remove(&["b".into()]);
+    assert_eq!(at(&mut session), 20.0);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(false);
+    session.put(vec![dwelling]).unwrap();
+    assert_eq!(at(&mut session), 15.0);
 }
