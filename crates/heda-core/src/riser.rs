@@ -119,6 +119,8 @@ pub struct RiserTree<'a> {
     pub branch_area: Option<[f64; 3]>,
     /// The branch circuits' motor with the highest full-load current.
     pub branch_motor: Option<Motor>,
+    /// Whether every branch circuit is 2-wire.
+    pub branch_two_wire: bool,
 }
 
 /// The tree under `id` from the computed rows.
@@ -139,6 +141,7 @@ pub fn riser_tree<'a>(
     let mut branch_va = 0.0;
     let mut branch_area = Some([0.0; 3]);
     let mut branch_motor = None;
+    let mut branch_two_wire = true;
     let supply = supply_of(Some(node));
     let children: Vec<&Node> = graph.children(id).collect();
     for child in children {
@@ -150,6 +153,7 @@ pub fn riser_tree<'a>(
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
             branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            branch_two_wire &= child.conductor_qty == Some(2.0);
         }
     }
     Some(RiserTree {
@@ -159,6 +163,7 @@ pub fn riser_tree<'a>(
         branch_va,
         branch_area,
         branch_motor,
+        branch_two_wire,
     })
 }
 
@@ -366,6 +371,9 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
         // 2.30.6.2(A): not more than six switches or sets of circuit breakers per service.
         lines.push(format!("Service disconnects: {disconnects}, over 6"));
     }
+    if source.small_dwelling == Some(true) {
+        lines.extend(single_circuit_lines(tree));
+    }
     lines.extend(generator_lines(source, phase, tree));
     if let Some(pv) = &source.solar_pv {
         let panel_ambient = solar::connected_panel(pv)
@@ -421,6 +429,30 @@ fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<Str
             // Note 2: at most six devices, whose ratings together stay within the one's.
             over(mains > ocpd || tree.panels.len() + tree.branch_ats.len() > 6)
         ));
+    }
+    lines
+}
+
+/// A dwelling of at most 50 m² on one branch circuit: PEC 2017 2.10.1.11(C)(5) permits it
+/// a single 20 A 2-wire circuit whose total load does not exceed 3680 VA.
+fn single_circuit_lines(tree: &RiserTree) -> Vec<String> {
+    fn ats(tree: &RiserTree) -> Vec<f64> {
+        let below = tree.panels.iter().flat_map(ats);
+        tree.branch_ats.iter().copied().chain(below).collect()
+    }
+    fn two_wire(tree: &RiserTree) -> bool {
+        tree.branch_two_wire && tree.panels.iter().all(two_wire)
+    }
+    let [at] = ats(tree)[..] else {
+        return Vec::new();
+    };
+    let va = tree.panels.iter().map(|p| p.circuit.row.va).sum::<f64>() + tree.branch_va;
+    let mut lines = Vec::new();
+    if va > 3680.0 {
+        lines.push(format!("Single circuit: {} VA, over 3680", num(va)));
+    }
+    if at != 20.0 || !two_wire(tree) {
+        lines.push("Single circuit: not 20 A 2-wire".into());
     }
     lines
 }

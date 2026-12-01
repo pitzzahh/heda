@@ -343,3 +343,28 @@ fn a_transformer_secondary_takes_at_most_six_devices_table_4_50_1_3_b_note_2() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn a_small_dwellings_single_circuit_is_20_a_2_wire_up_to_3680_va_2_10_1_11_c_5() {
+    let mut dwelling = root(None);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
+    let circuit = |va: f64, qty: f64| {
+        json!({ "id": "a", "node_type": "load", "parent_id": "SP", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": qty, "overrided_at": 20,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": va } })
+    };
+    let lines = |va: f64, qty: f64| {
+        supply_lines(vec![dwelling.clone(), panel("SP", 1.0), circuit(va, qty)])
+    };
+    // 3680 VA is the limit itself ("shall not exceed").
+    assert!(!lines(3680.0, 2.0)
+        .iter()
+        .any(|l| l.starts_with("Single circuit")));
+    assert!(lines(3700.0, 2.0).contains(&"Single circuit: 3700 VA, over 3680".to_string()));
+    assert!(lines(400.0, 3.0).contains(&"Single circuit: not 20 A 2-wire".to_string()));
+    // A 15 A circuit is not the 20 A one either.
+    let mut small = circuit(400.0, 2.0);
+    small["overrided_at"] = json!(15);
+    let lines = supply_lines(vec![dwelling.clone(), panel("SP", 1.0), small]);
+    assert!(lines.contains(&"Single circuit: not 20 A 2-wire".to_string()));
+}
