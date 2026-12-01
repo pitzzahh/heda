@@ -566,6 +566,10 @@ describe('validators', () => {
 		expect(
 			DEFAULT_LOADS.filter((preset) => preset.dwelling_circuit).map((preset) => preset.varies)
 		).toEqual(['1500', '1500', '0', '0']);
+		// PEC 2017 2.20.3.15: a household clothes dryer is at least 5000 VA.
+		expect(
+			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.varies
+		).toBe('5000');
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'va').success).toBe(false);
 	});

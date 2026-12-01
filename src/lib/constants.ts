@@ -113,6 +113,15 @@ export const DEFAULT_LOADS = [
 		dwelling_circuit: 'garage'
 	},
 	{
+		description: 'Clothes Dryer (5000 VA)',
+		// PEC 2017 2.20.3.15: a household dryer is "either 5000 watts (volt-amperes) or the
+		// nameplate rating, whichever is larger"; on its own 30 A circuit as in App. D Ex. D5.
+		// shortcut: a custom dryer under 5000 VA is not caught (heda has no dryer load type).
+		varies: '5000',
+		continuous: true,
+		type: default_load_types.CONVENIENCE_OUTLET
+	},
+	{
 		description: 'Convenience Outlet (Simplex)',
 		varies: '180',
 		continuous: true,
