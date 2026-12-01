@@ -9,7 +9,8 @@ const box = (id: string, x: number) => ({
 	width: 240,
 	height: 80,
 	title: id,
-	lines: []
+	lines: [],
+	symbol: 'PP' as const
 });
 
 /** Three panels a column (300 px) apart, as the engine lays them out. */
@@ -49,8 +50,8 @@ describe('single-path drawing', () => {
 				]
 			])
 		).toBe('M0 0L0 10M5 5L9 5L9 8');
-		expect(boxPath([{ id: 'a', x: 1, y: 2, width: 3, height: 4, title: '', lines: [] }])).toBe(
-			'M1 2h3v4h-3Z'
-		);
+		expect(
+			boxPath([{ id: 'a', x: 1, y: 2, width: 3, height: 4, title: '', lines: [], symbol: 'MDP' }])
+		).toBe('M1 2h3v4h-3Z');
 	});
 });

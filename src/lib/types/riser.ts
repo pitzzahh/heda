@@ -7,6 +7,8 @@ export type RiserBox = {
 	height: number;
 	title: string;
 	lines: string[];
+	/** Its PEC 2017 Appendix A symbol: 1.14 main distribution, 1.15 power, 1.16 lighting panelboard; none for the supply. */
+	symbol?: 'MDP' | 'PP' | 'LP';
 };
 
 export type RiserLabel = { id: string; x: number; y: number; lines: string[] };

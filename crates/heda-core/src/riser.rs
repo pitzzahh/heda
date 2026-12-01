@@ -7,6 +7,7 @@
 
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow, Motor};
+use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
 use crate::phases::{supply_of, Supply};
@@ -32,6 +33,9 @@ const LABEL_OVERHANG: f64 = 100.0;
 /// The circuit breaker symbol (Appendix A 1.11) breaks the feeder this far below the bus.
 const BREAKER_AT: f64 = 8.0;
 pub const BREAKER_HEIGHT: f64 = 22.0;
+/// The Appendix A 1.14-1.16 panelboard symbol, drawn before a box's title.
+pub const SYMBOL_WIDTH: f64 = 24.0;
+pub const SYMBOL_HEIGHT: f64 = 11.0;
 /// Where the cross-lines counting the wires (Appendix A 1.37) sit on a feeder.
 const TICKS_AT: f64 = 48.0;
 /// Room above the service for the transformer (Appendix A 3.1).
@@ -50,6 +54,10 @@ pub struct RiserBox {
     pub height: f64,
     pub title: String,
     pub lines: Vec<String>,
+    /// Its PEC 2017 Appendix A symbol: 1.14 "MDP", 1.15 "PP" or 1.16 "LP" (`panel_symbol`);
+    /// none for the supply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -119,6 +127,8 @@ pub struct RiserTree<'a> {
     pub branch_area: Option<[f64; 3]>,
     /// The branch circuits' motor with the highest full-load current.
     pub branch_motor: Option<Motor>,
+    /// Its Appendix A symbol (`RiserBox::symbol`).
+    pub symbol: Option<&'static str>,
 }
 
 /// The tree under `id` from the computed rows.
@@ -139,6 +149,7 @@ pub fn riser_tree<'a>(
     let mut branch_va = 0.0;
     let mut branch_area = Some([0.0; 3]);
     let mut branch_motor = None;
+    let mut lighting = false;
     let supply = supply_of(Some(node));
     let children: Vec<&Node> = graph.children(id).collect();
     for child in children {
@@ -150,8 +161,17 @@ pub fn riser_tree<'a>(
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
             branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            lighting |= matches!(
+                child.load_type(),
+                Some(LIGHTING_LOAD | CONVENIENCE_OUTLET | GENERAL_LIGHTING)
+            );
         }
     }
+    let on_supply = node
+        .parent_id
+        .as_deref()
+        .and_then(|id| graph.get(id))
+        .is_some_and(|parent| parent.node_type == "root");
     Some(RiserTree {
         circuit: circuit(node, rows),
         panels,
@@ -159,7 +179,20 @@ pub fn riser_tree<'a>(
         branch_va,
         branch_area,
         branch_motor,
+        symbol: (node.node_type == "panel").then(|| panel_symbol(on_supply, lighting)),
     })
+}
+
+/// PEC 2017 Appendix A (PDF p. 971) draws three panelboards: 1.14 Main Distribution
+/// (MDP), 1.15 Power (PP) and 1.16 Lighting (LP). heda's reading: the panel on the supply
+/// is the main distribution panelboard; below it a panel with lighting or receptacle
+/// circuits is a lighting panelboard, any other a power panelboard.
+fn panel_symbol(on_supply: bool, lighting: bool) -> &'static str {
+    match (on_supply, lighting) {
+        (true, _) => "MDP",
+        (false, true) => "LP",
+        (false, false) => "PP",
+    }
 }
 
 /// The motor with the higher full-load current (4.30.1.17's highest rated).
@@ -713,6 +746,7 @@ pub fn layout_riser(
                 height,
                 title,
                 lines,
+                symbol: node.symbol,
             });
             if depth == 0 && self.has_transformer {
                 self.layout

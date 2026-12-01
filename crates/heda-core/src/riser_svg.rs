@@ -3,7 +3,9 @@
 //! 100 %, black on white, with a font every viewer has. Written with the `svg` crate,
 //! which escapes the panel names and labels.
 
-use crate::riser::{RiserLayout, BREAKER_HEIGHT, LINE, TRANSFORMER_HEIGHT};
+use crate::riser::{
+    RiserLayout, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH, TRANSFORMER_HEIGHT,
+};
 use svg::node::element::path::Data;
 use svg::node::element::{Circle, Definitions, Group, Line, Path, Rectangle, Symbol, Text, Use};
 use svg::Document;
@@ -58,7 +60,50 @@ fn symbols() -> Definitions {
                 .set("fill", "none"),
         )
         .add(line(0.0, 29.0, 0.0, TRANSFORMER_HEIGHT));
-    Definitions::new().add(breaker).add(tick).add(transformer)
+    // Appendix A 1.14 main distribution (MDP), 1.15 power (PP), 1.16 lighting (LP) panelboard.
+    let outline = || {
+        Rectangle::new()
+            .set("width", SYMBOL_WIDTH)
+            .set("height", SYMBOL_HEIGHT)
+            .set("stroke-width", 1)
+    };
+    let mdp = Symbol::new()
+        .set("id", "riser-mdp")
+        .set("overflow", "visible")
+        .add(outline().set("fill", PAPER))
+        .add(
+            text(SYMBOL_WIDTH / 2.0, 8.5, "MDP")
+                .set("text-anchor", "middle")
+                .set("font-size", 7)
+                .set("font-weight", 700)
+                .set("fill", "currentColor"),
+        );
+    let pp = Symbol::new()
+        .set("id", "riser-pp")
+        .set("overflow", "visible")
+        .add(outline().set("fill", PAPER))
+        .add(
+            Path::new()
+                .set("fill", "currentColor")
+                .set("stroke", "none")
+                .set(
+                    "d",
+                    format!(
+                        "M0 {SYMBOL_HEIGHT} L{SYMBOL_WIDTH} 0 L{SYMBOL_WIDTH} {SYMBOL_HEIGHT} Z"
+                    ),
+                ),
+        );
+    let lp = Symbol::new()
+        .set("id", "riser-lp")
+        .set("overflow", "visible")
+        .add(outline().set("fill", "currentColor"));
+    Definitions::new()
+        .add(breaker)
+        .add(tick)
+        .add(transformer)
+        .add(mdp)
+        .add(pp)
+        .add(lp)
 }
 
 fn line(x1: f64, y1: f64, x2: f64, y2: f64) -> Line {
@@ -119,22 +164,27 @@ pub fn riser_svg(layout: &RiserLayout) -> String {
         }
     }
     for b in &layout.boxes {
-        // Appendix A 1.14: a panelboard is a plain rectangle.
-        drawing = drawing
-            .add(
-                Rectangle::new()
-                    .set("rx", 2)
-                    .set("x", b.x)
-                    .set("y", b.y)
-                    .set("width", b.width)
-                    .set("height", b.height)
-                    .set("fill", PAPER),
-            )
-            .add(
-                text(b.x + 12.0, b.y + 12.0 + LINE - 4.0, &b.title)
-                    .set("font-weight", 700)
-                    .set("fill", "currentColor"),
-            );
+        drawing = drawing.add(
+            Rectangle::new()
+                .set("rx", 2)
+                .set("x", b.x)
+                .set("y", b.y)
+                .set("width", b.width)
+                .set("height", b.height)
+                .set("fill", PAPER),
+        );
+        // The box holds the panelboard's data; its Appendix A symbol leads the title.
+        let mut indent = 0.0;
+        if let Some(symbol) = b.symbol {
+            let id = format!("riser-{}", symbol.to_lowercase());
+            drawing = drawing.add(place(&id, b.x + 12.0, b.y + 14.0));
+            indent = SYMBOL_WIDTH + 6.0;
+        }
+        drawing = drawing.add(
+            text(b.x + 12.0 + indent, b.y + 12.0 + LINE - 4.0, &b.title)
+                .set("font-weight", 700)
+                .set("fill", "currentColor"),
+        );
         for (i, line) in b.lines.iter().enumerate() {
             let y = b.y + 12.0 + LINE * (i as f64 + 2.0) - 4.0;
             drawing = drawing.add(text(b.x + 12.0, y, line).set("fill", MUTED));

@@ -12,7 +12,9 @@ use crate::load_schedule::{load_row, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
-use crate::riser::{phase_label, RiserLayout, BREAKER_HEIGHT, LINE, TRANSFORMER_HEIGHT};
+use crate::riser::{
+    phase_label, RiserLayout, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH, TRANSFORMER_HEIGHT,
+};
 use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
 use crate::sizing::{Conduit, Egc};
@@ -215,6 +217,8 @@ enum Op {
     /// A cubic Bézier: start, then control, control, end per segment.
     Curve(Vec<[f64; 2]>, f64),
     Circle([f64; 3], bool),
+    /// A filled polygon.
+    Polygon(Vec<[f64; 2]>),
     Text {
         at: [f64; 2],
         size: f64,
@@ -996,6 +1000,34 @@ fn half_circle(from: [f64; 2], normal: [f64; 2], radius: f64, along: [f64; 2]) -
     ]
 }
 
+/// PEC 2017 Appendix A (PDF p. 971) panelboards with the top left at `at`, in layout px:
+/// 1.14 main distribution, an empty rectangle marked "MDP"; 1.15 power, its lower right
+/// half filled; 1.16 lighting, filled.
+fn panel_symbol_ops(symbol: &str, [x, y]: [f64; 2], metrics: &Metrics) -> Vec<Op> {
+    let (w, h) = (SYMBOL_WIDTH, SYMBOL_HEIGHT);
+    match symbol {
+        "LP" => vec![Op::Polygon(vec![
+            [x, y],
+            [x + w, y],
+            [x + w, y + h],
+            [x, y + h],
+        ])],
+        "PP" => vec![
+            Op::Rect([x, y, w, h], 1.0),
+            Op::Polygon(vec![[x, y + h], [x + w, y], [x + w, y + h]]),
+        ],
+        _ => vec![
+            Op::Rect([x, y, w, h], 1.0),
+            Op::Text {
+                at: [x + (w - metrics.width("MDP", 7.0, true)) / 2.0, y + 8.5],
+                size: 7.0,
+                bold: true,
+                text: "MDP".into(),
+            },
+        ],
+    }
+}
+
 /// The riser in layout px: wires, Appendix A symbols and text, culled to `rect`.
 fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op> {
     let [left, top, right, bottom] = rect;
@@ -1051,11 +1083,16 @@ fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op>
         if !within(b.x, b.y, b.x + b.width, b.y + b.height) {
             continue;
         }
-        // Appendix A 1.14: a panelboard is a plain rectangle.
+        // The box holds the panelboard's data; its Appendix A symbol leads the title.
         ops.push(Op::Rect([b.x, b.y, b.width, b.height], 1.5));
+        let mut indent = 0.0;
+        if let Some(symbol) = b.symbol {
+            ops.extend(panel_symbol_ops(symbol, [b.x + 12.0, b.y + 14.0], metrics));
+            indent = SYMBOL_WIDTH + 6.0;
+        }
         text(
             &mut ops,
-            [b.x + 12.0, b.y + 12.0 + LINE - 4.0],
+            [b.x + 12.0 + indent, b.y + 12.0 + LINE - 4.0],
             12.0,
             true,
             &b.title,
@@ -1363,6 +1400,19 @@ fn render(surface: &mut krilla::surface::Surface, ops: &[Op], fonts: &Fonts) {
                 if let Some(path) = path.finish() {
                     surface.set_fill(None);
                     surface.set_stroke(Some(stroke(*width)));
+                    surface.draw_path(&path);
+                }
+            }
+            Op::Polygon(points) => {
+                let mut path = PathBuilder::new();
+                path.move_to(points[0][0] as f32, points[0][1] as f32);
+                for [x, y] in &points[1..] {
+                    path.line_to(*x as f32, *y as f32);
+                }
+                path.close();
+                if let Some(path) = path.finish() {
+                    surface.set_stroke(None);
+                    surface.set_fill(Some(Fill::default()));
                     surface.draw_path(&path);
                 }
             }
