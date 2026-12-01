@@ -390,7 +390,7 @@ pub fn load_row<'g>(
                         .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
                         .flatten()
                 }),
-            load_warning: load_warning(graph, node),
+            load_warning: load_warning(graph, node, va, at),
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
             // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
             min_poles,
@@ -437,8 +437,10 @@ pub fn load_row<'g>(
 /// Where a load is below what PEC 2017 Article 2.20 Part II calculates it at: a general
 /// lighting load under its occupancy's Table 2.20.2.3 unit load, "the minimum lighting
 /// load" (2.20.2.3); a receptacle outlet under 180 VA outside a dwelling unit (2.20.2.5(I),
-/// which (J) leaves out for dwellings).
-fn load_warning(graph: &Graph, node: &Node) -> Option<String> {
+/// which (J) leaves out for dwellings); and a dwelling's general-use receptacle of 20 A or
+/// less given a load next to the general lighting load that already holds it
+/// (2.20.2.5(J)(1)), which only adds to the feeder.
+fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> {
     let data = node.load_data.as_ref()?;
     let varies = num::stored(data.varies.as_ref()).unwrap_or(0.0);
     match node.load_type()? {
@@ -451,7 +453,16 @@ fn load_warning(graph: &Graph, node: &Node) -> Option<String> {
             })
         }
         CONVENIENCE_OUTLET => {
-            let dwelling = data.dwelling_circuit.is_some() || in_dwelling(graph, node);
+            let lighting = has_dwelling_lighting(graph, node);
+            // Small-appliance and laundry circuits are added at 1500 VA (2.20.3.13).
+            let general_use = !matches!(
+                data.dwelling_circuit.as_deref(),
+                Some("small_appliance" | "laundry")
+            );
+            if lighting && general_use && va > 0.0 && at <= 20.0 {
+                return Some("PEC 2017 2.20.2.5(J)(1) puts a dwelling's general-use receptacles of 20 A or less in its general lighting load, with no additional load: this load counts them again".into());
+            }
+            let dwelling = data.dwelling_circuit.is_some() || lighting || small_dwelling(graph);
             (!dwelling && varies < RECEPTACLE_VA).then(|| {
                 format!("PEC 2017 2.20.2.5(I) calculates a receptacle outlet at no less than {RECEPTACLE_VA} VA for each single or multiple receptacle on one yoke (90 VA a receptacle for four or more): this load is {} VA an outlet", num::display(varies))
             })
@@ -463,29 +474,30 @@ fn load_warning(graph: &Graph, node: &Node) -> Option<String> {
 /// PEC 2017 2.20.2.5(I): the least load of a receptacle outlet, VA a yoke.
 const RECEPTACLE_VA: f64 = 180.0;
 
-/// Whether a load is in a dwelling unit or a hotel guest room, where 2.20.2.5(J) puts its
-/// receptacles in the general lighting load: the project is a small dwelling, or a
-/// general lighting load on the same panel is one of those occupancies (Table 2.20.2.3
-/// note a).
-// shortcut: heda knows occupancies per general lighting load only; a dwelling panel with
-// its lighting on another panel is not seen; add a panel occupancy if that shows up.
-fn in_dwelling(graph: &Graph, node: &Node) -> bool {
-    let small = graph
+/// Whether the project is a dwelling unit of at most 50 m² (`small_dwelling`).
+fn small_dwelling(graph: &Graph) -> bool {
+    graph
         .root()
         .and_then(|root| root.highest_unit_form.as_ref())
         .and_then(|form| form.small_dwelling)
-        == Some(true);
-    small
-        || node.parent_id.as_deref().is_some_and(|parent| {
-            graph.children(parent).any(|sibling| {
-                sibling.load_type() == Some(GENERAL_LIGHTING)
-                    && sibling
-                        .load_data
-                        .as_ref()
-                        .and_then(|d| d.occupancy.as_deref())
-                        .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o))
-            })
+        == Some(true)
+}
+
+/// Whether a general lighting load on the same panel is a dwelling unit's or a hotel's,
+/// whose receptacles 2.20.2.5(J) puts in that load (Table 2.20.2.3 note a).
+// shortcut: heda knows occupancies per general lighting load only; a dwelling panel with
+// its lighting on another panel is not seen; add a panel occupancy if that shows up.
+fn has_dwelling_lighting(graph: &Graph, node: &Node) -> bool {
+    node.parent_id.as_deref().is_some_and(|parent| {
+        graph.children(parent).any(|sibling| {
+            sibling.load_type() == Some(GENERAL_LIGHTING)
+                && sibling
+                    .load_data
+                    .as_ref()
+                    .and_then(|d| d.occupancy.as_deref())
+                    .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o))
         })
+    })
 }
 
 /// What a circuit puts on each phase (3P-Y) or line pair (delta) of its supply, in the

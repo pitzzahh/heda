@@ -98,3 +98,25 @@ fn dwelling_receptacles_take_no_180_va_floor_2_20_2_5_j() {
     ]);
     assert_eq!(found[1].1, None);
 }
+
+#[test]
+fn dwelling_receptacles_next_to_its_24_va_m2_count_twice_2_20_2_5_j_1() {
+    // 2.20.2.5(J)(1): all general-use receptacle outlets of 20 A or less are in the
+    // dwelling's general lighting load; "No additional load calculations shall be required."
+    let mut small_appliance = outlet("SA", 1.0, 1500.0);
+    small_appliance["load_data"]["dwelling_circuit"] = json!("small_appliance");
+    // A 5000 VA dryer receptacle is on a 30 A circuit, past (J)(1)'s 20 A.
+    let dryer = outlet("D", 1.0, 5000.0);
+    let found = warnings(vec![
+        lighting("L", "dwelling", 100.0, 24.0),
+        outlet("R", 4.0, 180.0),
+        small_appliance,
+        dryer,
+    ]);
+    let twice = found[1].1.as_deref().unwrap();
+    assert!(twice.contains("2.20.2.5(J)(1)"), "{twice}");
+    assert_eq!(found[2].1, None);
+    assert_eq!(found[3].1, None);
+    // Without the dwelling's lighting load on the panel nothing counts them twice.
+    assert_eq!(warning(outlet("R", 4.0, 180.0)), None);
+}
