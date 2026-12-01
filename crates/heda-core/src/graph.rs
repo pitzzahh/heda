@@ -57,7 +57,10 @@ impl Graph {
             .min_by_key(|node| self.order[&node.id])
     }
 
-    pub fn children<'a>(&'a self, parent_id: &str) -> impl Iterator<Item = &'a Node> + 'a {
+    pub fn children<'a>(
+        &'a self,
+        parent_id: &str,
+    ) -> impl DoubleEndedIterator<Item = &'a Node> + 'a {
         self.children
             .get(parent_id)
             .into_iter()
@@ -213,12 +216,10 @@ impl Graph {
     /// Every node below the root, each before its subtree, children in order.
     pub fn preorder(&self, root: &Node) -> Vec<&Node> {
         let mut order = Vec::new();
-        let mut stack: Vec<&Node> = self.children(&root.id).collect();
-        stack.reverse();
+        let mut stack: Vec<&Node> = self.children(&root.id).rev().collect();
         while let Some(node) = stack.pop() {
             order.push(node);
-            let children: Vec<&Node> = self.children(&node.id).collect();
-            stack.extend(children.into_iter().rev());
+            stack.extend(self.children(&node.id).rev());
         }
         order
     }

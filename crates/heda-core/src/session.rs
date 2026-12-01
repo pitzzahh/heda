@@ -146,6 +146,11 @@ impl Session {
     /// Inserts or replaces nodes.
     pub fn put(&mut self, nodes: Vec<Value>) -> Result<Computed, String> {
         let parsed = parse_nodes(&nodes)?;
+        Ok(self.put_parsed(nodes, parsed))
+    }
+
+    /// `put` for documents already parsed into `parsed` (same order).
+    fn put_parsed(&mut self, nodes: Vec<Value>, parsed: Vec<Node>) -> Computed {
         let ids: Vec<String> = parsed.iter().map(|node| node.id.clone()).collect();
         // The old chain (a move leaves its old parents stale) and service disconnect, then
         // the new ones.
@@ -166,7 +171,7 @@ impl Session {
             .collect();
         touched.extend(children);
         touched.extend(self.service_panels());
-        Ok(self.recompute(touched))
+        self.recompute(touched)
     }
 
     pub fn remove(&mut self, ids: &[String]) -> Computed {
@@ -306,9 +311,11 @@ impl Session {
             }
         }
         // Checked before anything is written, so a bad document leaves the session as it was.
-        parse_nodes(&nodes)?;
+        let parsed = parse_nodes(&nodes)?;
         let mut computed = self.remove(&removed);
-        computed.rows.extend(self.put(nodes.clone())?.rows);
+        computed
+            .rows
+            .extend(self.put_parsed(nodes.clone(), parsed).rows);
         for id in &removed {
             computed.rows.remove(id);
         }

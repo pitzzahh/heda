@@ -245,7 +245,7 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
         ),
         _ => "-".into(),
     };
-    let or_dash = |value: Option<f64>| value.map_or("-".into(), num);
+    let or_dash = |value: Option<f64>| value.map_or_else(|| "-".into(), num);
     let conductor = format!(
         "{}{} × {} mm² {}",
         if sets > 1.0 {

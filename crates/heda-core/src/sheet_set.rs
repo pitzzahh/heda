@@ -173,14 +173,15 @@ fn amperes(value: Option<f64>) -> String {
 
 /// Per-unit and ohm values to four decimals; a dash when absent.
 fn impedance(value: Option<f64>) -> String {
-    value.map_or("—".into(), |v| format!("{:.4}", v))
+    value.map_or_else(|| "—".into(), |v| format!("{v:.4}"))
 }
 
 /// The least interrupting rating a breaker needs (PEC 2017 1.10.1.9), kA rounded up to 0.1.
 fn required_ka(fault_current: Option<f64>) -> String {
-    fault_current.map_or("—".into(), |fc| {
-        format!("{:.1}", (fc / 100.0).ceil() / 10.0)
-    })
+    fault_current.map_or_else(
+        || "—".into(),
+        |fc| format!("{:.1}", (fc / 100.0).ceil() / 10.0),
+    )
 }
 
 fn status_label(status: InterruptingRatingStatus) -> &'static str {

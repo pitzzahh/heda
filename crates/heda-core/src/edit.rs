@@ -124,8 +124,7 @@ impl<'a> Tree<'a> {
                 continue;
             }
             subtree.push(node);
-            let children: Vec<&Node> = self.graph.children(&node.id).collect();
-            stack.extend(children.into_iter().rev());
+            stack.extend(self.graph.children(&node.id).rev());
         }
         subtree
     }

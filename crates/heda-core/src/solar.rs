@@ -551,9 +551,10 @@ fn output_lines(max_current: f64, backfeed: f64, ambient: Option<f64>) -> Vec<St
 }
 
 fn size_text(size: Option<f64>) -> String {
-    size.map_or("no listed size".into(), |size| {
-        format!("{} mm² Cu", show(size))
-    })
+    size.map_or_else(
+        || "no listed size".into(),
+        |size| format!("{} mm² Cu", show(size)),
+    )
 }
 
 /// Whether `value` is over `limit`, past float noise (1.25 × 80 is 100, not 100.000…1).
