@@ -67,6 +67,7 @@ fn every_sheet_carries_the_1_3_2_2_title_block() {
     assert_eq!(
         titles,
         [
+            "LEGEND AND GENERAL NOTES",
             "RISER DIAGRAM",
             "SCHEDULE OF LOADS",
             "VOLTAGE DROP CALCULATION",
@@ -99,7 +100,7 @@ fn every_sheet_carries_the_1_3_2_2_title_block() {
 #[test]
 fn prints_each_schedule_and_marks_overrides() {
     let sheets = sheets("760x1000", true);
-    let schedule = &sheets[1].1;
+    let schedule = &sheets[2].1;
     let has = |text: &str| schedule.iter().any(|t| t == text);
     for heading in [
         "PANELBOARD SCHEDULE: Utility Service",
@@ -120,13 +121,13 @@ fn prints_each_schedule_and_marks_overrides() {
     // Panels total their circuits; the root (the supply) does not.
     assert_eq!(schedule.iter().filter(|t| *t == "TOTAL").count(), 2);
     // Nothing on the other sheets is overridden.
-    assert!(!sheets[2].1.iter().any(|t| t.starts_with("* Set by")));
+    assert!(!sheets[3].1.iter().any(|t| t.starts_with("* Set by")));
 }
 
 #[test]
 fn draws_the_riser_with_its_feeder_labels() {
     let sheets = sheets("760x1000", true);
-    let riser = &sheets[0].1;
+    let riser = &sheets[1].1;
     assert!(riser.iter().any(|t| t == "Utility Service"));
     assert!(riser
         .iter()
@@ -281,7 +282,7 @@ fn dispatch_file_writes_the_sheet_set() {
 
 #[test]
 fn prints_the_overload_column_only_with_a_nameplate_motor() {
-    assert!(!sheets("760x1000", true)[1]
+    assert!(!sheets("760x1000", true)[2]
         .1
         .iter()
         .any(|t| t == "OVERLOAD (A)"));
@@ -298,7 +299,7 @@ fn prints_the_overload_column_only_with_a_nameplate_motor() {
         .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
         .unwrap();
     // PEC 2017 4.30.3.2(A)(1): 7.2 A × 1.25 = 9 A.
-    let schedule = &sheets[1].1;
+    let schedule = &sheets[2].1;
     let at = schedule
         .iter()
         .position(|t| t == "OVERLOAD (A)")
@@ -499,4 +500,58 @@ fn counts_lighting_and_receptacle_outlets_per_circuit_1_3_2_1_e_2() {
     let row = row_after(&schedule, "6 - Lamps");
     let pvc = row.iter().position(|t| t == "PVC").unwrap();
     assert_eq!(row[pvc + 1], "6");
+}
+
+#[test]
+fn draws_the_appendix_a_legend_of_the_symbols_used_1_3_2_1_b() {
+    let sheets = sheets("760x1000", true);
+    let (title, legend) = &sheets[0];
+    assert_eq!(title, "LEGEND AND GENERAL NOTES");
+    // Appendix A (rendered PDF pp. 971-973) item names, for what the riser draws: the
+    // fixture has a transformer, a meter, MDP and LP-1 (lighting), no power panelboard.
+    for item in [
+        "LEGEND",
+        "1.3 Ground (Earth)",
+        "1.7 Kilowatt-Hour Meter",
+        "1.11 Circuit Breaker",
+        "1.14 Main Distribution Panelboard (MDP)",
+        "1.16 Lighting Panelboard (LP)",
+        "1.37 Wiring Symbols (cross-lines indicate number of wires)",
+        "3.1 Transformer with Two Separate Windings",
+    ] {
+        assert!(legend.iter().any(|t| t == item), "no {item:?}: {legend:?}");
+    }
+    assert!(!legend.iter().any(|t| t.starts_with("1.15")));
+    // Without a fault source the project has no transformer to show.
+    let sheets = self::sheets("760x1000", false);
+    assert!(!sheets[0].1.iter().any(|t| t.starts_with("3.1")));
+}
+
+#[test]
+fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
+    let sheets = sheets("760x1000", true);
+    let notes = &sheets[0].1;
+    let has = |text: &str| notes.iter().any(|t| t == text);
+    assert!(has("GENERAL NOTES"));
+    // (1) nature of service: phases, wires, voltage and frequency.
+    assert!(
+        has("(1) Nature of electrical service: single-phase, 2-wire plus equipment grounding conductor, 230 V, 60 Hz, from the Utility Service."),
+        "{notes:?}"
+    );
+    // (2)(a), (b): MDP (on the supply) and LP-1 are THHN-Cu in PVC; the loads name no wire.
+    assert!(has("(2) Type of wiring:"));
+    assert!(has("a. Service entrance: THHN-Cu in PVC conduit."));
+    assert!(has("b. Feeders and sub-feeders: THHN-Cu in PVC conduit."));
+    assert!(has("c. Branch circuits: not specified."));
+    // (4) grounding, (5) the main disconnecting means: MDP's breaker.
+    assert!(notes
+        .iter()
+        .any(|t| t.starts_with("(4) System grounding: ")));
+    assert!(
+        notes.iter().any(
+            |t| t.starts_with("(5) Main disconnecting means: MDP, circuit breaker ")
+                && t.contains(" AF, 2P.")
+        ),
+        "{notes:?}"
+    );
 }

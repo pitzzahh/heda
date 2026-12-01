@@ -13,7 +13,8 @@ use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
 use crate::riser::{
-    phase_label, RiserLayout, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH, TRANSFORMER_HEIGHT,
+    phase_label, RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH,
+    TRANSFORMER_HEIGHT,
 };
 use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
@@ -1223,6 +1224,210 @@ fn draw_riser(w: &mut Writer, layout: &RiserLayout) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Legend and general notes, PEC 2017 1.3.2.1(B) and (C)
+
+/// Legend scale, mm per layout px.
+const LEGEND_SCALE: f64 = 0.3;
+
+/// The Appendix A symbols the riser draws, each by its item name (rendered PDF pp. 971-973),
+/// then the general notes heda has the data for.
+fn draw_legend_and_notes(w: &mut Writer, input: &SheetSetInputs, riser: &RiserLayout) {
+    if riser.boxes.is_empty() {
+        return;
+    }
+    w.start("LEGEND AND GENERAL NOTES");
+    w.heading("LEGEND", true);
+    let symbol = |used: bool, name: &str, ops: Vec<Op>| used.then(|| (name.to_string(), ops));
+    let wire = |layout: RiserLayout| riser_ops(&layout, &w.metrics, [-1e9, -1e9, 1e9, 1e9]);
+    let panel = |kind: &str| riser.boxes.iter().any(|b| b.symbol == Some(kind));
+    let items: Vec<(String, Vec<Op>)> = [
+        symbol(
+            riser.ground.is_some(),
+            "1.3 Ground (Earth)",
+            wire(RiserLayout {
+                ground: Some([18.0, 6.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            riser.meter.is_some(),
+            "1.7 Kilowatt-Hour Meter",
+            wire(RiserLayout {
+                wires: vec![vec![[30.0, 2.0], [30.0, 38.0]]],
+                meter: Some([30.0, 20.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            true,
+            "1.11 Circuit Breaker",
+            wire(RiserLayout {
+                wires: vec![
+                    vec![[30.0, 0.0], [30.0, 9.0]],
+                    vec![[30.0, 31.0], [30.0, 40.0]],
+                ],
+                breakers: vec![[30.0, 9.0]],
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            panel("MDP"),
+            "1.14 Main Distribution Panelboard (MDP)",
+            panel_symbol_ops("MDP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            panel("PP"),
+            "1.15 Power Panelboard (PP)",
+            panel_symbol_ops("PP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            panel("LP"),
+            "1.16 Lighting Panelboard (LP)",
+            panel_symbol_ops("LP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            !riser.ticks.is_empty(),
+            "1.37 Wiring Symbols (cross-lines indicate number of wires)",
+            wire(RiserLayout {
+                wires: vec![vec![[30.0, 0.0], [30.0, 40.0]]],
+                ticks: vec![Tick {
+                    x: 30.0,
+                    y: 15.0,
+                    count: 3.0,
+                }],
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            riser.transformer.is_some(),
+            "3.1 Transformer with Two Separate Windings",
+            wire(RiserLayout {
+                transformer: Some([30.0, 0.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let row = 44.0 * LEGEND_SCALE;
+    for (name, ops) in items {
+        w.fit(row);
+        let (left, top) = (w.left(), w.y + w.font);
+        w.ops().push(Op::Group {
+            clip: [left, top, 60.0 * LEGEND_SCALE, row],
+            transform: [LEGEND_SCALE, 0.0, 0.0, LEGEND_SCALE, left, top],
+            ops,
+        });
+        let font = w.font;
+        w.text(
+            left + 25.0,
+            top + row / 2.0 + font * 0.35,
+            &name,
+            font,
+            false,
+            Align::Left,
+        );
+        w.y = top + row;
+    }
+    w.y += w.font;
+    w.heading("GENERAL NOTES", true);
+    for line in general_notes(input) {
+        w.heading(&line, false);
+    }
+}
+
+/// PEC 2017 1.3.2.1(C) general notes, the items heda has the data for: (1) the service,
+/// (2) the wiring, (4) grounding and (5) the main disconnecting means. (2)(c)-(d) fire
+/// alarm and signaling, (3) special equipment and (6) clearances and mounting heights are
+/// the engineer's to add.
+fn general_notes(input: &SheetSetInputs) -> Vec<String> {
+    let graph = input.graph;
+    let Some(root) = graph.root() else {
+        return vec![];
+    };
+    let form = root.highest_unit_form.as_ref();
+    let phase = form.and_then(|f| f.phase.as_deref());
+    let service = match phase {
+        Some(phases::THREE_PHASE_WYE) => {
+            "three-phase, 4-wire plus equipment grounding conductor, 400Y/230 V"
+        }
+        Some(phases::THREE_PHASE_DELTA) => {
+            "three-phase, 3-wire plus equipment grounding conductor, 230 V"
+        }
+        _ => "single-phase, 2-wire plus equipment grounding conductor, 230 V",
+    };
+    let source = form
+        .and_then(|f| f.distribution_unit.clone())
+        .unwrap_or_else(|| "supply".into());
+    let mains: Vec<&Node> = graph
+        .children(&root.id)
+        .filter(|n| n.node_type == "panel")
+        .collect();
+    let all = graph.preorder(root);
+    let wiring = |nodes: &[&Node]| {
+        let mut kinds: Vec<String> = vec![];
+        for node in nodes {
+            let kind = match (
+                node.conductor_insulation.as_deref(),
+                node.conduit_type.as_deref(),
+            ) {
+                (Some(wire), Some(conduit)) => format!("{wire} in {conduit} conduit"),
+                (Some(wire), None) => wire.to_string(),
+                (None, Some(conduit)) => format!("{conduit} conduit"),
+                (None, None) => continue,
+            };
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        if kinds.is_empty() {
+            "not specified".to_string()
+        } else {
+            kinds.join("; ")
+        }
+    };
+    let feeders: Vec<&Node> = all
+        .iter()
+        .copied()
+        .filter(|n| n.node_type == "panel" && !mains.iter().any(|m| m.id == n.id))
+        .collect();
+    let branches: Vec<&Node> = all
+        .iter()
+        .copied()
+        .filter(|n| n.node_type == "load")
+        .collect();
+    let mut rows = HashMap::new();
+    let disconnects: Vec<String> = mains
+        .iter()
+        .map(|main| {
+            let row = load_row(graph, main, &mut rows);
+            let name = main.schedule_name().unwrap_or_else(|| "Main".into());
+            let pole = doc_value(input.docs, &main.id, "pole")
+                .map(|p| format!(", {p}P"))
+                .unwrap_or_default();
+            format!(
+                "{name}, circuit breaker {} AT / {} AF{pole}",
+                num(row.at),
+                num(row.ampere_frames)
+            )
+        })
+        .collect();
+    vec![
+        format!("(1) Nature of electrical service: {service}, 60 Hz, from the {source}."),
+        "(2) Type of wiring:".into(),
+        format!("a. Service entrance: {}.", wiring(&mains)),
+        format!("b. Feeders and sub-feeders: {}.", wiring(&feeders)),
+        format!("c. Branch circuits: {}.", wiring(&branches)),
+        "(4) System grounding: grounding electrode conductor by Table 2.50.3.17 at the service, and an equipment grounding conductor in every circuit by Table 2.50.6.13, as on the riser diagram and the schedules.".into(),
+        format!(
+            "(5) Main disconnecting means: {}. Overcurrent protection and branch circuit wiring as on the schedules of loads.",
+            if disconnects.is_empty() { "none".into() } else { disconnects.join("; ") }
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------------------
 // Title block
 
 /// PEC 2017 1.3.2.2 (A)–(F), in a 40 mm strip across the bottom of the sheet.
@@ -1496,6 +1701,7 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
         metrics: Metrics::new(),
     };
     let riser = std::mem::take(&mut input.riser);
+    draw_legend_and_notes(&mut w, &input, &riser);
     draw_riser(&mut w, &riser);
     draw_schedules(&mut w, &mut input);
     draw_voltage_drops(&mut w, &mut input);
