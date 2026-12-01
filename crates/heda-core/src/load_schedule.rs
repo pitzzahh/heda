@@ -52,6 +52,9 @@ pub struct LoadRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub breaker_warning: Option<String>,
     /// What the circuit adds to its panel's feeder load.
+    /// The fewest breaker poles the circuit takes (PEC 2017 2.40.1.15), which the pole
+    /// picker offers from.
+    pub min_poles: u8,
     #[serde(skip)]
     pub feeder: FeederShare,
 }
@@ -198,6 +201,7 @@ pub fn load_row<'g>(
     let ambient_temp =
         num::positive(node.load_data.as_ref().and_then(|d| d.ambient_temperature)).unwrap_or(30.0);
     let (va, current) = own_load(node, supply);
+    let min_poles = phases::min_poles(node, phases::supply_phase_of(graph.root()));
     // Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
     // polyphase motors other than wound-rotor"; Table 4.30.14.5(B)).
     let motor_type = node
@@ -326,6 +330,7 @@ pub fn load_row<'g>(
                 true,
             ),
             breaker_warning: None,
+            min_poles,
             feeder: feeder.share.on(label),
         }
     } else {
@@ -381,6 +386,7 @@ pub fn load_row<'g>(
                 }),
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
             // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
+            min_poles,
             feeder: if motor {
                 FeederShare {
                     va,
@@ -629,6 +635,7 @@ mod tests {
             overload: None,
             conductor_warning: None,
             breaker_warning: None,
+            min_poles: 1,
             feeder: FeederShare::default(),
         }
     }

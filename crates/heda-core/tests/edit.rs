@@ -151,6 +151,9 @@ fn a_new_load_type_takes_its_poles_unless_the_user_changed_them() {
     run(&mut session, "update_node", update("three_phase_equipment")).unwrap();
     assert_eq!(doc(&mut session, &id)["pole"], "3");
 
+    run(&mut session, "update_node", update("lighting_load")).unwrap();
+    assert_eq!(doc(&mut session, &id)["pole"], "1");
+
     // The user picks 2 poles; a later edit keeps them.
     run(
         &mut session,
@@ -158,8 +161,67 @@ fn a_new_load_type_takes_its_poles_unless_the_user_changed_them() {
         json!({ "patches": [{ "id": id, "set": { "pole": "2" } }] }),
     )
     .unwrap();
-    run(&mut session, "update_node", update("lighting_load")).unwrap();
+    run(&mut session, "update_node", update("convenience_outlet")).unwrap();
     assert_eq!(doc(&mut session, &id)["pole"], "2");
+}
+
+/// PEC 2017 2.40.1.15(A), (B) (PDF p.109): a trip unit in series with each ungrounded
+/// conductor, and the breaker opens all of them: three on a three-phase circuit, two on a
+/// single-phase circuit of a 230 V delta system (line to line), one line to neutral on
+/// 400Y/230 V or a single-phase system.
+#[test]
+fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
+    let pole = |id: &str, pole: &str| json!({ "patches": [{ "id": id, "set": { "pole": pole } }] });
+    let mut wye = session("three_phase_wye");
+    let motor = add_load(&mut wye, "P", "three_phase_equipment", 1.0);
+    let lighting = add_load(&mut wye, "P", "lighting_load", 2.0);
+    for refused in ["1", "2"] {
+        assert!(run(&mut wye, "patch_nodes", pole(&motor, refused))
+            .is_err_and(|error| error.contains("2.40.1.15")));
+    }
+    assert_eq!(doc(&mut wye, &motor)["pole"], "3");
+    run(&mut wye, "patch_nodes", pole(&lighting, "2")).unwrap();
+
+    let mut delta = session("three_phase_delta");
+    let line_to_line = add_load(&mut delta, "P", "lighting_load", 1.0);
+    assert!(run(&mut delta, "patch_nodes", pole(&line_to_line, "1")).is_err());
+    run(&mut delta, "patch_nodes", pole(&line_to_line, "3")).unwrap();
+
+    let mut one_phase = session("one_phase");
+    let load = add_load(&mut one_phase, "P", "lighting_load", 1.0);
+    run(&mut one_phase, "patch_nodes", pole(&load, "1")).unwrap();
+
+    // The schedule rows give the fewest poles, which the pole picker starts from.
+    let rows = run(&mut wye, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&motor]["min_poles"], 3);
+    assert_eq!(rows[&lighting]["min_poles"], 1);
+    let rows = run(&mut delta, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&line_to_line]["min_poles"], 2);
+}
+
+#[test]
+fn a_load_that_becomes_three_phase_takes_three_poles() {
+    // The user's 2 poles on a single-phase load are too few once it is three-phase
+    // (2.40.1.15): the edit gives it the three-phase poles and wires.
+    let mut session = session("three_phase_wye");
+    let id = add_load(&mut session, "P", "lighting_load", 1.0);
+    run(
+        &mut session,
+        "patch_nodes",
+        json!({ "patches": [{ "id": id, "set": { "pole": "2" } }] }),
+    )
+    .unwrap();
+    run(
+        &mut session,
+        "update_node",
+        json!({ "id": id, "parent_id": "P", "node": { "load_data": load_data("three_phase_equipment", 1.0) } }),
+    )
+    .unwrap();
+    let node = doc(&mut session, &id);
+    assert_eq!(
+        (node["pole"].clone(), node["conductor_qty"].clone()),
+        (json!("3"), json!(3))
+    );
 }
 
 #[test]

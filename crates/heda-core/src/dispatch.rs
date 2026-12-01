@@ -38,7 +38,7 @@ pub fn dispatch(session: &mut Session, command: &str, args: Value) -> Result<Val
         }
         "patch_nodes" => {
             let PatchNodes { patches } = parse(args)?;
-            let plan = edit::patch_nodes(session.tree(), patches);
+            let plan = edit::patch_nodes(session.tree(), patches)?;
             to_json(session.commit(plan)?)
         }
         "add_node" => {

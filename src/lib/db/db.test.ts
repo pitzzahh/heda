@@ -1543,9 +1543,10 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		})!;
 		expect([back.pole, back.conductor_qty]).toEqual(['1', 2]);
 
+		// The user's 1 pole would be too few on three phases (PEC 2017 2.40.1.15): it takes 3.
 		await patchNode(b.id, { conductor_qty: 3 });
-		const kept = await to3p(b.id, 3);
-		expect([kept.pole, kept.conductor_qty]).toEqual(['1', 3]);
+		const raised = await to3p(b.id, 3);
+		expect([raised.pole, raised.conductor_qty]).toEqual(['3', 3]);
 	});
 
 	it('drag and drop refuses moves that break the tree or the supply', async () => {

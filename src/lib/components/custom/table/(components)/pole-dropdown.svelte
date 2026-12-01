@@ -5,6 +5,8 @@
 		current_pole: '1' | '2' | '3';
 		node: PhaseLoadSchedule;
 	}
+
+	const POLES = ['1', '2', '3'] as const;
 </script>
 
 <script lang="ts">
@@ -39,7 +41,8 @@
 		{/if}
 	</Select.Trigger>
 	<Select.Content class="text-sm">
-		{#each ['1', '2', '3'] as pole (pole)}
+		<!-- PEC 2017 2.40.1.15: a pole on each ungrounded conductor, so none below the engine's minimum. -->
+		{#each POLES.filter((pole) => Number(pole) >= node.min_poles) as pole (pole)}
 			<Select.Item value={pole} disabled={selected_pole === pole}>
 				{pole}
 			</Select.Item>

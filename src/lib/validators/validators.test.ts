@@ -437,9 +437,14 @@ describe('validators', () => {
 			phase_va: { A: 1, B: 1, C: 1 },
 			balanced_current: 1.4,
 			unbalance: 0,
-			ampacity: 261.12
+			ampacity: 261.12,
+			min_poles: 3
 		};
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, row).success).toBe(true);
+		// PEC 2017 2.40.1.15: every computed circuit says its fewest breaker poles.
+		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, min_poles: undefined }).success).toBe(
+			false
+		);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, unbalance: '0' }).success).toBe(false);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, ampacity: null }).success).toBe(false);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, phase: 'Z' }).success).toBe(false);
