@@ -406,7 +406,10 @@ pub fn supply_side_lines(pv: &SolarPv, service_rating: Option<f64>) -> Vec<Strin
 /// the primary source's breaker plus 125 % of the inverter current, or (2) a breaker on the
 /// load side of the connection rated no more than that ampacity, which heda leaves to the
 /// designer. (b): taps on that feeder are sized on the same sum in place of the feeder
-/// breaker's rating, by the feeder tap rules (`tap_ampacities`).
+/// breaker's rating, by the feeder tap rules (`tap_ampacities`). The panel at the end is
+/// then fed by both sources, so (c) rates its busbar: by (1), the same sum, with the feeder
+/// breaker protecting the busbar, within the busbar's ampacity; (2)–(4) place the inverter
+/// breaker on the busbar, which a feeder connection does not.
 pub fn feeder_lines(pv: &SolarPv, feeder_at: f64, ampacity: Option<f64>) -> Vec<String> {
     let Some(current) = num::positive(pv.inverter_current) else {
         return vec!["PV on feeder".into(), MARKING.into()];
@@ -429,6 +432,15 @@ pub fn feeder_lines(pv: &SolarPv, feeder_at: f64, ampacity: Option<f64>) -> Vec<
         up(three_m),
         up(seven_m)
     ));
+    lines.push(match num::positive(pv.busbar_rating) {
+        Some(busbar) => format!(
+            "PV on busbar: {} A of {} A{}",
+            up(need),
+            show(busbar),
+            if exceeds(need, busbar) { ", OVER" } else { "" }
+        ),
+        None => "Busbar rating not set".into(),
+    });
     lines.push(MARKING.into());
     lines
 }

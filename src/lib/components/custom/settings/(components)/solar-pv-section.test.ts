@@ -19,9 +19,12 @@ describe('toStored', () => {
 			supply_side: true,
 			panel: 'MDP'
 		});
+		// On a feeder the panel's busbar is still checked by 7.5.1.12(B)(2)(c)(1), but the
+		// center-fed and engineered methods are for a back-fed busbar only.
 		expect(toStored({ panel: 'MDP', on_feeder: true, ...BUSBAR })).toEqual({
 			panel: 'MDP',
-			on_feeder: true
+			on_feeder: true,
+			busbar_rating: 100
 		});
 	});
 });

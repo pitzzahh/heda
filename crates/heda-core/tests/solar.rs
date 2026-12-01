@@ -434,12 +434,16 @@ fn a_supply_side_connection_needs_a_service() {
 }
 
 fn feeder_lines(inverter_current: f64, main_at: f64) -> Vec<String> {
+    feeder_lines_on(inverter_current, main_at, json!(null))
+}
+
+fn feeder_lines_on(inverter_current: f64, main_at: f64, busbar_rating: Value) -> Vec<String> {
     // MDP fed by 22 mm² THHN: up to 100 A the terminations take the 60 °C column, 70 A
     // (Table 3.10.2.6(B)(16), 1.10.1.14(C)); at 90 °C, 30 °C ambient, it carries 95 A.
     let nodes = vec![
         json!({ "id": "root", "node_type": "root", "highest_unit_form": {
             "phase": "one_phase", "solar_pv": { "inverter_current": inverter_current,
-                "panel": "MDP", "on_feeder": true } } }),
+                "panel": "MDP", "on_feeder": true, "busbar_rating": busbar_rating } } }),
         json!({ "id": "MDP", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
             "conductor_sets": 1, "conductor_qty": 2, "overrided_at": main_at,
             "overrided_conductor_size": 22,
@@ -463,6 +467,7 @@ fn a_feeder_connection_needs_the_ampacity_or_a_load_side_breaker() {
         [
             "PV on feeder: 70 A of 70 A",
             "Taps: 3 m ≥ 7 A, 7.5 m ≥ 23.34 A",
+            "Busbar rating not set",
             MARK
         ]
     );
@@ -474,9 +479,28 @@ fn a_feeder_connection_needs_the_ampacity_or_a_load_side_breaker() {
             "Needs load-side CB ≤ 70 A",
             // 71.25 / 10 = 7.125 A, 71.25 / 3 = 23.75 A.
             "Taps: 3 m ≥ 7.13 A, 7.5 m ≥ 23.75 A",
+            "Busbar rating not set",
             MARK
         ]
     );
+}
+
+/// PEC 2017 7.5.1.12(B) (PDF p.734–735): the panel the feeder supplies is fed by both
+/// sources, so its busbar takes (B)(2)(c); on a feeder connection heda applies (c)(1), the
+/// general rule: 125 % of the inverter current plus the device protecting the busbar (here
+/// the feeder breaker) within the busbar's ampacity. The end-placement methods (2)–(4)
+/// place the inverter breaker on the busbar, which a feeder connection does not.
+#[test]
+fn a_feeder_connection_checks_the_panels_busbar_7_5_1_12_b_2_c_1() {
+    // 50 A + 16 A × 125 % = 70 A ≤ 100 A busbar.
+    let lines = feeder_lines_on(16.0, 50.0, json!(100));
+    assert_eq!(lines[lines.len() - 2], "PV on busbar: 70 A of 100 A");
+    // 70 A is the limit itself ("shall not exceed").
+    let lines = feeder_lines_on(16.0, 50.0, json!(70));
+    assert_eq!(lines[lines.len() - 2], "PV on busbar: 70 A of 70 A");
+    // 70 A > 60 A busbar.
+    let lines = feeder_lines_on(16.0, 50.0, json!(60));
+    assert_eq!(lines[lines.len() - 2], "PV on busbar: 70 A of 60 A, OVER");
 }
 
 #[test]
