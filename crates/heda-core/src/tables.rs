@@ -36,6 +36,22 @@ pub const GENERAL_LIGHTING_UNIT_LOADS: [(&str, &str, f64); 20] = [
     ("storage_spaces", "Storage spaces", 2.0),
 ];
 
+/// PEC 2017 Table 2.20.3.3 (rendered PDF p. 79): lighting load demand factors, as
+/// `(occupancy, [(up_to_va, factor)])`, each band applying to the VA up to its bound past
+/// the band before. "All others" take 100 % and are not listed.
+pub const LIGHTING_DEMAND_FACTORS: [(&str, &[(f64, f64)]); 4] = [
+    (
+        "dwelling",
+        &[(3_000.0, 1.0), (120_000.0, 0.35), (f64::INFINITY, 0.25)],
+    ),
+    ("hospitals", &[(50_000.0, 0.4), (f64::INFINITY, 0.2)]),
+    (
+        "hotels",
+        &[(20_000.0, 0.5), (100_000.0, 0.4), (f64::INFINITY, 0.3)],
+    ),
+    ("warehouses", &[(12_500.0, 1.0), (f64::INFINITY, 0.5)]),
+];
+
 /// PEC 2017 Table 2.40.1.6(A): standard ampere ratings for fuses and inverse time circuit breakers.
 pub const STANDARD_AMPERE_RATINGS: [f64; 37] = [
     15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 125.0,

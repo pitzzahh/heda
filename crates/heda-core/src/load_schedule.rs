@@ -81,6 +81,21 @@ pub struct FeederShare {
     /// above it carries its imbalance.
     pub phase_va: Option<PhaseVa>,
     pub pair_va: Option<PairVa>,
+    /// The general lighting in it of each `tables::LIGHTING_DEMAND_FACTORS` occupancy, at
+    /// 100 %: each feeder above takes Table 2.20.3.3 on all of it (2.20.3.3).
+    pub lighting: [Lighting; 4],
+}
+
+/// General lighting of one Table 2.20.3.3 occupancy in a feeder share: its `connected` VA,
+/// which the table's bands read, and the share it adds (`va`, `current` and a three-phase
+/// panel's split, as in `FeederShare`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Lighting {
+    pub connected: f64,
+    pub va: f64,
+    pub current: f64,
+    pub phase_va: Option<PhaseVa>,
+    pub pair_va: Option<PairVa>,
 }
 
 impl FeederShare {
@@ -418,10 +433,21 @@ pub fn load_row<'g>(
                     others: false,
                     phase_va: None,
                     pair_va: None,
+                    lighting: Default::default(),
                 }
             } else {
                 // An unknown load type has no factor; it adds its VA as it is.
                 let factor = sizing::load_factor(load_type, continuous).unwrap_or(1.0);
+                let mut lighting: [Lighting; 4] = Default::default();
+                if let Some(class) = demand_class(node) {
+                    lighting[class] = Lighting {
+                        connected: va,
+                        va: va * factor,
+                        current: current * factor,
+                        phase_va: None,
+                        pair_va: None,
+                    };
+                }
                 FeederShare {
                     va: va * factor,
                     current: current * factor,
@@ -430,6 +456,7 @@ pub fn load_row<'g>(
                     others: va > 0.0,
                     phase_va: None,
                     pair_va: None,
+                    lighting,
                 }
             },
         }
@@ -593,6 +620,34 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
     let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
     let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
+    // Table 2.20.3.3 on all the lighting of each occupancy below the panel: what it leaves
+    // off each circuit's share, in proportion, so the continuous part keeps its 125 %.
+    let demand: Vec<CircuitTotal> = (0..tables::LIGHTING_DEMAND_FACTORS.len())
+        .flat_map(|class| {
+            let connected: f64 = circuits
+                .iter()
+                .map(|(_, row)| row.feeder.lighting[class].connected)
+                .sum();
+            let off = if connected > 0.0 {
+                1.0 - lighting_demand(class, connected) / connected
+            } else {
+                0.0
+            };
+            circuits
+                .iter()
+                .filter(move |(_, row)| off > 0.0 && row.feeder.lighting[class].connected > 0.0)
+                .map(move |(_, row)| {
+                    let part = row.feeder.lighting[class];
+                    CircuitTotal {
+                        va: -off * part.va,
+                        current: -off * part.current,
+                        phase: &row.phase,
+                        split: split(supply, part.phase_va, part.pair_va)
+                            .map(|shares| shares.map(|share| -off * share)),
+                    }
+                })
+        })
+        .collect();
     let total = |extra: Option<(Motor, f64)>| {
         let mut parts: Vec<CircuitTotal> = circuits
             .iter()
@@ -611,6 +666,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
                 split: None,
             });
         }
+        parts.extend(demand.iter().copied());
         phases::panel_totals(panel, &parts)
     };
     let load = total(motor.map(|m| (m, 0.25))).current;
@@ -618,7 +674,45 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
         Some(m) if m.current > 0.0 => total(Some((m, m.at / m.current - 1.0))).current,
         _ => load,
     };
-    let own = total(None);
+    // What the panel passes up stays at 100 %: the feeder above takes the table again on
+    // the lighting of all its panels together.
+    let own = phases::panel_totals(
+        panel,
+        &circuits
+            .iter()
+            .map(|(_, row)| CircuitTotal {
+                va: row.feeder.va,
+                current: row.feeder.current,
+                phase: &row.phase,
+                split: split(supply, row.feeder.phase_va, row.feeder.pair_va),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let lighting = std::array::from_fn(|class| {
+        let parts: Vec<CircuitTotal> = circuits
+            .iter()
+            .map(|(_, row)| {
+                let part = row.feeder.lighting[class];
+                CircuitTotal {
+                    va: part.va,
+                    current: part.current,
+                    phase: &row.phase,
+                    split: split(supply, part.phase_va, part.pair_va),
+                }
+            })
+            .collect();
+        let totals = phases::panel_totals(panel, &parts);
+        Lighting {
+            connected: circuits
+                .iter()
+                .map(|(_, row)| row.feeder.lighting[class].connected)
+                .sum(),
+            va: totals.va,
+            current: totals.current,
+            phase_va: totals.phase_va,
+            pair_va: totals.pair_va,
+        }
+    });
     Feeder {
         load,
         ceiling: ceiling.max(load),
@@ -630,8 +724,39 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             others: circuits.iter().any(|(_, row)| row.feeder.others),
             phase_va: own.phase_va,
             pair_va: own.pair_va,
+            lighting,
         },
     }
+}
+
+/// The `tables::LIGHTING_DEMAND_FACTORS` row of a general lighting load's occupancy, none
+/// for "All others" (100 %) and for a dwelling unit over 150 m², whose lighting load
+/// 2.20.3.23 computes "with 100 percent demand factor".
+// shortcut: one general lighting row is taken as one dwelling unit's floor area.
+fn demand_class(node: &Node) -> Option<usize> {
+    if node.load_type() != Some(GENERAL_LIGHTING) {
+        return None;
+    }
+    let data = node.load_data.as_ref()?;
+    let occupancy = data.occupancy.as_deref()?;
+    if occupancy == occupancies::DWELLING && data.quantity.unwrap_or(0.0) > 150.0 {
+        return None;
+    }
+    tables::LIGHTING_DEMAND_FACTORS
+        .iter()
+        .position(|(row, _)| *row == occupancy)
+}
+
+/// Table 2.20.3.3 on `va` of general lighting of the row `class`: each band's factor on
+/// the VA that falls in it.
+fn lighting_demand(class: usize, va: f64) -> f64 {
+    let (_, bands) = tables::LIGHTING_DEMAND_FACTORS[class];
+    let mut below = 0.0;
+    bands.iter().fold(0.0, |demand, &(up_to, factor)| {
+        let band = (va.min(up_to) - below).max(0.0);
+        below = up_to;
+        demand + band * factor
+    })
 }
 
 /// The motor at or below the circuits that is largest by `key`.
@@ -815,6 +940,18 @@ mod tests {
             phase_loads(Supply::Delta, &delta),
             Some([Some(100.0), Some(300.0), Some(500.0)])
         );
+    }
+
+    /// PEC 2017 Table 2.20.3.3, dwelling units: 3000 at 100 %, 3001 to 120 000 at 35 %,
+    /// the remainder at 25 %.
+    #[test]
+    fn table_2_20_3_3_takes_each_band_at_its_factor() {
+        let dwelling = 0;
+        assert_eq!(lighting_demand(dwelling, 2_000.0), 2_000.0);
+        // 3000 + 117 000 × 35 % + 10 000 × 25 % = 3000 + 40 950 + 2500.
+        assert!((lighting_demand(dwelling, 130_000.0) - 46_450.0).abs() < 1e-6);
+        // Hotels: 20 000 × 50 % + 80 000 × 40 % + 50 000 × 30 % = 10 000 + 32 000 + 15 000.
+        assert!((lighting_demand(2, 150_000.0) - 57_000.0).abs() < 1e-6);
     }
 
     #[test]

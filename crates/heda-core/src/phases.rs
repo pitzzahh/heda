@@ -297,6 +297,7 @@ pub fn unbalance_percent(loads: [f64; 3]) -> f64 {
 }
 
 /// A computed circuit as a panel total sees it.
+#[derive(Clone, Copy)]
 pub struct CircuitTotal<'a> {
     pub va: f64,
     pub current: f64,
