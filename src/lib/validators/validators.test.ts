@@ -103,6 +103,8 @@ describe('validators', () => {
 			v.safeParse(NODE_DOC_SCHEMA, { id: 'n1', node_type: 'root', child_ids: [] }).success
 		).toBe(true);
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit Wattage').success).toBe(true);
+		// PEC 2017 2.20.2.5(D), (I): luminaires and receptacles are calculated in VA.
+		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit VA').success).toBe(true);
 		expect(v.safeParse(QUANTITY_LABEL_FIELD, 'Floor area').success).toBe(true);
 		expect(v.safeParse(BUTTON_STATE_FIELD, 'loading').success).toBe(true);
 		expect(v.safeParse(EXCEL_EXPORT_TYPE_FIELD, 'VOLTAGE_DROP').success).toBe(true);

@@ -66,13 +66,14 @@ export const DEFAULT_TERMINAL_TEMPERATURES = [
 
 export const DEFAULT_LOADS = [
 	{
-		description: 'Lighting Outlet (50W)',
+		// PEC 2017 2.20.2.5(D): a luminaire's maximum VA rating, not its lamp watts.
+		description: 'Lighting Outlet (50 VA)',
 		varies: '50',
 		continuous: true,
 		type: default_load_types.LIGHTING_LOAD
 	},
 	{
-		description: 'Lighting Outlet (100W)',
+		description: 'Lighting Outlet (100 VA)',
 		varies: '100',
 		continuous: true,
 		type: default_load_types.LIGHTING_LOAD
@@ -183,8 +184,8 @@ export const DEFAULT_PHASES = [
 ] as const;
 
 export const load_type_to_varies_label = {
-	[default_load_types.LIGHTING_LOAD]: 'Unit Wattage',
-	[default_load_types.CONVENIENCE_OUTLET]: 'Unit Wattage',
+	[default_load_types.LIGHTING_LOAD]: 'Unit VA',
+	[default_load_types.CONVENIENCE_OUTLET]: 'Unit VA',
 	[default_load_types.GENERAL_LIGHTING]: 'Unit Load',
 	[default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER]: 'Horsepower Rating',
 	[default_load_types.ONE_P_MOTOR__RATED_CURRENT]: 'Current Rating',

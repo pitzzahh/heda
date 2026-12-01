@@ -137,7 +137,7 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 /// ratings, Ch. 10 conduit fill, heating at 125 %), once marked only by `pec_2017_sizing`.
 /// 2: conductors by 3.10.2.6(B) and 1.10.1.14(C), continuous loads, dwelling circuits
 /// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15). 4: general
-/// lighting occupancies (Table 2.20.2.3).
+/// lighting occupancies (Table 2.20.2.3), lighting presets in VA (2.20.2.5(D)).
 fn revision_of(root: &Value) -> u32 {
     let form = &root["highest_unit_form"];
     match form["pec_2017_revision"].as_f64() {
@@ -228,6 +228,30 @@ fn occupancy(node: &mut Value) {
     }
 }
 
+/// The lighting presets once named in watts, and their names in VA (2.20.2.5(D)).
+const LIGHTING_PRESETS: [(&str, &str); 2] = [
+    ("Lighting Outlet (50W)", "Lighting Outlet (50 VA)"),
+    ("Lighting Outlet (100W)", "Lighting Outlet (100 VA)"),
+];
+
+/// Revision 4: a default lighting load takes its preset's name in VA; a custom load
+/// keeps the name the user typed.
+fn lighting_preset(node: &mut Value) {
+    let load = &node["load_data"];
+    if load["config_preference"] != "DEFAULT" {
+        return;
+    }
+    let Some(description) = load["load_description"].as_str() else {
+        return;
+    };
+    if let Some((old, new)) = LIGHTING_PRESETS
+        .iter()
+        .find(|(old, _)| preset_name(load) == Some(*old))
+    {
+        node["load_data"]["load_description"] = json!(description.replacen(old, new, 1));
+    }
+}
+
 /// Revision 3: a breaker saved with fewer poles than its circuit's ungrounded conductors
 /// gets one on each (PEC 2017 2.40.1.15(A), (B)), which edits now require.
 fn enough_poles(node: &mut Value, system_phase: Option<&str>) {
@@ -276,6 +300,7 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         }
         if revision < 4 {
             occupancy(node);
+            lighting_preset(node);
         }
         if revision < 1 {
             let size = node["overrided_conduit_size"].as_f64();

@@ -18,6 +18,7 @@ import {
 
 export const VARIES_LABEL_FIELD = v.picklist([
 	'Unit Wattage',
+	'Unit VA',
 	'Unit Load',
 	'Horsepower Rating',
 	'Current Rating'

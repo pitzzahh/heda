@@ -334,3 +334,25 @@ fn revision_4_gives_general_lighting_presets_their_table_2_20_2_3_occupancy() {
     assert_eq!(by_id(&nodes, "office")["load_data"]["occupancy"], "offices");
     assert_eq!(by_id(&nodes, "other")["load_data"].get("occupancy"), None);
 }
+
+#[test]
+fn revision_4_names_default_lighting_presets_in_va() {
+    // PEC 2017 2.20.2.5(D): a luminaire is calculated at its maximum VA rating.
+    let outlet = |id: &str, preference: &str| {
+        json!({
+            "id": id, "node_type": "load", "parent_id": "root",
+            "load_data": { "load_description": "4 - Lighting Outlet (100W)",
+                "load_type": "lighting_load", "quantity": 4, "varies": "100",
+                "config_preference": preference }
+        })
+    };
+    let nodes = migrate(vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "one_phase", "pec_2017_revision": 3 } }),
+        outlet("default", "DEFAULT"),
+        outlet("custom", "CUSTOM"),
+    ]);
+    let description = |id| by_id(&nodes, id)["load_data"]["load_description"].clone();
+    assert_eq!(description("default"), "4 - Lighting Outlet (100 VA)");
+    assert_eq!(description("custom"), "4 - Lighting Outlet (100W)");
+}
