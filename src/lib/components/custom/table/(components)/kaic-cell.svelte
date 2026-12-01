@@ -14,6 +14,10 @@
 	let { kaic, node }: Props = $props();
 	// Writable derived: the draft follows the stored rating (undo/redo) until the user types.
 	let kaic_value = $derived<number | null>(kaic);
+	// PEC 2017 1.10.1.9: "sufficient for the nominal circuit voltage"; a breaker's kA differs between 230 V and 400 V.
+	const hint = $derived(
+		`Interrupting rating (kA) at the circuit's nominal voltage${node.voltage ? `, ${node.voltage} V` : ''} (PEC 2017 1.10.1.9)`
+	);
 
 	/** Saves on blur; a cleared or non-positive draft falls back to the stored rating. */
 	async function commit() {
@@ -37,7 +41,8 @@
 	type="number"
 	min="0"
 	step="any"
-	aria-label="Interrupting rating (kA)"
+	aria-label={hint}
+	title={hint}
 	bind:value={kaic_value}
 	onblur={commit}
 	onkeydown={(e) => {
