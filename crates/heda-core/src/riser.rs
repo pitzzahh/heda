@@ -361,6 +361,11 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
         Supply::of(phase),
         tree,
     ));
+    let disconnects = tree.panels.len() + tree.branch_ats.len();
+    if source.is_service != Some(false) && disconnects > 6 {
+        // 2.30.6.2(A): not more than six switches or sets of circuit breakers per service.
+        lines.push(format!("Service disconnects: {disconnects}, over 6"));
+    }
     lines.extend(generator_lines(source, phase, tree));
     if let Some(pv) = &source.solar_pv {
         let panel_ambient = solar::connected_panel(pv)

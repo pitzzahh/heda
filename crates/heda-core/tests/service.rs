@@ -291,3 +291,37 @@ fn a_panel_moved_ahead_of_the_service_disconnect_takes_over_its_minimum() {
     answers_match_a_fresh_open(nodes.clone(), panel("B", 1.0));
     answers_match_a_fresh_open(nodes, panel("A", 4.0));
 }
+
+fn supply_lines(nodes: Vec<Value>) -> Vec<String> {
+    let mut session = Session::default();
+    session.open(json!({}), nodes).unwrap();
+    session.riser("root").unwrap().boxes[0].lines.clone()
+}
+
+fn panels(count: u32) -> Vec<Value> {
+    (1..=count)
+        .map(|n| panel(&format!("P{n}"), n.into()))
+        .collect()
+}
+
+#[test]
+fn a_service_has_at_most_six_disconnects_2_30_6_2_a() {
+    // "Not more than six switches or sets of circuit breakers" per service.
+    let six = [vec![root(None)], panels(6)].concat();
+    assert!(!supply_lines(six)
+        .iter()
+        .any(|l| l.starts_with("Service disconnects")));
+    let seven = [
+        vec![root(None)],
+        panels(6),
+        vec![load("a", "root", 7.0, 2.0)],
+    ]
+    .concat();
+    assert!(supply_lines(seven.clone()).contains(&"Service disconnects: 7, over 6".to_string()));
+    // A building supplied by a feeder has no service disconnects.
+    let mut feeder = seven;
+    feeder[0] = root(Some(false));
+    assert!(!supply_lines(feeder)
+        .iter()
+        .any(|l| l.starts_with("Service disconnects")));
+}
