@@ -501,6 +501,22 @@ impl Session {
             if !small_dwelling {
                 return Err("A3 sheets are only for a dwelling unit of at most 50 m² (PEC 2017 1.3.1.1(C)); mark the project as one in Settings, or pick a larger sheet.".into());
             }
+            // A load with no rating counts as 0 VA, so the 3680 VA cap can't be checked.
+            let loads: Vec<&Node> = self
+                .graph
+                .preorder(self.graph.root().ok_or("no project is open")?)
+                .into_iter()
+                .filter(|node| node.load_data.is_some())
+                .collect();
+            if let Some(load) = loads
+                .into_iter()
+                .find(|load| load_row(&self.graph, load, &mut self.load_rows).va <= 0.0)
+            {
+                return Err(format!(
+                    "A3 sheets need every load rated to check the 3680 VA of PEC 2017 1.3.1.1(C); give \"{}\" its rating, or pick a larger sheet.",
+                    load.load_data.as_ref().and_then(|data| data.load_description.as_deref()).unwrap_or_default()
+                ));
+            }
             // As the app totals it: the rows under the root, a NaN row counting as 0.
             let total_va: f64 = self
                 .graph

@@ -238,6 +238,34 @@ fn refuses_a3_above_3680_va_1_3_1_1_c() {
 }
 
 #[test]
+fn refuses_a3_while_a_load_is_unsized_1_3_1_1_c() {
+    // 1.3.1.1(C) caps A3 at a total load of 3680 VA; a load with no rating counts as
+    // 0 VA, so the total can't be checked until every load is sized.
+    let mut unrated = small_dwelling(nodes(false));
+    unrated[3]["load_data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("varies");
+    let mut session = Session::default();
+    session.open(project("A3"), unrated).unwrap();
+    let error = session
+        .sheet_set("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap_err();
+    assert!(
+        error.contains("Lights") && error.contains("1.3.1.1(C)"),
+        "{error}"
+    );
+    // The same project with every load sized (2 × 400 VA) may use A3.
+    let mut session = Session::default();
+    session
+        .open(project("A3"), small_dwelling(nodes(false)))
+        .unwrap();
+    session
+        .sheet_set("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+}
+
+#[test]
 fn dispatch_file_writes_the_sheet_set() {
     let mut session = Session::default();
     session.open(project("760x1000"), nodes(true)).unwrap();
