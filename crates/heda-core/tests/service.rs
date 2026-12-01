@@ -325,3 +325,21 @@ fn a_service_has_at_most_six_disconnects_2_30_6_2_a() {
         .iter()
         .any(|l| l.starts_with("Service disconnects")));
 }
+
+#[test]
+fn a_transformer_secondary_takes_at_most_six_devices_table_4_50_1_3_b_note_2() {
+    // 150 kVA at 230 V: 652.2 A × 125 % = 815.2 A, 800 A at most. Seven 15 A mains add up
+    // to 105 A, within it, but Note 2 permits no more than six circuit breakers.
+    let mut source = root(None);
+    source["highest_unit_form"]["transformer_kva"] = json!(150);
+    let lines = supply_lines([vec![source.clone()], panels(6)].concat());
+    assert!(
+        lines.contains(&"Secondary OCPD ≤ 800 A".to_string()),
+        "{lines:?}"
+    );
+    let lines = supply_lines([vec![source], panels(7)].concat());
+    assert!(
+        lines.contains(&"Secondary OCPD ≤ 800 A, OVER".to_string()),
+        "{lines:?}"
+    );
+}

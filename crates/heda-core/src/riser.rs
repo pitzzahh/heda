@@ -418,7 +418,8 @@ fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<Str
         lines.push(format!(
             "Secondary OCPD ≤ {} A{}",
             num(ocpd),
-            over(mains > ocpd)
+            // Note 2: at most six devices, whose ratings together stay within the one's.
+            over(mains > ocpd || tree.panels.len() + tree.branch_ats.len() > 6)
         ));
     }
     lines
