@@ -44,7 +44,8 @@ pub mod building {
 
 /// 6.90.2.1: PV dc circuits on or in one- and two-family dwellings may reach 600 V, on or in
 /// other buildings 1000 V; away from buildings, listed dc PV equipment rated 1500 V or less
-/// is exempt from Parts 4.90.2 and 4.90.3 (over 1000 V), so 1500 V. None for no building.
+/// is exempt from Parts 4.90.2 and 4.90.3 (over 1000 V), so 1500 V, past which Article
+/// 4.90 applies rather than a limit. None when the building is not set.
 pub fn voltage_limit(building: &str) -> Option<f64> {
     match building {
         building::ONE_TWO_FAMILY => Some(600.0),
@@ -319,6 +320,12 @@ pub fn service_lines(pv: &SolarPv, panel_ambient: Option<f64>) -> Vec<String> {
     if let Some(voltage) = voltage {
         let limit = pv.building.as_deref().and_then(voltage_limit);
         let over = match limit {
+            // Off buildings 1500 V only ends the exemption from Parts 4.90.2 and 4.90.3.
+            Some(limit)
+                if exceeds(voltage, limit) && pv.building.as_deref() == Some(building::NONE) =>
+            {
+                ", Art. 4.90".into()
+            }
             Some(limit) if exceeds(voltage, limit) => format!(", OVER {} V", show(limit)),
             _ => String::new(),
         };

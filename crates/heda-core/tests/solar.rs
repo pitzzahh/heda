@@ -652,10 +652,9 @@ fn every_building_takes_its_6_90_2_1_limit() {
     };
     assert_eq!(line(json!("multifamily"), 12.0), "PV max dc: 617.76 V");
     assert_eq!(line(json!("none"), 12.0), "PV max dc: 617.76 V");
-    assert_eq!(
-        line(json!("none"), 30.0),
-        "PV max dc: 1544.4 V, OVER 1500 V"
-    );
+    // 6.90.2.1: off buildings, over 1500 V is allowed but loses the exemption from Parts
+    // 4.90.2 and 4.90.3, so Article 4.90 applies; it is no limit.
+    assert_eq!(line(json!("none"), 30.0), "PV max dc: 1544.4 V, Art. 4.90");
     assert_eq!(line(json!(null), 12.0), "PV max dc: 617.76 V");
     let mut pv = dwelling_array();
     pv["building"] = json!(null);

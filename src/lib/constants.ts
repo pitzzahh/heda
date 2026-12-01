@@ -249,12 +249,12 @@ export const COORDINATION_SYSTEMS = [
 
 /**
  * Where a solar PV array is, for its PEC 2017 6.90.2.1 dc limit: 600 V on or in one- and
- * two-family dwellings, 1000 V on other buildings, 1500 V for listed equipment away from
- * buildings. The two dwellings also take 7.5.1.12(B)(2)(c)(4).
+ * two-family dwellings, 1000 V on other buildings; away from buildings, listed equipment up
+ * to 1500 V is exempt from Parts 4.90.2 and 4.90.3, and over it Article 4.90 applies. The two dwellings also take 7.5.1.12(B)(2)(c)(4).
  */
 export const PV_BUILDINGS = [
 	{ value: 'one_two_family', label: 'One- or two-family dwelling (600 V)' },
 	{ value: 'multifamily', label: 'Multifamily dwelling (1000 V)' },
 	{ value: 'other', label: 'Other building (1000 V)' },
-	{ value: 'none', label: 'Not on a building (1500 V)' }
+	{ value: 'none', label: 'Not on a building (Art. 4.90 over 1500 V)' }
 ] as const;
