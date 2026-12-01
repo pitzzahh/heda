@@ -322,6 +322,26 @@ fn d15_without_an_override_reads_the_effective_z_column_of_its_conduit() {
 }
 
 #[test]
+fn d15_by_the_default_method_uses_note_2s_effective_z() {
+    // PEC 2017 App. D Ex. D15 without the |Z| override: heda's default is Table 10.1.1.9's
+    // effective Z at 0.85 PF in steel conduit (PDF p. 967, Note 2), 250 mm² 0.050 and
+    // 5.5 mm² 1.1 Ω per 305 m, where D15 uses |R + jXL| = 0.0561 and 1.2017.
+    let steel = |size: f64| json!({ "overrided_z": null, "overrided_conductor_size": size, "conduit_type": "Steel" });
+    let mut session = d15(steel(250.0), steel(5.5));
+    let drops = session.voltage_drops();
+    let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
+    // (a) 1.732 × 295 × 0.050 × 15.2 / 305 = 1.27322 V (D15: 1.428 V).
+    assert_eq!(row("P").voltage_per_segment, 1.2732);
+    // (b) 1.732 × 20 × 1.1 × 30.5 / 305 = 3.8104 V (D15: 4.163 V).
+    assert_eq!(row("M").voltage_per_segment, 3.8104);
+    // (1.2732 + 3.8104) / 230 × 100 = 2.21 % at the motor (D15: 2.43 %).
+    assert_eq!(
+        (row("M").percent_voltage_drop * 100.0).round() / 100.0,
+        2.21
+    );
+}
+
+#[test]
 fn the_at_as_current_switch_drives_the_drop_it_shows() {
     // D15's 20 A motor with the switch on: Table 4.30.4.2 gives 250 % × 20 = 50 A, a
     // standard rating (Table 2.40.1.6(A)). The row shows 50 A, so D15 Eq. (1) runs on
@@ -347,6 +367,66 @@ fn d14_fault_at_the_230_v_transformer_bus_is_14_972_a() {
         .unwrap();
     let rows = session.short_circuits();
     assert_eq!(rows[0].supply_fault_current.unwrap().round(), 14_972.0);
+}
+
+#[test]
+fn d14_system_through_the_engine_faults_b_and_c() {
+    // PEC 2017 App. D Ex. D14 (PDF p. 1080-1082): a 300 kVA 230 V bank at 5 % on a
+    // 1 000 MVA line. Off its bus: feeders w1 and w2 to the "100 kVA motors" M1 and M2,
+    // and line B-C, all 3 × 250 mm² THW in steel conduit, 30.4 m. Step 8 gives 0.75 pu per
+    // 100 kVA motor; the 10.2 diagram puts 0.375 pu on each feeder, so each feeder carries
+    // two: 2 × 100 kVA = 1.732 × 230 V × I × 2.
+    let source =
+        json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
+    let run = json!({ "overrided_conductor_size": 250, "length": 30.4, "conduit_type": "Steel" });
+    let motor_amps = 100_000.0 / (1.732 * 230.0);
+    let motor = |id: &str, circuit: f64| {
+        let mut node = load(
+            id,
+            "root",
+            circuit,
+            load_types::THREE_P_MOTOR_RATED_CURRENT,
+            motor_amps,
+            run.clone(),
+        );
+        node["load_data"]["quantity"] = json!(2);
+        node
+    };
+    let (mut session, _) = open(vec![
+        root(source),
+        motor("M1", 1.0),
+        motor("M2", 2.0),
+        panel("C", "root", 3.0, phases::THREE_PHASE_DELTA, run.clone()),
+    ]);
+    let rows = session.short_circuits();
+    let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+
+    // Step 8 / 10.2: Zm = 300 / (200 / 0.25) = 0.375 pu per feeder.
+    close(row("M1").motor_z_pu.unwrap(), 0.375, 1e-9);
+    // Step 7: D14 takes Z = 0.00546 Ω from a handbook; heda takes |R + jXL| of
+    // Table 10.1.1.9's steel columns, √(0.029² + 0.048²) × 30.4 / 305 = 0.005592 Ω,
+    // so Zw = 0.005592 / 0.230² × 300 / 1000 = 0.03172 pu (D14: 0.031).
+    let zw = f64::hypot(0.029, 0.048) * 30.4 / 305.0 / (0.230 * 0.230) * 0.3;
+    close(row("C").conductor_z_pu, zw, 1e-9);
+    let amps = |z: f64| 300_000.0 / (1.732 * 230.0) / z;
+
+    // 10.2, fault at "b" on the bus (breaker C's line terminals): 1 / Zc = 1 / 0.0503
+    // + 2 / (Zw + 0.375), the book's 18 687 A with its 0.031 pu feeders.
+    let zb = 1.0 / (1.0 / 0.0503 + 2.0 / (zw + 0.375));
+    close(row("C").supply_z_pu.unwrap(), zb, 1e-9);
+    let b = row("C").supply_fault_current.unwrap();
+    close(b, amps(zb), 1e-6);
+    close(b, 18_687.0, 18_687.0 * 0.001);
+    // Breaker B ≥ 19 000 AIC.
+    assert!(b <= 19_000.0);
+
+    // 10.3, fault at "c", the end of line B-C: Zt = Zc + Zd. D14 prints "1100 A"; its
+    // own 0.0713 pu gives 10 562 A, and the steel-column Zw makes heda's about 1 % lower.
+    let c = row("C").node_fault_current.unwrap();
+    close(c, amps(zb + zw), 1e-6);
+    close(c, 10_562.0, 10_562.0 * 0.011);
+    // Breaker C ≥ 11 000 AIC.
+    assert!(c <= 11_000.0);
 }
 
 #[test]
