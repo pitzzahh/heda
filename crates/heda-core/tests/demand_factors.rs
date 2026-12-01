@@ -105,7 +105,7 @@ fn a_dwelling_over_150_m2_keeps_its_lighting_at_100_percent_2_20_3_23() {
 }
 
 #[test]
-fn hospitals_hotels_and_warehouses_take_their_rows() {
+fn warehouses_take_their_row_hospitals_and_hotels_stay_at_100_percent() {
     let feeder = |occupancy, area| {
         let nodes = vec![
             root(),
@@ -114,14 +114,15 @@ fn hospitals_hotels_and_warehouses_take_their_rows() {
         ];
         at(nodes, "P")
     };
-    // Hospital, 1000 m² × 16 = 16 000 VA at 40 % = 6400 VA, 27.83 A → 30 A.
-    assert_eq!(feeder("hospitals", 1000.0), 30.0);
-    // Hotel, 2000 m² × 16 = 32 000 VA: 20 000 at 50 % + 12 000 at 40 % = 14 800 VA,
-    // 64.35 A → 70 A.
-    assert_eq!(feeder("hotels", 2000.0), 70.0);
     // Warehouse, 10 000 m² × 2 = 20 000 VA: 12 500 + 7500 at 50 % = 16 250 VA,
     // 70.65 A → 80 A.
     assert_eq!(feeder("warehouses", 10_000.0), 80.0);
+    // Table 2.20.3.3 footnote *: the hospital and hotel rows do not apply where all the
+    // lighting is used at once, which heda cannot tell, so they stay at 100 %. Hospital,
+    // 1000 m² × 16 = 16 000 VA, 69.57 A → 70 A; hotel, 2000 m² × 16 = 32 000 VA,
+    // 139.13 A → 150 A.
+    assert_eq!(feeder("hospitals", 1000.0), 70.0);
+    assert_eq!(feeder("hotels", 2000.0), 150.0);
     // A restaurant is "All others", 100 %: 1000 m² × 16 = 16 000 VA, 69.57 A → 70 A.
     assert_eq!(feeder("restaurants", 1000.0), 70.0);
 }

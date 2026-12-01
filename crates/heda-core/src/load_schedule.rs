@@ -83,7 +83,7 @@ pub struct FeederShare {
     pub pair_va: Option<PairVa>,
     /// The general lighting in it of each `tables::LIGHTING_DEMAND_FACTORS` occupancy, at
     /// 100 %: each feeder above takes Table 2.20.3.3 on all of it (2.20.3.3).
-    pub lighting: [Lighting; 4],
+    pub lighting: [Lighting; tables::LIGHTING_DEMAND_FACTORS.len()],
 }
 
 /// General lighting of one Table 2.20.3.3 occupancy in a feeder share: its `connected` VA,
@@ -438,7 +438,8 @@ pub fn load_row<'g>(
             } else {
                 // An unknown load type has no factor; it adds its VA as it is.
                 let factor = sizing::load_factor(load_type, continuous).unwrap_or(1.0);
-                let mut lighting: [Lighting; 4] = Default::default();
+                let mut lighting: [Lighting; tables::LIGHTING_DEMAND_FACTORS.len()] =
+                    Default::default();
                 if let Some(class) = demand_class(node) {
                     lighting[class] = Lighting {
                         connected: va,
@@ -950,8 +951,8 @@ mod tests {
         assert_eq!(lighting_demand(dwelling, 2_000.0), 2_000.0);
         // 3000 + 117 000 × 35 % + 10 000 × 25 % = 3000 + 40 950 + 2500.
         assert!((lighting_demand(dwelling, 130_000.0) - 46_450.0).abs() < 1e-6);
-        // Hotels: 20 000 × 50 % + 80 000 × 40 % + 50 000 × 30 % = 10 000 + 32 000 + 15 000.
-        assert!((lighting_demand(2, 150_000.0) - 57_000.0).abs() < 1e-6);
+        // Warehouses: 12 500 at 100 % + 7500 × 50 % = 16 250.
+        assert!((lighting_demand(1, 20_000.0) - 16_250.0).abs() < 1e-6);
     }
 
     #[test]
