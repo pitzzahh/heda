@@ -146,13 +146,15 @@ pub fn generator_conductor_ampacity(rated_current: f64) -> f64 {
 /// secondary current from 9 A up, else 167 %, taken down to a standard rating. Note 1's
 /// next higher rating is attached to the primary-only 125 %; the secondary cell cites
 /// Note 3, the thermal-overload note, which allows no next-higher rating. By Note 2 it
-/// caps the total of up to six service disconnects. None below the smallest standard rating.
+/// caps the total of up to six service disconnects. Under 15 A the device can only be a
+/// fuse of 2.40.1.6(A)'s fuse-only ratings (1, 3, 6, 10 A). None below 1 A.
 pub fn transformer_secondary_ocpd(current: f64) -> Option<f64> {
     let percent = if current >= 9.0 { 125.0 } else { 167.0 };
     let limit = (current * percent / 100.0 * 1e9).round() / 1e9;
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .rev()
+        .chain(FUSE_ONLY_RATINGS.into_iter().filter(|r| *r < 15.0).rev())
         .find(|rating| *rating <= limit)
 }
 

@@ -28,7 +28,16 @@ fn secondary_protection_is_125_percent_taken_down_to_a_standard_rating() {
     assert_eq!(transformer_secondary_ocpd(160.0), Some(200.0));
     // Under 9 A it is 167 %: 8.99 A × 1.67 = 15.0 A.
     assert_eq!(transformer_secondary_ocpd(8.99), Some(15.0));
-    assert_eq!(transformer_secondary_ocpd(5.0), None);
+}
+
+/// Under 15 A only fuses come that small: PEC 2017 2.40.1.6(A) adds fuse ratings of 1, 3,
+/// 6 and 10 A to Table 2.40.1.6(A), so a small secondary still has its limit.
+#[test]
+fn a_small_secondary_takes_the_fuse_only_ratings() {
+    // 5 A × 167 % = 8.35 A: a 6 A fuse. 1 A × 167 % = 1.67 A: 1 A. 0.5 A: none.
+    assert_eq!(transformer_secondary_ocpd(5.0), Some(6.0));
+    assert_eq!(transformer_secondary_ocpd(1.0), Some(1.0));
+    assert_eq!(transformer_secondary_ocpd(0.5), None);
 }
 
 #[test]
