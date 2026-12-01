@@ -2,6 +2,40 @@
 //! `src/lib/constants.ts` value for value. Each table names its source; every value
 //! was checked against the rendered page images (the PDF text layer is corrupt in places).
 
+/// PEC 2017 Table 2.20.2.3 (PDF p. 77): the general lighting unit load of each occupancy,
+/// VA/m², as `(occupancy, label, unit_load)`; 2.20.2.3 makes it "the minimum lighting
+/// load". The last three rows are areas in any of the occupancies but dwelling units.
+pub const GENERAL_LIGHTING_UNIT_LOADS: [(&str, &str, f64); 20] = [
+    ("armories", "Armories and auditoriums", 8.0),
+    ("banks", "Banks", 28.0),
+    ("barber_shops", "Barber shops and beauty parlors", 24.0),
+    ("churches", "Churches", 8.0),
+    ("clubs", "Clubs", 16.0),
+    ("courtrooms", "Court rooms", 16.0),
+    ("dwelling", "Dwelling units", 24.0),
+    ("commercial_garages", "Garages, commercial (storage)", 4.0),
+    ("hospitals", "Hospitals", 16.0),
+    (
+        "hotels",
+        "Hotels and motels, including apartment houses without provision for cooking by tenants",
+        16.0,
+    ),
+    (
+        "industrial_loft",
+        "Industrial commercial (loft) buildings",
+        16.0,
+    ),
+    ("lodge_rooms", "Lodge rooms", 12.0),
+    ("offices", "Office buildings", 28.0),
+    ("restaurants", "Restaurants", 16.0),
+    ("schools", "Schools", 24.0),
+    ("stores", "Stores", 24.0),
+    ("warehouses", "Warehouses (storage)", 2.0),
+    ("assembly_halls", "Assembly halls and auditoriums", 8.0),
+    ("halls", "Halls, corridors, closets, stairways", 4.0),
+    ("storage_spaces", "Storage spaces", 2.0),
+];
+
 /// PEC 2017 Table 2.40.1.6(A): standard ampere ratings for fuses and inverse time circuit breakers.
 pub const STANDARD_AMPERE_RATINGS: [f64; 37] = [
     15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 125.0,

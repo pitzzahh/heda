@@ -310,3 +310,27 @@ fn open_file_answers_the_migrated_session_and_a_rejected_file_empties_it() {
     assert_eq!(snapshot["nodes"], json!([]));
     assert_eq!(snapshot["project"], Value::Null);
 }
+
+#[test]
+fn revision_4_gives_general_lighting_presets_their_table_2_20_2_3_occupancy() {
+    let lighting = |id: &str, description: &str| {
+        json!({
+            "id": id, "node_type": "load", "parent_id": "root",
+            "load_data": { "load_description": description, "load_type": "general_lighting",
+                "quantity": 100, "varies": "24", "config_preference": "DEFAULT" }
+        })
+    };
+    let nodes = migrate(vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "one_phase", "pec_2017_revision": 3 } }),
+        lighting("dwelling", "100 - Dwelling Unit"),
+        lighting("office", "100 - Office Buildings"),
+        lighting("other", "100 - Lobby"),
+    ]);
+    assert_eq!(
+        by_id(&nodes, "dwelling")["load_data"]["occupancy"],
+        "dwelling"
+    );
+    assert_eq!(by_id(&nodes, "office")["load_data"]["occupancy"], "offices");
+    assert_eq!(by_id(&nodes, "other")["load_data"].get("occupancy"), None);
+}

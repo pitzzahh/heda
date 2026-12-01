@@ -27,8 +27,11 @@
 
 	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
 	 * its type: another load type would carry them along unseen and size a stale overload
-	 * relay or breaker if it became that motor again. */
+	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
+	 * its Table 2.20.2.3 occupancy. */
 	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
+		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
+			load_data = { ...load_data, occupancy: undefined };
 		if (THREE_PHASE_MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
 		if (MOTOR_LOAD_TYPES.includes(load_data.load_type))
 			return { ...load_data, motor_type: undefined };
@@ -130,6 +133,7 @@
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
 			motor_type: node_to_edit.load_data.motor_type,
+			occupancy: node_to_edit.load_data.occupancy,
 			length: node_to_edit.length
 		};
 	}
@@ -224,6 +228,9 @@
 	const is_three_phase_motor = $derived(
 		THREE_PHASE_MOTOR_LOAD_TYPES.includes(getInput(form, { path: ['load_type'] }) ?? '')
 	);
+	const is_general_lighting = $derived(
+		getInput(form, { path: ['load_type'] }) === default_load_types.GENERAL_LIGHTING
+	);
 	const hp_currents = $derived(
 		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase) ?? []
 	);
@@ -246,7 +253,7 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types } = getCatalog();
+	const { motor_types, occupancies } = getCatalog();
 </script>
 
 <form
@@ -361,6 +368,39 @@
 				{/snippet}
 			</Field>
 		</div>
+		{#if is_general_lighting}
+			<Field of={form} path={['occupancy']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Occupancy</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+							disabled={load_type === 'DEFAULT'}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{occupancies.find((option) => option.value === field.input)?.label ??
+										'Not listed'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">Not listed</Select.Item>
+								{#each occupancies as option (option.value)}
+									<Select.Item value={option.value}
+										>{option.label}: {option.unit_load} VA/m²</Select.Item
+									>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Its PEC 2017 Table 2.20.2.3 unit load is the least this load may be (2.20.2.3).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
 		{#if is_motor}
 			<!-- PEC 2017 4.30.3.2(A)(1): the overload relay is sized on the nameplate, not the tables. -->
 			<div class="grid gap-4 *:min-w-0 sm:grid-cols-2">

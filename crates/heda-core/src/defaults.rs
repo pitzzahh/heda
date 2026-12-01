@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 /// The PEC 2017 sizing revision new files start at; older files migrate up to it once
 /// (`migrate::pec_2017_sizing`).
-pub const PEC_2017_REVISION: u32 = 3;
+pub const PEC_2017_REVISION: u32 = 4;
 
 /// The fields of a new circuit: one set of two THHN copper conductors with a TW
 /// copper EGC in PVC, on a 2-pole breaker of the unmarked 5 kA rating (PEC 2017

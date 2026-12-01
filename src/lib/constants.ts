@@ -145,13 +145,15 @@ export const DEFAULT_LOADS = [
 		description: 'Dwelling Unit',
 		varies: '24',
 		continuous: true,
-		type: default_load_types.GENERAL_LIGHTING
+		type: default_load_types.GENERAL_LIGHTING,
+		occupancy: 'dwelling'
 	},
 	{
 		description: 'Office Buildings',
 		varies: '28',
 		continuous: true,
-		type: default_load_types.GENERAL_LIGHTING
+		type: default_load_types.GENERAL_LIGHTING,
+		occupancy: 'offices'
 	}
 ] as Readonly<DefaultLoad[]>;
 

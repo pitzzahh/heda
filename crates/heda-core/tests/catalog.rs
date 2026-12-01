@@ -115,3 +115,45 @@ fn motor_types_follow_table_4_30_4_2() {
         .as_str()
         .is_some_and(|label| label.contains("150 %")));
 }
+
+/// PEC 2017 Table 2.20.2.3 (rendered PDF p. 77), unit loads in VA/m².
+#[test]
+fn occupancies_follow_table_2_20_2_3() {
+    let catalog = catalog();
+    let rows: Vec<(&str, f64)> = catalog["occupancies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["value"].as_str().unwrap(),
+                row["unit_load"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("armories", 8.0),
+            ("banks", 28.0),
+            ("barber_shops", 24.0),
+            ("churches", 8.0),
+            ("clubs", 16.0),
+            ("courtrooms", 16.0),
+            ("dwelling", 24.0),
+            ("commercial_garages", 4.0),
+            ("hospitals", 16.0),
+            ("hotels", 16.0),
+            ("industrial_loft", 16.0),
+            ("lodge_rooms", 12.0),
+            ("offices", 28.0),
+            ("restaurants", 16.0),
+            ("schools", 24.0),
+            ("stores", 24.0),
+            ("warehouses", 2.0),
+            ("assembly_halls", 8.0),
+            ("halls", 4.0),
+            ("storage_spaces", 2.0),
+        ]
+    );
+}

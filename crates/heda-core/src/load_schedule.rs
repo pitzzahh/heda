@@ -2,11 +2,12 @@
 //! schedule and, the same values, in the node's own sidebar entry and page header.
 
 use crate::graph::Graph;
-use crate::model::load_types::CONVENIENCE_OUTLET;
+use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING};
 use crate::model::Node;
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
+use crate::tables;
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -51,6 +52,9 @@ pub struct LoadRow {
     /// Why the circuit's breaker breaks a PEC rule, or what the rule asks of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub breaker_warning: Option<String>,
+    /// Where the circuit's load is below what Article 2.20 Part II calculates it at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_warning: Option<String>,
     /// What the circuit adds to its panel's feeder load.
     /// The fewest breaker poles the circuit takes (PEC 2017 2.40.1.15), which the pole
     /// picker offers from.
@@ -331,6 +335,7 @@ pub fn load_row<'g>(
                 true,
             ),
             breaker_warning: None,
+            load_warning: None,
             min_poles,
             feeder: feeder.share.on(label),
         }
@@ -385,6 +390,7 @@ pub fn load_row<'g>(
                         .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
                         .flatten()
                 }),
+            load_warning: load_warning(graph, node),
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
             // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
             min_poles,
@@ -426,6 +432,23 @@ pub fn load_row<'g>(
     row.phase_loads = phase_loads(supply, &row);
     memo.insert(node.id.clone(), row.clone());
     row
+}
+
+/// Where a load is below what PEC 2017 Article 2.20 Part II calculates it at: a general
+/// lighting load under its occupancy's Table 2.20.2.3 unit load, "the minimum lighting
+/// load" (2.20.2.3).
+fn load_warning(_graph: &Graph, node: &Node) -> Option<String> {
+    let data = node.load_data.as_ref()?;
+    let varies = num::stored(data.varies.as_ref()).unwrap_or(0.0);
+    if node.load_type() == Some(GENERAL_LIGHTING) {
+        let (_, label, unit_load) = tables::GENERAL_LIGHTING_UNIT_LOADS
+            .iter()
+            .find(|(occupancy, _, _)| data.occupancy.as_deref() == Some(*occupancy))?;
+        return (varies < *unit_load).then(|| {
+            format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies))
+        });
+    }
+    None
 }
 
 /// What a circuit puts on each phase (3P-Y) or line pair (delta) of its supply, in the
@@ -655,6 +678,7 @@ mod tests {
             overload: None,
             conductor_warning: None,
             breaker_warning: None,
+            load_warning: None,
             min_poles: 1,
             feeder: FeederShare::default(),
         }

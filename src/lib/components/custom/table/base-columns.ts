@@ -46,6 +46,14 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 	{
 		accessorKey: 'va',
 		header: 'APPARENT POWER (VA)',
+		cell: (info) => {
+			const { load_warning } = info.row.original;
+			if (!load_warning) return info.getValue();
+			return renderComponent(ErrorCell, {
+				trigger_value: String(info.getValue()),
+				tooltip_content: load_warning
+			});
+		},
 		footer: () => {
 			return current_node.va;
 		}

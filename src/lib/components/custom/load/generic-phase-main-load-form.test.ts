@@ -149,4 +149,11 @@ describe('GenericPhaseMainLoadForm', () => {
 			...nameplate
 		});
 	});
+
+	test('only general lighting keeps its occupancy (PEC 2017 Table 2.20.2.3)', () => {
+		const office = { load_type: 'general_lighting', occupancy: 'offices' };
+		expect(withoutStaleNameplate(office)).toEqual(office);
+		const outlet = withoutStaleNameplate({ load_type: 'convenience_outlet', occupancy: 'offices' });
+		expect(JSON.parse(JSON.stringify(outlet))).toEqual({ load_type: 'convenience_outlet' });
+	});
 });

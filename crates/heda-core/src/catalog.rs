@@ -19,6 +19,8 @@ pub struct Catalog {
     pub motor_flc: MotorTables,
     /// A three-phase motor's types (`model::motor_types`), the default first.
     pub motor_types: Vec<Choice>,
+    /// The occupancies of Table 2.20.2.3, with their unit loads (VA/m²).
+    pub occupancies: Vec<Occupancy>,
     /// Whole-degree ambients (°C) up to the last row of Table 3.10.2.6(B)(2)(a).
     pub ambient_temps: Vec<f64>,
     /// Most nodes one copy may create (`edit::MAX_COPY_NODES`), so the copy dialog caps its count.
@@ -41,6 +43,14 @@ pub struct MotorTables {
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
+}
+
+/// A general lighting load's occupancy and its Table 2.20.2.3 unit load.
+#[derive(Debug, Serialize)]
+pub struct Occupancy {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub unit_load: f64,
 }
 
 /// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
@@ -93,6 +103,14 @@ pub fn catalog() -> Catalog {
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
         motor_types: MOTOR_TYPES.into(),
+        occupancies: tables::GENERAL_LIGHTING_UNIT_LOADS
+            .iter()
+            .map(|&(value, label, unit_load)| Occupancy {
+                value,
+                label,
+                unit_load,
+            })
+            .collect(),
         ambient_temps: (1..=last_ambient as u8).map(f64::from).collect(),
         max_copy_nodes: crate::edit::MAX_COPY_NODES,
     }

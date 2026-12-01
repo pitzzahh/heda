@@ -44,13 +44,17 @@ export const NAMEPLATE_CURRENT_FIELD = v.optional(
 /** A three-phase motor's type, one of the engine catalog's `motor_types` (PEC 2017 Table 4.30.4.2). */
 export const MOTOR_TYPE_FIELD = v.optional(v.string());
 
+/** A general lighting load's occupancy, one of the engine catalog's `occupancies` (PEC 2017 Table 2.20.2.3). */
+export const OCCUPANCY_FIELD = v.optional(v.string());
+
 /** A preset in the load description picker. */
 export const DEFAULT_LOAD_SCHEMA = v.object({
 	description: v.string(),
 	varies: v.string(),
 	continuous: v.boolean(),
 	type: LOAD_TYPE_FIELD,
-	dwelling_circuit: v.optional(DWELLING_CIRCUIT_FIELD)
+	dwelling_circuit: v.optional(DWELLING_CIRCUIT_FIELD),
+	occupancy: OCCUPANCY_FIELD
 });
 
 const MOTOR_LOAD_TYPES = new Set<string>([
@@ -75,7 +79,8 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 		nameplate_current: NAMEPLATE_CURRENT_FIELD,
 		/** The nameplate marks a service factor of 1.15 or more, or a rise of 40 °C or less. */
 		nameplate_marked: v.optional(v.boolean()),
-		motor_type: MOTOR_TYPE_FIELD
+		motor_type: MOTOR_TYPE_FIELD,
+		occupancy: OCCUPANCY_FIELD
 	}),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;

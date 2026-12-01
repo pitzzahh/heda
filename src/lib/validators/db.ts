@@ -72,7 +72,9 @@ export const NODE_DOC_SCHEMA = v.object({
 			nameplate_current: v.optional(v.number()),
 			nameplate_marked: v.optional(v.boolean()),
 			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
-			motor_type: v.optional(v.string())
+			motor_type: v.optional(v.string()),
+			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
+			occupancy: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(

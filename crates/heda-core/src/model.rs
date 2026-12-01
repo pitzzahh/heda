@@ -32,6 +32,15 @@ pub mod motor_types {
     pub const WOUND_ROTOR: &str = "wound_rotor";
 }
 
+/// The occupancies of PEC 2017 Table 2.20.2.3 (`tables::GENERAL_LIGHTING_UNIT_LOADS`)
+/// that other rules name.
+pub mod occupancies {
+    pub const DWELLING: &str = "dwelling";
+    pub const HOTELS: &str = "hotels";
+    pub const BANKS: &str = "banks";
+    pub const OFFICES: &str = "offices";
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -139,6 +148,10 @@ pub struct LoadData {
     /// absent is a squirrel-cage motor without a design letter.
     #[serde(default)]
     pub motor_type: Option<String>,
+    /// A general lighting load's occupancy, a row of Table 2.20.2.3
+    /// (`tables::GENERAL_LIGHTING_UNIT_LOADS`).
+    #[serde(default)]
+    pub occupancy: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

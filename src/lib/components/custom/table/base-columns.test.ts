@@ -42,6 +42,21 @@ describe('schedule base columns', () => {
 		expect(keysOf(columns)).toContain('overload');
 	});
 
+	test("the VA cell shows the engine's load warning (PEC 2017 Table 2.20.2.3)", () => {
+		const warning = 'PEC 2017 Table 2.20.2.3 sets at least 28 VA/m² for Office buildings';
+		const va = createLeftMostBaseColumns(stub).find(
+			(column) => 'accessorKey' in column && column.accessorKey === 'va'
+		) as unknown as { cell: (info: unknown) => unknown };
+		const info = (load_warning?: string) => ({
+			getValue: () => 1000,
+			row: { original: { load_warning } }
+		});
+		expect(va.cell(info())).toBe(1000);
+		expect(va.cell(info(warning))).toMatchObject({
+			props: { trigger_value: '1000', tooltip_content: warning }
+		});
+	});
+
 	test("the AT footer shows the engine's breaker warning (PEC 2017 2.10.2.1)", () => {
 		const warning = 'A branch circuit with two or more outlets is 50 A at most (PEC 2017 2.10.2.1)';
 		const columns = createLeftMostBaseColumns({
