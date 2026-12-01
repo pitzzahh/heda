@@ -2,9 +2,10 @@
 //! `src/lib/constants.ts` value for value. Each table names its source; every value
 //! was checked against the rendered page images (the PDF text layer is corrupt in places).
 
-/// PEC 2017 Table 2.20.2.3 (PDF p. 77): the general lighting unit load of each occupancy,
-/// VA/m², as `(occupancy, label, unit_load)`; 2.20.2.3 makes it "the minimum lighting
-/// load". The last three rows are areas in any of the occupancies but dwelling units.
+/// PEC 2017 Table 2.20.2.3 (PDF p. 77 (printed 54)): the general lighting unit load of each
+/// occupancy, VA/m², as `(occupancy, label, unit_load)`; 2.20.2.3 makes it "the minimum
+/// lighting load". The last three rows are areas in any of the occupancies but dwelling
+/// units.
 pub const GENERAL_LIGHTING_UNIT_LOADS: [(&str, &str, f64); 20] = [
     ("armories", "Armories and auditoriums", 8.0),
     ("banks", "Banks", 28.0),
@@ -36,7 +37,7 @@ pub const GENERAL_LIGHTING_UNIT_LOADS: [(&str, &str, f64); 20] = [
     ("storage_spaces", "Storage spaces", 2.0),
 ];
 
-/// PEC 2017 Table 2.20.3.3 (rendered PDF p. 79): lighting load demand factors, as
+/// PEC 2017 Table 2.20.3.3 (PDF p. 79 (printed 56)): lighting load demand factors, as
 /// `(occupancy, [(up_to_va, factor)])`, each band applying to the VA up to its bound past
 /// the band before. "All others" take 100 % and are not listed.
 // shortcut: footnote * bars the hospital (40 %, 20 %) and hotel/motel (50 %, 40 %, 30 %) rows where all lighting is used at once (operating rooms, ballrooms, dining rooms) and heda has no per-area flag, so they stay at 100 %; add one if users ask.
@@ -48,7 +49,8 @@ pub const LIGHTING_DEMAND_FACTORS: [(&str, &[(f64, f64)]); 2] = [
     ("warehouses", &[(12_500.0, 1.0), (f64::INFINITY, 0.5)]),
 ];
 
-/// PEC 2017 Table 2.40.1.6(A): standard ampere ratings for fuses and inverse time circuit breakers.
+/// PEC 2017 Table 2.40.1.6(A) (PDF p. 109 (printed 86)): standard ampere ratings for fuses
+/// and inverse time circuit breakers.
 pub const STANDARD_AMPERE_RATINGS: [f64; 37] = [
     15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 125.0,
     150.0, 175.0, 200.0, 225.0, 250.0, 300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 800.0,
@@ -56,11 +58,12 @@ pub const STANDARD_AMPERE_RATINGS: [f64; 37] = [
 ];
 
 /// PEC 2017 2.40.1.6(A): "Additional standard ampere ratings for fuses shall be 1, 3, 6,
-/// 10, and 601." (PDF p. 108.)
+/// 10, and 601." (PDF p. 108 (printed 85).)
 pub const FUSE_ONLY_RATINGS: [f64; 5] = [1.0, 3.0, 6.0, 10.0, 601.0];
 
-/// PEC 2017 Table 3.10.2.6(B)(16), copper (p. 174): allowable ampacity at 30 °C ambient,
-/// not more than three current-carrying conductors, as `(size_mm2, [60 °C, 75 °C, 90 °C])`.
+/// PEC 2017 Table 3.10.2.6(B)(16), copper (PDF p. 197 (printed 174)): allowable ampacity at
+/// 30 °C ambient, not more than three current-carrying conductors, as `(size_mm2, [60 °C,
+/// 75 °C, 90 °C])`.
 pub const COPPER_AMPACITIES: [(f64, [f64; 3]); 21] = [
     (2.0, [15.0, 20.0, 25.0]),
     (3.5, [20.0, 25.0, 30.0]),
@@ -85,15 +88,16 @@ pub const COPPER_AMPACITIES: [(f64, [f64; 3]); 21] = [
     (500.0, [445.0, 530.0, 595.0]),
 ];
 
-/// PEC 2017 2.40.1.4(D)(3), (5), (7) (p. 106-107): the largest overcurrent protection of
-/// small copper conductors, mm² to amperes, after the ampacity corrections.
+/// PEC 2017 2.40.1.4(D)(3), (5), (7) (PDF p. 107 (printed 84)): the largest overcurrent
+/// protection of small copper conductors, mm² to amperes, after the ampacity corrections.
 pub const SMALL_CONDUCTOR_PROTECTION: [(f64, f64); 3] = [(2.0, 15.0), (3.5, 20.0), (5.5, 30.0)];
 
 /// A dash in Table 3.10.2.6(B)(2)(a): the conductor may not be used at that ambient.
 const NO_FACTOR: f64 = f64::NAN;
 
-/// PEC 2017 Table 3.10.2.6(B)(2)(a) (p. 170): ambient temperature correction factors based
-/// on 30 °C, as `(up_to_celsius, [60 °C, 75 °C, 90 °C])`; past 85 °C no conductor qualifies.
+/// PEC 2017 Table 3.10.2.6(B)(2)(a) (PDF p. 193 (printed 170)): ambient temperature
+/// correction factors based on 30 °C, as `(up_to_celsius, [60 °C, 75 °C, 90 °C])`; past
+/// 85 °C no conductor qualifies.
 pub const AMBIENT_CORRECTION_FACTORS: [(f64, [f64; 3]); 16] = [
     (10.0, [1.29, 1.2, 1.15]),
     (15.0, [1.22, 1.15, 1.12]),
@@ -113,8 +117,9 @@ pub const AMBIENT_CORRECTION_FACTORS: [(f64, [f64; 3]); 16] = [
     (85.0, [NO_FACTOR, NO_FACTOR, 0.29]),
 ];
 
-/// PEC 2017 Table 2.50.6.13: minimum copper equipment grounding conductor (mm²) by
-/// overcurrent device rating, as `(above_amperes, size)`; `None` past the table.
+/// PEC 2017 Table 2.50.6.13 (PDF p. 147 (printed 124)): minimum copper equipment grounding
+/// conductor (mm²) by overcurrent device rating, as `(above_amperes, size)`; `None` past
+/// the table.
 pub const AMPERE_TRIP_TO_COPPER: [(f64, Option<f64>); 19] = [
     (6000.0, None),
     (5000.0, Some(400.0)),
@@ -137,9 +142,10 @@ pub const AMPERE_TRIP_TO_COPPER: [(f64, Option<f64>); 19] = [
     (0.0, Some(2.0)),
 ];
 
-/// PEC 2017 Table 2.50.3.17: copper grounding electrode conductor (mm²) by the largest
-/// copper ungrounded service-entrance conductor or equivalent area for parallel
-/// conductors, as `(up_to_mm2, gec_mm2)`; over 500 mm² it is 80 mm².
+/// PEC 2017 Table 2.50.3.17 (PDF p. 136 (printed 113)): copper grounding electrode
+/// conductor (mm²) by the largest copper ungrounded service-entrance conductor or
+/// equivalent area for parallel conductors, as `(up_to_mm2, gec_mm2)`; over 500 mm² it is
+/// 80 mm².
 pub const GEC_COPPER: [(f64, f64); 6] = [
     (30.0, 8.0),
     (50.0, 14.0),
@@ -150,10 +156,10 @@ pub const GEC_COPPER: [(f64, f64); 6] = [
 ];
 pub const GEC_COPPER_OVER_500: f64 = 80.0;
 
-/// PEC 2017 Table 2.50.5.13(C)(1): copper grounded conductor, main, system and
-/// supply-side bonding jumper (mm²) by the largest copper ungrounded conductor or
-/// equivalent area for parallel conductors, as `(up_to_mm2, jumper_mm2)`. Over 500 mm²,
-/// Note 1: 12½ % of that area, never more than the conductors.
+/// PEC 2017 Table 2.50.5.13(C)(1) (PDF p. 140 (printed 117)): copper grounded conductor,
+/// main, system and supply-side bonding jumper (mm²) by the largest copper ungrounded
+/// conductor or equivalent area for parallel conductors, as `(up_to_mm2, jumper_mm2)`. Over
+/// 500 mm², Note 1: 12½ % of that area, never more than the conductors.
 pub const BONDING_JUMPER_COPPER: [(f64, f64); 6] = [
     (30.0, 8.0),
     (50.0, 14.0),
@@ -185,7 +191,7 @@ impl Conduit {
     }
 }
 
-/// PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967, printed p. 942): effective Z at 0.85 PF,
+/// PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967 (printed 942)): effective Z at 0.85 PF,
 /// uncoated copper, ohms to neutral per 305 m (Note 2: an approximation of R·cosθ + X·sinθ
 /// for voltage drop), as `(size_mm2, [PVC, aluminum, steel conduit])`.
 pub const EFFECTIVE_Z: [(f64, [f64; 3]); 21] = [
@@ -242,9 +248,9 @@ const fn rx(
     }
 }
 
-/// PEC 2017 Ch. 10 Table 10.1.1.9: AC resistance and reactance of 600 V cables,
-/// 3-phase, 60 Hz, 75°C, three single conductors in conduit, uncoated copper.
-/// `r_aluminum` is the copper resistance in aluminum conduit.
+/// PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967 (printed 942)): AC resistance and reactance
+/// of 600 V cables, 3-phase, 60 Hz, 75°C, three single conductors in conduit, uncoated
+/// copper. `r_aluminum` is the copper resistance in aluminum conduit.
 // shortcut: copper columns only; add the aluminum conductor columns when aluminum conductors are supported.
 pub const CONDUCTOR_RESISTANCE_REACTANCE: [(f64, ResistanceReactance); 21] = [
     (2.0, rx(0.058, 0.073, 3.1, 3.1, 3.1)),
@@ -278,7 +284,8 @@ pub const UNMARKED_BREAKER_INTERRUPTING_RATING_KA: f64 = 5.0;
 /// on the motor's own kVA.
 pub const MOTOR_IMPEDANCE_PU: f64 = 0.25;
 
-/// PEC 2017 Ch. 10 Table 10.1.1.4, Article 3.52 Rigid PVC Conduit, Schedule 80: raceway
+/// PEC 2017 Ch. 10 Table 10.1.1.4, Article 3.52 Rigid PVC Conduit, Schedule 80 (PDF p. 959
+/// (printed 934)): raceway
 /// size (mm) and the area (mm²) Table 10.1.1.1 allows for 1 conductor (53 %), 2 (31 %)
 /// and over 2 (40 %), as `(size, one, two, over_two)`.
 pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
@@ -296,7 +303,8 @@ pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
     (150.0, 8752.0, 5119.0, 6605.0),
 ];
 
-/// PEC 2017 Ch. 10 Table 10.1.1.5: approximate area (mm²) of THHN/THWN/THWN-2 conductors.
+/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF p. 963 (printed 938)): approximate area (mm²) of
+/// THHN/THWN/THWN-2 conductors.
 // shortcut: the table lists no THHN 175 or 400 mm², so those take the next larger listed
 // size (200, 500); replace with the manufacturer's dimensions if heda ever records them (Note 10).
 pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -323,7 +331,8 @@ pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
     (500.0, 870.9),
 ];
 
-/// PEC 2017 Ch. 10 Table 10.1.1.5: approximate area (mm²) of TW/TRW/THW/THHW conductors.
+/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF pp. 961-962 (printed 936-937)): approximate area
+/// (mm²) of TW/TRW/THW/THHW conductors.
 // shortcut: the table lists no 175 or 375 mm², so those take the next larger listed
 // size (200, 400).
 pub const TW_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -350,8 +359,9 @@ pub const TW_CONDUCTOR_AREAS: [(f64, f64); 21] = [
     (500.0, 951.2),
 ];
 
-/// PEC 2017 Table 4.30.14.2: full-load current of single-phase AC motors, 230 V column
-/// (A), as `(horsepower, amperes)`. The table's currents apply to 220–240 V systems.
+/// PEC 2017 Table 4.30.14.2 (PDF p. 393 (printed 370)): full-load current of single-phase
+/// AC motors, 230 V column (A), as `(horsepower, amperes)`. The table's currents apply to
+/// 220–240 V systems.
 pub const ONE_PHASE_MOTOR_FLC_230V: [(&str, f64); 12] = [
     ("1/6", 2.2),
     ("1/4", 2.9),
@@ -367,9 +377,9 @@ pub const ONE_PHASE_MOTOR_FLC_230V: [(&str, f64); 12] = [
     ("10", 50.0),
 ];
 
-/// PEC 2017 Table 4.30.14.4: full-load current of three-phase induction (squirrel cage
-/// and wound rotor) motors, 230 V column (A), for 220–240 V systems: a 230 V delta
-/// supply. 250–500 HP are marked "Based on UL 508".
+/// PEC 2017 Table 4.30.14.4 (PDF p. 395 (printed 372)): full-load current of three-phase
+/// induction (squirrel cage and wound rotor) motors, 230 V column (A), for 220–240 V
+/// systems: a 230 V delta supply. 250–500 HP are marked "Based on UL 508".
 pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("1/2", 2.2),
     ("3/4", 3.2),
@@ -431,7 +441,7 @@ pub const THREE_PHASE_MOTOR_FLC_400V: [(&str, f64); 26] = [
     ("500", 786.0),
 ];
 
-/// PEC 2017 Table 4.30.14.5(A) (rendered PDF p. 395, printed 372): maximum locked-rotor
+/// PEC 2017 Table 4.30.14.5(A) (PDF p. 395 (printed 372)): maximum locked-rotor
 /// current of single-phase motors, 230 V column (A), as `(horsepower, amperes)`. The table
 /// starts at 1/2 HP.
 pub const ONE_PHASE_MOTOR_LRC_230V: [(&str, f64); 9] = [
@@ -446,7 +456,7 @@ pub const ONE_PHASE_MOTOR_LRC_230V: [(&str, f64); 9] = [
     ("10", 300.0),
 ];
 
-/// PEC 2017 Table 4.30.14.5(B) (rendered PDF p. 396, printed 373): maximum locked-rotor
+/// PEC 2017 Table 4.30.14.5(B) (PDF p. 396 (printed 373)): maximum locked-rotor
 /// current of polyphase Design B, C and D motors, as `(horsepower, 230 V, 400 V)` amperes;
 /// the table prints no 400 V value from 250 HP. "Design A motors are not limited to a
 /// maximum starting current or locked rotor current."
@@ -488,9 +498,9 @@ pub fn lookup<T>(table: &[(f64, T)], key: f64) -> Option<&T> {
         .map(|(_, value)| value)
 }
 
-/// PEC 2017 Table 6.90.2.1(A) (PDF p. 695, printed p. 671): voltage correction factors for
-/// crystalline and multicrystalline silicon modules, for ambients below 25 °C, as
-/// `(lowest °C of the row's range, factor)`, warmest first: the row "24 to 20" is `(20.0, 1.02)`.
+/// PEC 2017 Table 6.90.2.1(A) (PDF p. 695 (printed 671)): voltage correction factors for
+/// crystalline and multicrystalline silicon modules, for ambients below 25 °C, as `(lowest
+/// °C of the row's range, factor)`, warmest first: the row "24 to 20" is `(20.0, 1.02)`.
 pub const PV_VOLTAGE_CORRECTION: [(f64, f64); 13] = [
     (20.0, 1.02),
     (15.0, 1.04),
