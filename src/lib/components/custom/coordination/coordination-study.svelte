@@ -60,9 +60,11 @@
 	<p class="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
 		PEC 2017 requires the overcurrent devices of emergency (7.0.6.3), legally required standby
 		(7.1.4.3), critical operations power (7.8.4.5) and critical operations data (6.45.1.27) systems
-		to be selectively coordinated with all supply-side devices, selected and documented by a
-		licensed professional electrical engineer. Mark those panels by their System; read each pair in
-		the manufacturer's selectivity table at the available fault current, and record what you used.
+		to be selectively coordinated with all supply-side devices; 7.0.6.3, 7.1.4.3 and 7.8.4.5 have it
+		selected and documented by a licensed professional electrical engineer or other qualified
+		persons engaged primarily in the design, installation, or maintenance of electrical systems.
+		Mark those panels by their System; read each pair in the manufacturer's selectivity table at the
+		available fault current, and record what you used.
 	</p>
 	{#if loaded && groups.length === 0}
 		<div class="grid flex-1 place-items-center text-sm text-muted-foreground">

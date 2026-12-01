@@ -9,8 +9,10 @@
 //! - critical operations power systems, 7.8.4.5;
 //! - critical operations data systems, 6.45.1.27.
 //!
-//! The PEC gives no trip curves: it has a licensed professional electrical engineer
-//! select the coordination and document it. So this lists each pair the PEC requires,
+//! The PEC gives no trip curves: 7.0.6.3, 7.1.4.3 and 7.8.4.5 have a licensed professional
+//! electrical engineer or other qualified persons engaged primarily in the design,
+//! installation, or maintenance of electrical systems select the coordination and document
+//! it. So this lists each pair the PEC requires,
 //! with the available fault current at the downstream device (what a manufacturer's
 //! selectivity table is read at), and settles only what the PEC and the ratings decide:
 //!
