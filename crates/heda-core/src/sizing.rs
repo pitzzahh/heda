@@ -41,8 +41,9 @@ pub const THREE_PHASE_LOAD_TYPES: [&str; 3] = [
 ];
 
 /// What a circuit's conductor is sized for: a load of some type, a panel's main
-/// (`'Main'` in the app), or a main that feeds motors (sized on its 4.30.2.4 load, which
-/// `current` then holds). `Unspecified` is a node without a load type.
+/// (`'Main'` in the app), or motors on one circuit, a motor branch circuit or a main that
+/// feeds motors (sized on their 4.30.2.4 load, which `current` then holds). `Unspecified`
+/// is a node without a load type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Sizing<'a> {
     Load(&'a str),
@@ -276,15 +277,42 @@ pub fn feeder_trip(load: f64, ceiling: f64, motor_only: bool) -> f64 {
     }
 }
 
-/// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows a motor
-/// of full-load current `current`, else `None`: Table 4.30.4.2's 250 % or the next standard
-/// rating up (Exception No. 1), or, increased for starting, 400 % of a full-load current of
-/// 100 A or less and 300 % above (Exception No. 2(c)).
-pub fn motor_breaker_error(at: f64, current: f64) -> Option<String> {
+/// The load of `motors` motors of full-load current `current` each on one circuit, PEC
+/// 2017 4.30.2.4: 125 % of one plus 100 % of the others.
+pub fn motor_group_load(current: f64, motors: f64) -> f64 {
+    current * (motors + 0.25)
+}
+
+/// The inverse time breaker of `motors` motors of full-load current `current` each on one
+/// branch circuit (one motor alike): at most the Table 4.30.4.2 rating of one, 250 % or the
+/// next standard rating up (4.30.4.2(C)(1) Exception No. 1), plus the others' full-load
+/// currents (4.30.4.3(C)(4)); the largest standard rating within that and not below
+/// their 4.30.2.4 load, as a motor feeder's. 0 past the table.
+pub fn motor_trip(current: f64, motors: f64) -> f64 {
+    let one = next_rating(current * 2.5);
+    if one == 0.0 {
+        return 0.0;
+    }
+    let ceiling = one + current * (motors - 1.0);
+    feeder_trip(motor_group_load(current, motors), ceiling, true)
+}
+
+/// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows
+/// `motors` motors of full-load current `current` each, else `None`: for one of them
+/// Table 4.30.4.2's 250 % or the next standard rating up (Exception No. 1), or, increased
+/// for starting, 400 % of a full-load current of 100 A or less and 300 % above (Exception
+/// No. 2(c)); plus the others' full-load currents (4.30.4.3(C)(4)).
+pub fn motor_breaker_error(at: f64, current: f64, motors: f64) -> Option<String> {
     let percent = if current <= 100.0 { 400.0 } else { 300.0 };
-    let limit = (current * percent / 100.0).max(next_rating(current * 2.5));
+    let others = current * (motors - 1.0);
+    let limit = (current * percent / 100.0).max(next_rating(current * 2.5)) + others;
+    let group = if motors > 1.0 {
+        ", plus the other motors' full-load currents (4.30.4.3(C)(4))"
+    } else {
+        ""
+    };
     (at > limit + 1e-9).then(|| {
-        format!("An inverse time breaker on a {} A motor may not exceed {percent} % of its full-load current, {} A (PEC 2017 4.30.4.2(C)(1) Exception No. 2(c))", num::round(current, 2), num::round(limit, 2))
+        format!("An inverse time breaker on a {} A motor may not exceed {percent} % of its full-load current (PEC 2017 4.30.4.2(C)(1) Exception No. 2(c)){group}: {} A at most", num::round(current, 2), num::round(limit, 2))
     })
 }
 

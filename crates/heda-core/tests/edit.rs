@@ -627,3 +627,28 @@ fn removing_the_pv_panel_drops_the_pv_connection_in_one_step() {
     let root = doc(&mut session, "root");
     assert_eq!(root["highest_unit_form"]["solar_pv"]["panel"], "P");
 }
+
+/// A motor row's quantity is a count of motors (PEC 2017 4.30.2.4, 4.30.4.3): a whole
+/// number, at least 1.
+#[test]
+fn refuses_a_motor_quantity_that_is_not_a_whole_number() {
+    let mut session = session("one_phase");
+    let motor = |quantity: f64| {
+        let mut data = load_data("one_phase_motor_rated_current", 1.0);
+        data["quantity"] = json!(quantity);
+        json!({ "parent_id": "P", "node": { "load_data": data } })
+    };
+    let refused = Some("A motor quantity is a whole number of motors, 1 or more.".to_owned());
+    assert_eq!(run(&mut session, "add_node", motor(1.5)).err(), refused);
+    assert_eq!(run(&mut session, "add_node", motor(0.5)).err(), refused);
+    assert!(run(&mut session, "add_node", motor(2.0)).is_ok());
+    // Other loads keep any positive quantity (a floor area in m²).
+    let mut area = load_data("general_lighting", 2.0);
+    area["quantity"] = json!(12.5);
+    assert!(run(
+        &mut session,
+        "add_node",
+        json!({ "parent_id": "P", "node": { "load_data": area } })
+    )
+    .is_ok());
+}

@@ -178,3 +178,44 @@ fn balancing_weighs_a_sub_panels_own_phases() {
             .unwrap();
     assert_eq!(answer, json!([["x", "B"], ["y", "C"]]));
 }
+
+/// A motor row of quantity n is n motors on one branch circuit (PEC 2017 4.30.4.3), not
+/// one motor of n times the full-load current. Two 18 A motors:
+/// - conductor, 4.30.2.4: 1.25 × 18 + 18 = 40.5 A, not 1.25 × 36 = 45 A;
+/// - breaker, 4.30.4.3(C)(4): at most the largest motor's Table 4.30.4.2 rating (250 % of
+///   18 A = 45 A, a standard rating) + the other's 18 A = 63 A → 60 A, not 250 % × 36 = 90 A;
+/// - feeder, 4.30.2.4: 36 + 0.25 × 18 = 40.5 A; 4.30.5.2(A) ceiling: the 60 A branch
+///   device in place of its motors' 36 A → 60 A, the largest rating within it.
+#[test]
+fn a_row_of_two_motors_is_two_motors_on_one_branch_circuit() {
+    let mut two = load("m", 1.0, "three_phase_motor_rated_current", 18.0, true);
+    two["load_data"]["quantity"] = json!(2);
+    two["conductor_qty"] = json!(3);
+    let nodes = vec![root("three_phase_wye"), panel("three_phase_wye"), two];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    let m = &all.rows["m"];
+    assert_eq!((m.current, m.at), (36.0, 60.0));
+    // 40.5 A at the 60 °C terminations of a 60 A circuit: 8.0 mm² is 40 A, 14 mm² 55 A.
+    assert_eq!(m.conductor_size, 14.0);
+    assert_eq!(m.breaker_warning, None);
+    assert_eq!(all.rows["P"].at, 60.0);
+}
+
+/// 4.30.4.3(C)(4) applies to an overridden breaker as well: 4.30.4.2(C)(1) Exception No.
+/// 2(c) for the largest motor (400 % of 18 A = 72 A) + the other's 18 A = 90 A.
+#[test]
+fn an_overridden_breaker_on_several_motors_is_capped_on_the_largest() {
+    let row = |at: f64| {
+        let mut two = load("m", 1.0, "three_phase_motor_rated_current", 18.0, true);
+        two["load_data"]["quantity"] = json!(2);
+        two["overrided_at"] = json!(at);
+        let nodes = vec![root("three_phase_wye"), panel("three_phase_wye"), two];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["m"].clone()
+    };
+    assert_eq!(row(90.0).breaker_warning, None);
+    assert!(row(100.0)
+        .breaker_warning
+        .is_some_and(|w| w.contains("90 A")));
+}

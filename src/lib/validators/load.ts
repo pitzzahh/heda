@@ -50,6 +50,13 @@ export const DEFAULT_LOAD_SCHEMA = v.object({
 	dwelling_circuit: v.optional(DWELLING_CIRCUIT_FIELD)
 });
 
+const MOTOR_LOAD_TYPES = new Set<string>([
+	default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER,
+	default_load_types.ONE_P_MOTOR__RATED_CURRENT,
+	default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER,
+	default_load_types.THREE_P_MOTOR__RATED_CURRENT
+]);
+
 export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 	v.object({
 		circuit_number: CIRCUIT_NUMBER_FIELD,
@@ -69,6 +76,15 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
 		const data = dataset.value;
+		// PEC 2017 4.30.2.4, 4.30.4.3: a motor row's quantity counts motors on its circuit.
+		if (MOTOR_LOAD_TYPES.has(data.load_type) && !Number.isInteger(data.quantity)) {
+			addIssue({
+				message: 'A motor quantity is a whole number of motors.',
+				path: [
+					{ type: 'object', origin: 'value', input: data, key: 'quantity', value: data.quantity }
+				]
+			});
+		}
 		// Horsepower is picked from a table and replaced by its full-load current on submit.
 		if (
 			!data ||

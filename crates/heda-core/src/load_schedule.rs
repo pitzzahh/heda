@@ -213,10 +213,28 @@ pub fn load_row<'g>(
         .and_then(|d| d.dwelling_circuit.as_deref())
         .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c));
     let outlets = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
+    let motor = sizing::is_motor(load_type);
+    // A motor row is that many motors on one branch circuit (4.30.4.3); a quantity that is
+    // no whole count (refused on edit, possible in older files) stays one motor of its current.
+    let motors = if outlets >= 1.0 && outlets.fract() == 0.0 {
+        outlets
+    } else {
+        1.0
+    };
+    let flc = current / motors;
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
-        sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
+        if motor {
+            sizing::motor_trip(flc, motors)
+        } else {
+            sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
+        }
     });
-    let own_sizing = input(current, at, Sizing::of(load_type), ambient_temp);
+    let own_sizing = if motor {
+        let load = sizing::motor_group_load(flc, motors);
+        input(load, at, Sizing::MotorFeeder, ambient_temp)
+    } else {
+        input(current, at, Sizing::of(load_type), ambient_temp)
+    };
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
 
@@ -346,17 +364,19 @@ pub fn load_row<'g>(
                 .then(|| sizing::multioutlet_warning(load_type, outlets, current, continuous, at))
                 .flatten()
                 .or_else(|| {
-                    sizing::is_motor(load_type)
-                        .then(|| sizing::motor_breaker_error(at, current))
+                    motor
+                        .then(|| sizing::motor_breaker_error(at, flc, motors))
                         .flatten()
                 }),
-            feeder: if sizing::is_motor(load_type) {
+            // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
+            // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
+            feeder: if motor {
                 FeederShare {
                     va,
                     current,
                     largest_motor: Some(Motor {
-                        va,
-                        current,
+                        va: va / motors,
+                        current: flc,
                         at,
                         phase: label,
                     }),

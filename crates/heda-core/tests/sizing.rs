@@ -255,14 +255,14 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn an_overridden_motor_breaker_is_capped_by_4_30_4_2_c_1_exception_2_c() {
         // 28 A: 400 % = 112 A; 110 A is fine, 125 A is not.
-        assert_eq!(motor_breaker_error(110.0, 28.0), None);
-        assert!(motor_breaker_error(125.0, 28.0).is_some_and(|w| w.contains("400 %")));
+        assert_eq!(motor_breaker_error(110.0, 28.0, 1.0), None);
+        assert!(motor_breaker_error(125.0, 28.0, 1.0).is_some_and(|w| w.contains("400 %")));
         // 120 A: 300 % = 360 A; 350 A is fine, 400 A is not.
-        assert_eq!(motor_breaker_error(350.0, 120.0), None);
-        assert!(motor_breaker_error(400.0, 120.0).is_some_and(|w| w.contains("300 %")));
+        assert_eq!(motor_breaker_error(350.0, 120.0, 1.0), None);
+        assert!(motor_breaker_error(400.0, 120.0, 1.0).is_some_and(|w| w.contains("300 %")));
         // 2 A: 400 % is 8 A, but Exception No. 1 allows the next rating up from 250 %, 15 A.
-        assert_eq!(motor_breaker_error(15.0, 2.0), None);
-        assert!(motor_breaker_error(20.0, 2.0).is_some());
+        assert_eq!(motor_breaker_error(15.0, 2.0, 1.0), None);
+        assert!(motor_breaker_error(20.0, 2.0, 1.0).is_some());
     }
 
     /// PEC 2017 2.40.1.4: a breaker protects its conductors at their ampacity; (B) allows

@@ -211,6 +211,26 @@ describe('validators', () => {
 		expect(v.safeParse(NODE_DOC_SCHEMA, { id: 'n1' }).success).toBe(false);
 	});
 
+	it('counts motors in whole numbers (PEC 2017 4.30.2.4, 4.30.4.3)', () => {
+		const motor = (quantity: number, load_type: string) =>
+			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
+				circuit_number: 1,
+				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
+				ambient_temperature: 30,
+				length: 10,
+				quantity,
+				load_description: 'Pump',
+				varies: '18',
+				continuous: true,
+				load_type
+			}).success;
+		expect(motor(2, default_load_types.THREE_P_MOTOR__RATED_CURRENT)).toBe(true);
+		expect(motor(1.5, default_load_types.THREE_P_MOTOR__RATED_CURRENT)).toBe(false);
+		expect(motor(0.5, default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER)).toBe(false);
+		// A floor area may be fractional.
+		expect(motor(12.5, default_load_types.GENERAL_LIGHTING)).toBe(true);
+	});
+
 	it('requires a password when protection is on', () => {
 		const missing = v.safeParse(HIGHEST_UNIT_SCHEMA, {
 			distribution_unit: 'Transformer',
