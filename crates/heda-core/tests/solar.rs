@@ -122,6 +122,20 @@ fn a_center_fed_panel_takes_method_4_in_a_dwelling_only() {
 }
 
 #[test]
+fn an_end_fed_dwelling_panel_never_takes_method_4() {
+    // 7.5.1.12(B)(2)(c)(4) is for a center-fed panelboard only. An end-fed dwelling panel
+    // within 120 % (27.5 + 100 = 127.5 A ≤ 150 A) whose Article 2.20 load (130 A) is over
+    // its 125 A busbar fails (2), and with 100 + 30 = 130 A of devices fails (3).
+    let panel = BackFed {
+        dwelling: true,
+        load_current: 130.0,
+        load_ocpds: 100.0,
+        ..back_fed(22.0, 100.0, 125.0)
+    };
+    assert_eq!(busbar_method(panel), Busbar::Over);
+}
+
+#[test]
 fn method_3_sums_every_breaker_but_the_main() {
     // 127.5 A > 120 A rules out (1) and (2); 70 A of load breakers + the 30 A inverter
     // breaker = 100 A, not over the 100 A busbar, and the 100 A main is within its rating.

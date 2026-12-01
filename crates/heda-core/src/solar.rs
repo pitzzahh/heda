@@ -141,7 +141,7 @@ pub fn busbar_method(panel: BackFed) -> Busbar {
     } else if within_120 && !panel.center_fed && !exceeds(panel.load_current, busbar) {
         // A center-fed busbar has no end opposite its main.
         Busbar::OppositeEnd
-    } else if within_120 && panel.dwelling {
+    } else if within_120 && panel.center_fed && panel.dwelling {
         Busbar::EitherEnd
     } else if inverter_ocpd(panel.inverter_current) > 0.0
         && !exceeds(devices, busbar)
