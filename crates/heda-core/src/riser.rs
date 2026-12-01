@@ -284,6 +284,16 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
     ]
 }
 
+/// A panel's name, else its circuit's description.
+fn title(circuit: &Circuit) -> String {
+    circuit
+        .node
+        .panel_data
+        .as_ref()
+        .and_then(|p| p.name.clone())
+        .unwrap_or_else(|| circuit.row.load_description.clone())
+}
+
 fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
     let Circuit { node, row, .. } = &tree.circuit;
     let panel = node.panel_data.as_ref();
@@ -293,9 +303,7 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
     } else {
         String::new()
     };
-    let title = panel
-        .and_then(|p| p.name.clone())
-        .unwrap_or_else(|| row.load_description.clone());
+    let title = title(&tree.circuit);
     let mut lines = vec![
         [phase, voltage]
             .into_iter()
@@ -330,7 +338,7 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
         lines.extend(transformer_lines(kva, phase, tree));
     }
     lines.extend(grounding_lines(
-        num::positive(source.transformer_kva).is_some(),
+        source.is_service != Some(false),
         Supply::of(phase),
         tree,
     ));
@@ -387,40 +395,53 @@ fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<Str
     lines
 }
 
-/// The grounding at the supply, from the copper conductors it feeds: PEC 2017 Table
-/// 2.50.3.17's grounding electrode conductor and 2.50.2.9(D)(1)'s bonding jumper (Table
-/// 2.50.5.13(C)(1)), both by the equivalent area of those conductors. Parallel sets add,
-/// and so do the sets of every circuit on the supply: Note 3 of Table 2.50.5.13(C)(1)
-/// takes the largest sum of the areas of the corresponding conductors of each set, so
-/// line by line, for multiple sets of service-entrance conductors (2.30.4.1 Exception
-/// No. 2) or of a separately derived system's ungrounded conductors, and heda applies it
-/// to every circuit on the supply. From a transformer they are the separately derived
-/// system's: 2.50.2.11(A)(5) sizes its GEC and (A)(1) its system bonding jumper the same
-/// way; else the service's GEC (2.50.2.5(D)) and main bonding jumper.
-fn grounding_lines(transformer: bool, supply: Supply, tree: &RiserTree) -> Vec<String> {
-    let area = tree
+/// The grounding at the supply, from the copper conductors it feeds. PEC 2017 Table
+/// 2.50.3.17's grounding electrode conductor takes the equivalent area of all of them:
+/// parallel sets add, and so do the sets of every circuit on the supply, since Note 3 of
+/// Table 2.50.5.13(C)(1) takes the largest sum of the areas of the corresponding conductors of
+/// each set (line by line) for multiple sets of service-entrance conductors (2.30.4.1 Exc. 2).
+/// 2.50.2.13(E) sizes a feeder-supplied building's GEC the same way.
+/// A service (a utility transformer included: 2.50.2.5, not 2.50.2.11) has a main bonding
+/// jumper in each enclosure, sized by Table 2.50.5.13(C)(1) on the conductors serving that
+/// enclosure (2.50.2.9(D)(1), (D)(2)); each panel on the supply is one, and the circuits
+/// wired straight on it share one. A building supplied by a feeder has none: its grounded
+/// conductor is not connected to the EGC or the electrode (2.50.2.13(B)(1)).
+fn grounding_lines(service: bool, supply: Supply, tree: &RiserTree) -> Vec<String> {
+    let widest = |area: Option<[f64; 3]>| area.map(|lines| lines.into_iter().fold(0.0, f64::max));
+    let enclosures: Vec<(String, Option<[f64; 3]>)> = tree
         .panels
         .iter()
-        .map(|panel| set_area(panel.circuit.node, &panel.circuit.row, supply))
-        .fold(tree.branch_area, add)
-        .map(|lines| lines.into_iter().fold(0.0, f64::max));
-    let jumper = if transformer { "System" } else { "Main" };
+        .map(|panel| {
+            let circuit = &panel.circuit;
+            (title(circuit), set_area(circuit.node, &circuit.row, supply))
+        })
+        .chain((!tree.branch_ats.is_empty()).then(|| ("Branch CBs".into(), tree.branch_area)))
+        .collect();
+    let total = enclosures
+        .iter()
+        .try_fold([0.0; 3], |sum, (_, area)| add(Some(sum), *area));
     // A conductor with no listed size leaves the area unknown: a size from the others
     // alone would be too small.
-    let Some(area) = area else {
-        return vec![
-            "GEC: supply conductors unsized".into(),
-            format!("{jumper} bonding jumper: unsized"),
-        ];
-    };
-    [
-        sizing::gec_size(area).map(|gec| format!("GEC ≥ {} mm² Cu", num(gec))),
-        sizing::bonding_jumper_size(area)
-            .map(|size| format!("{jumper} bonding jumper ≥ {} mm² Cu", num(size))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let mut lines = vec![match widest(total) {
+        Some(area) => sizing::gec_size(area).map(|gec| format!("GEC ≥ {} mm² Cu", num(gec))),
+        None => Some("GEC: supply conductors unsized".into()),
+    }];
+    if service {
+        // One enclosure keeps the jumper on one line; several list theirs by name.
+        let named = enclosures.len() > 1;
+        if named {
+            lines.push(Some("Main bonding jumpers:".into()));
+        }
+        lines.extend(enclosures.iter().map(|(name, area)| {
+            let jumper = if named { name } else { "Main bonding jumper" };
+            match widest(*area) {
+                Some(area) => sizing::bonding_jumper_size(area)
+                    .map(|size| format!("{jumper} ≥ {} mm² Cu", num(size))),
+                None => Some(format!("{jumper}: unsized")),
+            }
+        }));
+    }
+    lines.into_iter().flatten().collect()
 }
 
 /// The panel `id` in the tree.
