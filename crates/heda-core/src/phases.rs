@@ -103,13 +103,16 @@ pub fn is_three_phase_circuit(node: &Node) -> bool {
 
 /// The fewest breaker poles a circuit takes on `system_phase`: a trip unit on each
 /// ungrounded conductor, all opened together (PEC 2017 2.40.1.15(A), (B)). Three on a
-/// three-phase circuit; two on a single-phase one of a 230 V delta system, line to line;
-/// else one, line to neutral (400Y/230 V, and a single-phase system as heda computes it,
-/// `single_phase_current`).
+/// three-phase circuit; two on a single-phase one of a 230 V delta system, line to line,
+/// or of a single-phase 230 V system, whose two wires are both ungrounded; else one, line
+/// to neutral on 400Y/230 V.
 pub fn min_poles(node: &Node, system_phase: Option<&str>) -> u8 {
     if is_three_phase_circuit(node) {
         3
-    } else if system_phase == Some(phases::THREE_PHASE_DELTA) {
+    } else if matches!(
+        system_phase,
+        Some(phases::THREE_PHASE_DELTA | phases::ONE_PHASE)
+    ) {
         2
     } else {
         1

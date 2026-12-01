@@ -167,8 +167,8 @@ fn a_new_load_type_takes_its_poles_unless_the_user_changed_them() {
 
 /// PEC 2017 2.40.1.15(A), (B) (PDF p.109): a trip unit in series with each ungrounded
 /// conductor, and the breaker opens all of them: three on a three-phase circuit, two on a
-/// single-phase circuit of a 230 V delta system (line to line), one line to neutral on
-/// 400Y/230 V or a single-phase system.
+/// single-phase circuit of a 230 V delta system (line to line) or of a single-phase 230 V
+/// system (both wires ungrounded), one line to neutral on 400Y/230 V.
 #[test]
 fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
     let pole = |id: &str, pole: &str| json!({ "patches": [{ "id": id, "set": { "pole": pole } }] });
@@ -189,7 +189,9 @@ fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
 
     let mut one_phase = session("one_phase");
     let load = add_load(&mut one_phase, "P", "lighting_load", 1.0);
-    run(&mut one_phase, "patch_nodes", pole(&load, "1")).unwrap();
+    assert!(run(&mut one_phase, "patch_nodes", pole(&load, "1"))
+        .is_err_and(|error| error.contains("2.40.1.15")));
+    assert_eq!(doc(&mut one_phase, &load)["pole"], "2");
 
     // The schedule rows give the fewest poles, which the pole picker starts from.
     let rows = run(&mut wye, "snapshot", json!({})).unwrap()["rows"].clone();
@@ -197,6 +199,8 @@ fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
     assert_eq!(rows[&lighting]["min_poles"], 1);
     let rows = run(&mut delta, "snapshot", json!({})).unwrap()["rows"].clone();
     assert_eq!(rows[&line_to_line]["min_poles"], 2);
+    let rows = run(&mut one_phase, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&load]["min_poles"], 2);
 }
 
 #[test]
@@ -500,7 +504,7 @@ fn a_new_edit_clears_redo_but_a_no_op_does_not() {
     // P already has 2 poles: nothing changes, nothing is recorded.
     let same = run(&mut session, "patch_nodes", pole("2")).unwrap();
     assert_eq!(same["history"], json!({ "undo": 0, "redo": 1 }));
-    let changed = run(&mut session, "patch_nodes", pole("1")).unwrap();
+    let changed = run(&mut session, "patch_nodes", pole("3")).unwrap();
     assert_eq!(changed["history"], json!({ "undo": 1, "redo": 0 }));
     // Nothing left to redo, nothing written.
     let nothing = run(&mut session, "redo", json!({})).unwrap();

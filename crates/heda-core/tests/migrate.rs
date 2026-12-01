@@ -155,9 +155,10 @@ fn gives_too_few_poles_one_on_each_ungrounded_conductor() {
     assert_eq!(migrated[1]["conductor_qty"], 3);
     assert_eq!(migrated[2]["pole"], "2");
 
+    // A single-phase 230 V circuit has two ungrounded wires: a 1-pole breaker gets 2.
     let mut single = legacy_nodes();
     single[2]["pole"] = json!("1");
-    assert_eq!(migrate(single)[2]["pole"], "1");
+    assert_eq!(migrate(single)[2]["pole"], "2");
 }
 
 #[test]
