@@ -4,6 +4,7 @@
 
 use crate::model::{load_types, phases};
 use serde_json::{json, Map, Value};
+use std::sync::LazyLock;
 
 /// The PEC 2017 sizing revision new files start at; older files migrate up to it once
 /// (`migrate::pec_2017_sizing`).
@@ -34,8 +35,12 @@ pub fn with_node_defaults(node: &mut Value) {
     let Some(fields) = node.as_object_mut() else {
         return;
     };
-    for (key, value) in node_defaults() {
-        fields.entry(key).or_insert(value);
+    // Built once: an opened file runs this on every node, and most already have each field.
+    static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(node_defaults);
+    for (key, value) in DEFAULTS.iter() {
+        if !fields.contains_key(key) {
+            fields.insert(key.clone(), value.clone());
+        }
     }
 }
 
