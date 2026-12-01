@@ -117,32 +117,59 @@ pub const BONDING_JUMPER_COPPER: [(f64, f64); 6] = [
     (500.0, 60.0),
 ];
 
-/// PEC 2017 Ch. 10 Table 10.1.1.9: effective Z at 0.85 PF, uncoated copper in PVC
-/// conduit, ohms to neutral per 305 m (Note 2: an approximation of R·cosθ + X·sinθ
-/// for voltage drop), as `(size_mm2, ohms)`.
-pub const ALTERNATING_CURRENT_REACTANCE: [(f64, f64); 21] = [
-    (2.0, 2.7),
-    (3.5, 1.7),
-    (5.5, 1.1),
-    (8.0, 0.69),
-    (14.0, 0.44),
-    (22.0, 0.29),
-    (30.0, 0.19),
-    (38.0, 0.16),
-    (50.0, 0.13),
-    (60.0, 0.11),
-    (80.0, 0.088),
-    (100.0, 0.074),
-    (125.0, 0.066),
-    (150.0, 0.059),
-    (175.0, 0.053),
-    (200.0, 0.049),
-    (250.0, 0.043),
-    (325.0, 0.04),
-    (375.0, 0.036),
-    (400.0, 0.036),
-    (500.0, 0.032),
+/// The conduit columns of PEC 2017 Ch. 10 Table 10.1.1.9, read from a node's free-text
+/// conduit type: steel, aluminum, else PVC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conduit {
+    Pvc,
+    Aluminum,
+    Steel,
+}
+
+impl Conduit {
+    pub fn of(conduit_type: Option<&str>) -> Self {
+        let conduit = conduit_type.unwrap_or("").to_lowercase();
+        if conduit.contains("steel") {
+            Self::Steel
+        } else if conduit.contains("alum") {
+            Self::Aluminum
+        } else {
+            Self::Pvc
+        }
+    }
+}
+
+/// PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967, printed p. 942): effective Z at 0.85 PF,
+/// uncoated copper, ohms to neutral per 305 m (Note 2: an approximation of R·cosθ + X·sinθ
+/// for voltage drop), as `(size_mm2, [PVC, aluminum, steel conduit])`.
+pub const EFFECTIVE_Z: [(f64, [f64; 3]); 21] = [
+    (2.0, [2.7, 2.7, 2.7]),
+    (3.5, [1.7, 1.7, 1.7]),
+    (5.5, [1.1, 1.1, 1.1]),
+    (8.0, [0.69, 0.69, 0.7]),
+    (14.0, [0.44, 0.45, 0.45]),
+    (22.0, [0.29, 0.29, 0.3]),
+    (30.0, [0.19, 0.19, 0.2]),
+    (38.0, [0.16, 0.16, 0.16]),
+    (50.0, [0.13, 0.13, 0.13]),
+    (60.0, [0.11, 0.11, 0.11]),
+    (80.0, [0.088, 0.092, 0.094]),
+    (100.0, [0.074, 0.078, 0.08]),
+    (125.0, [0.066, 0.07, 0.073]),
+    (150.0, [0.059, 0.063, 0.065]),
+    (175.0, [0.053, 0.058, 0.06]),
+    (200.0, [0.049, 0.053, 0.056]),
+    (250.0, [0.043, 0.048, 0.05]),
+    (325.0, [0.04, 0.044, 0.047]),
+    (375.0, [0.036, 0.04, 0.043]),
+    (400.0, [0.036, 0.04, 0.043]),
+    (500.0, [0.032, 0.036, 0.04]),
 ];
+
+/// The effective Z of `size` in `conduit`'s column of Table 10.1.1.9.
+pub fn effective_z(size: f64, conduit: Conduit) -> Option<f64> {
+    lookup(&EFFECTIVE_Z, size).map(|row| row[conduit as usize])
+}
 
 /// One row of PEC 2017 Ch. 10 Table 10.1.1.9, ohms to neutral per 305 m.
 pub struct ResistanceReactance {

@@ -305,6 +305,23 @@ fn parallel_sets_divide_the_d15_feeder_drop() {
 }
 
 #[test]
+fn d15_without_an_override_reads_the_effective_z_column_of_its_conduit() {
+    // PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967), effective Z at 0.85 PF, uncoated copper,
+    // Ω per 305 m, PVC / aluminum / steel conduit: 250 mm² 0.043 / 0.048 / 0.050,
+    // 5.5 mm² 1.1 in all three. D15's feeder VD = 1.732 × 295 × Z × 15.2 / 305.
+    for (conduit, feeder_z) in [("PVC", 0.043), ("Aluminum", 0.048), ("Steel", 0.050)] {
+        let run = |size: f64| json!({ "overrided_z": null, "overrided_conductor_size": size, "conduit_type": conduit });
+        let mut session = d15(run(250.0), run(5.5));
+        let drops = session.voltage_drops();
+        let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(row("P").z, Some(feeder_z), "{conduit}");
+        let expected = 1.732 * 295.0 * feeder_z * 15.2 / 305.0;
+        assert_eq!(row("P").voltage_per_segment, (expected * 1e4).round() / 1e4);
+        assert_eq!(row("M").z, Some(1.1), "{conduit}");
+    }
+}
+
+#[test]
 fn the_at_as_current_switch_drives_the_drop_it_shows() {
     // D15's 20 A motor with the switch on: Table 4.30.4.2 gives 250 % × 20 = 50 A, a
     // standard rating (Table 2.40.1.6(A)). The row shows 50 A, so D15 Eq. (1) runs on
