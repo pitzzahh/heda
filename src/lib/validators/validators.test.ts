@@ -231,6 +231,37 @@ describe('validators', () => {
 		expect(motor(12.5, default_load_types.GENERAL_LIGHTING)).toBe(true);
 	});
 
+	it('takes decimal lengths and ratings and refuses zero or negative lengths (PEC 2017 2.20.2.5(A), 1.3.2.1(F)(3))', () => {
+		const load = (length: number, varies: string) =>
+			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
+				circuit_number: 1,
+				length,
+				quantity: 1,
+				load_description: 'Appliance',
+				varies,
+				continuous: false,
+				load_type: default_load_types.ONE_P_MOTOR__RATED_CURRENT
+			}).success;
+		const panel = (length: number) =>
+			v.safeParse(GENERIC_PHASE_PANEL_SCHEMA, {
+				name: 'LP-1',
+				circuit_number: 1,
+				length,
+				phase: default_phases.ONE_PHASE
+			}).success;
+		// Table 4.30.14.4 lists 4.4 A; a nameplate rating is rarely a whole number.
+		expect(load(12.5, '4.4')).toBe(true);
+		expect(load(0.5, '36.5')).toBe(true);
+		expect(load(10, '4.')).toBe(false);
+		expect(load(10, '-4')).toBe(false);
+		expect(load(10, '0')).toBe(false);
+		expect(load(0, '4.4')).toBe(false);
+		expect(load(-3, '4.4')).toBe(false);
+		expect(panel(45.5)).toBe(true);
+		expect(panel(0)).toBe(false);
+		expect(panel(-1)).toBe(false);
+	});
+
 	it('requires a password when protection is on', () => {
 		const missing = v.safeParse(HIGHEST_UNIT_SCHEMA, {
 			distribution_unit: 'Transformer',

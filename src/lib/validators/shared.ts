@@ -51,7 +51,11 @@ export const AMBIENT_TEMPERATURE_FIELD = v.optional(
 	30
 );
 
-export const LENGTH_FIELD = v.number('Please enter a valid length.');
+/** A run's length in metres: a negative or zero length would give a wrong voltage drop. */
+export const LENGTH_FIELD = v.pipe(
+	v.number('Please enter a valid length.'),
+	v.check((value) => value > 0, 'Length must be greater than 0.')
+);
 
 export const QUANTITY_FIELD = v.pipe(
 	v.number('Please enter a valid quantity.'),

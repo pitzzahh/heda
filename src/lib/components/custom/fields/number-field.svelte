@@ -20,6 +20,8 @@
 	import { cn } from '#lib/utils/index.js';
 
 	let { form, path, label, hint, placeholder, invalid, wrapper_class }: Props = $props();
+	// Lengths and floor areas are measured, so decimals; the schema refuses zero.
+	const whole = $derived(path[0] === 'circuit_number');
 </script>
 
 <Field of={form} {path}>
@@ -29,8 +31,9 @@
 			<Input
 				{...field.props}
 				type="number"
-				inputmode="numeric"
-				min={1}
+				inputmode={whole ? 'numeric' : 'decimal'}
+				min={whole ? 1 : 0}
+				step={whole ? 1 : 'any'}
 				class={cn({ 'border-destructive': invalid })}
 				value={(field.input ?? '') as string | number}
 				oninput={(e) => field.onInput(e.currentTarget.valueAsNumber)}

@@ -112,9 +112,8 @@
 				<Label class={cn(field.errors && 'text-destructive')}>{varies_label}</Label>
 				<Input
 					{...field.props}
-					inputmode="numeric"
+					inputmode="decimal"
 					readonly={load_type === 'DEFAULT'}
-					min={1}
 					class={cn('text-muted-foreground', { 'cursor-not-allowed': load_type === 'DEFAULT' })}
 					value={(field.input ?? '') as string}
 					placeholder="Enter {varies_label.toLowerCase()}"

@@ -207,7 +207,8 @@ export const FIELD_VALIDATION = {
 		LOWERCASE: (value: string) => /[a-z]/.test(value),
 		UPPERCASE: (value: string) => /[A-Z]/.test(value),
 		NUMBER: (value: string) => value && /.*[0-9].*/.test(value),
-		ALL_NUMBER: (value: string) => /^[0-9]+$/.test(value)
+		// A positive decimal, as a nameplate rating reads (PEC 2017 2.20.2.5(A)).
+		ALL_NUMBER: (value: string) => /^[0-9]+(\.[0-9]+)?$/.test(value) && Number(value) > 0
 	},
 	MSG: {
 		MIN_LEN: 'Must be at least 8 characters long.',

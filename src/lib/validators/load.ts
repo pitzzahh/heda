@@ -103,7 +103,7 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 			addIssue({ message: 'This field is required.', path: path('varies') });
 		}
 		if (!FIELD_VALIDATION.TEST.ALL_NUMBER(data.varies)) {
-			addIssue({ message: 'This field must be a number.', path: path('varies') });
+			addIssue({ message: 'This field must be a number greater than 0.', path: path('varies') });
 		}
 	})
 );
