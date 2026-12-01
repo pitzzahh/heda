@@ -31,22 +31,132 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
 
     #[test]
     fn a_continuous_load_takes_125_percent() {
-        // 2.10.2.3(A): 20 A × 1.25 = 25 A; 17 A × 1.25 = 21.25 A, next rating 25 A, not 30 A.
-        assert_eq!(ampere_trip(20.0, Some(LIGHTING_LOAD), true, false), 25.0);
+        // 2.10.2.3(A): 20 A × 1.25 = 25 A; 17 A × 1.25 = 21.25 A. On one outlet (an
+        // individual branch circuit) any Table 2.40.1.6(A) rating: 25 A, not 30 A.
         assert_eq!(
-            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false),
+            ampere_trip(20.0, Some(LIGHTING_LOAD), true, false, 1.0),
             25.0
         );
+        assert_eq!(
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false, 1.0),
+            25.0
+        );
+    }
+
+    /// PEC 2017 2.10.2.1: "The rating for other than individual branch circuits shall be
+    /// 15, 20, 30, 40, and 50 amperes."
+    #[test]
+    fn two_or_more_outlets_take_the_2_10_2_1_ratings() {
+        // 21.25 A and 25 A both go up to 30 A; 25 A is no multioutlet rating.
+        assert_eq!(
+            ampere_trip(20.0, Some(LIGHTING_LOAD), true, false, 8.0),
+            30.0
+        );
+        assert_eq!(
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false, 25.0),
+            30.0
+        );
+        // 32 A × 1.25 = 40 A; 33 A × 1.25 = 41.25 A → 50 A, not 45 A.
+        assert_eq!(
+            ampere_trip(32.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            40.0
+        );
+        assert_eq!(
+            ampere_trip(33.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            50.0
+        );
+    }
+
+    /// 2.10.2.6(D): over 50 A only nonlighting outlet loads, and 2.10.2.1 ends the
+    /// multioutlet ratings at 50 A: 41 A × 1.25 = 51.25 A has none (0, as past the table).
+    #[test]
+    fn no_multioutlet_circuit_is_over_50_a() {
+        assert_eq!(
+            ampere_trip(41.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            0.0
+        );
+        assert_eq!(
+            ampere_trip(41.0, Some(CONVENIENCE_OUTLET), true, false, 2.0),
+            0.0
+        );
+    }
+
+    /// 2.10.1.11(B): a load calculated in VA/m² is evenly proportioned among multioutlet
+    /// branch circuits, so a general lighting row takes their ratings whatever its area.
+    #[test]
+    fn a_general_lighting_load_is_on_multioutlet_circuits() {
+        // 500 m² office at 28 VA/m²: 14 000 VA ÷ 230 V = 60.87 A, × 1.25 = 76.09 A: not one
+        // 80 A circuit.
+        let current = 14_000.0 / 230.0;
+        assert_eq!(
+            ampere_trip(current, Some(GENERAL_LIGHTING), true, false, 500.0),
+            0.0
+        );
+        // 6 240 VA: 27.13 A × 1.25 = 33.91 A → 40 A, not 35 A.
+        assert_eq!(
+            ampere_trip(6_240.0 / 230.0, Some(GENERAL_LIGHTING), true, false, 260.0),
+            40.0
+        );
+    }
+
+    /// 4.24.1.3(A): branch circuits supplying two or more outlets for fixed electric
+    /// space-heating equipment are rated not over 30 A.
+    #[test]
+    fn heating_on_two_or_more_outlets_is_30_a_at_most() {
+        // 24 A × 1.25 = 30 A fits; 25 A × 1.25 = 31.25 A does not (0). One heater may.
+        assert_eq!(
+            ampere_trip(24.0, Some(HEATING_EQUIPMENT), true, false, 2.0),
+            30.0
+        );
+        assert_eq!(
+            ampere_trip(25.0, Some(HEATING_EQUIPMENT), true, false, 2.0),
+            0.0
+        );
+        assert_eq!(
+            ampere_trip(25.0, Some(HEATING_EQUIPMENT), true, false, 1.0),
+            35.0
+        );
+    }
+
+    /// What the row says when the load needs more circuits, or a 30–50 A lighting circuit.
+    #[test]
+    fn the_row_says_how_many_20_a_circuits_a_lighting_load_needs() {
+        // 76.09 A ÷ 20 A → 4 circuits (2.10.1.11(B)).
+        let office =
+            multioutlet_warning(Some(GENERAL_LIGHTING), 500.0, 14_000.0 / 230.0, true, 0.0);
+        assert!(
+            office.is_some_and(|w| w.contains("4 circuits of 20 A") && w.contains("2.10.1.11(B)"))
+        );
+        // 40 A lighting: heavy-duty lampholders, not in a dwelling unit (2.10.2.6(B), (C)); 2 × 20 A.
+        let dock = multioutlet_warning(Some(GENERAL_LIGHTING), 260.0, 6_240.0 / 230.0, true, 40.0);
+        assert!(dock.is_some_and(
+            |w| w.contains("heavy-duty lampholders") && w.contains("2 circuits of 20 A")
+        ));
+        // 20 A and below, or a single outlet: nothing to say.
+        assert_eq!(
+            multioutlet_warning(Some(LIGHTING_LOAD), 8.0, 16.0, true, 20.0),
+            None
+        );
+        assert_eq!(
+            multioutlet_warning(Some(LIGHTING_LOAD), 1.0, 20.0, true, 25.0),
+            None
+        );
+        // Heating past 30 A: 25 A × 1.25 = 31.25 A → 2 circuits of 30 A (4.24.1.3(A)).
+        let heat = multioutlet_warning(Some(HEATING_EQUIPMENT), 2.0, 25.0, true, 0.0);
+        assert!(heat.is_some_and(|w| w.contains("2 circuits of 30 A") && w.contains("4.24.1.3(A)")));
     }
 
     #[test]
     fn a_noncontinuous_load_takes_100_percent() {
         // 2.10.2.3(A) adds 25 % to the continuous load only: 17 A → 20 A, 20 A → 20 A.
         assert_eq!(
-            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), false, false),
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), false, false, 1.0),
             20.0
         );
-        assert_eq!(ampere_trip(20.0, Some(LIGHTING_LOAD), false, false), 20.0);
+        assert_eq!(
+            ampere_trip(20.0, Some(LIGHTING_LOAD), false, false, 1.0),
+            20.0
+        );
     }
 
     #[test]
@@ -54,11 +164,11 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // Table 4.30.14.2: 3 hp at 230 V is 17 A; Table 4.30.4.2: inverse time breaker 250 %,
         // whether or not the load is marked continuous.
         assert_eq!(
-            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), true, false),
+            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), true, false, 1.0),
             45.0
         );
         assert_eq!(
-            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), false, false),
+            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), false, false, 1.0),
             45.0
         );
     }
@@ -66,7 +176,7 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn heating_is_continuous_per_4_24_1_3_b() {
         assert_eq!(
-            ampere_trip(20.0, Some(HEATING_EQUIPMENT), false, false),
+            ampere_trip(20.0, Some(HEATING_EQUIPMENT), false, false, 1.0),
             25.0
         );
     }
@@ -75,12 +185,15 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     fn a_small_load_takes_the_smallest_rating_15_a() {
         // Table 2.40.1.6(A) starts at 15 A, which also protects 2.0 mm² (2.40.1.4(D)(3)).
         assert_eq!(
-            ampere_trip(5.0, Some(CONVENIENCE_OUTLET), true, false),
+            ampere_trip(5.0, Some(CONVENIENCE_OUTLET), true, false, 1.0),
             15.0
         );
-        assert_eq!(ampere_trip(5.0, Some(LIGHTING_LOAD), true, false), 15.0);
         assert_eq!(
-            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, false),
+            ampere_trip(5.0, Some(LIGHTING_LOAD), true, false, 1.0),
+            15.0
+        );
+        assert_eq!(
+            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, false, 1.0),
             15.0
         );
     }
@@ -90,11 +203,11 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // A 1500 VA small-appliance circuit (2.20.3.13) is 6.52 A × 1.25 = 8.15 A, yet
         // 2.10.1.11(C)(1)–(4) make it, and the laundry, bathroom and garage ones, 20 A.
         assert_eq!(
-            ampere_trip(1500.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(1500.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
         assert_eq!(
-            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, true),
+            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, true, 1.0),
             20.0
         );
     }
@@ -104,12 +217,12 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // 2.10.1.11(C) fixes these circuits at 20 A: 4000 VA continuous is 17.39 A × 1.25 =
         // 21.7 A, which no 20 A circuit carries, so the load must be split, not given 25 A.
         assert_eq!(
-            ampere_trip(4000.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(4000.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             0.0
         );
         // Exactly 20 A still fits: 16 A × 1.25.
         assert_eq!(
-            ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
     }
@@ -187,7 +300,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         let motor = ConductorInput {
             sizing: Sizing::Load(THREE_P_MOTOR_RATED_CURRENT),
             current: 17.0,
-            at: ampere_trip(17.0, Some(THREE_P_MOTOR_RATED_CURRENT), true, false),
+            at: ampere_trip(17.0, Some(THREE_P_MOTOR_RATED_CURRENT), true, false, 1.0),
             ..at_ambient(0.0, Rating::C90, 20.0)
         };
         assert_eq!(motor.at, 45.0);

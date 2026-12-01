@@ -47,6 +47,9 @@ pub struct LoadRow {
     /// (computed sizes never do).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conductor_warning: Option<String>,
+    /// Why the circuit's breaker breaks a PEC rule, or what the rule asks of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_warning: Option<String>,
     /// What the circuit adds to its panel's feeder load.
     #[serde(skip)]
     pub feeder: FeederShare,
@@ -191,8 +194,10 @@ pub fn load_row<'g>(
     let dwelling_circuit = load_data
         .and_then(|d| d.dwelling_circuit.as_deref())
         .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c));
-    let at = num::positive(node.overrided_at)
-        .unwrap_or_else(|| sizing::ampere_trip(current, load_type, continuous, dwelling_circuit));
+    let outlets = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
+    let at = num::positive(node.overrided_at).unwrap_or_else(|| {
+        sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
+    });
     let own_sizing = input(current, at, Sizing::of(load_type), ambient_temp);
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
@@ -262,6 +267,7 @@ pub fn load_row<'g>(
             phase_loads: None,
             overload: None,
             conductor_warning: conductor_warning(node, main_conductor_size),
+            breaker_warning: None,
             feeder: feeder.share.on(label),
         }
     } else {
@@ -299,6 +305,10 @@ pub fn load_row<'g>(
                 })
                 .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false))),
             conductor_warning: conductor_warning(node, conductor_size),
+            // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply.
+            breaker_warning: (!dwelling_circuit)
+                .then(|| sizing::multioutlet_warning(load_type, outlets, current, continuous, at))
+                .flatten(),
             feeder: if sizing::is_motor(load_type) {
                 FeederShare {
                     va,
@@ -543,6 +553,7 @@ mod tests {
             phase_loads: None,
             overload: None,
             conductor_warning: None,
+            breaker_warning: None,
             feeder: FeederShare::default(),
         }
     }

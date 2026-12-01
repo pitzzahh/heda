@@ -156,9 +156,9 @@ pub fn transformer_secondary_ocpd(current: f64) -> Option<f64> {
 }
 
 /// Breaker multiplier on a branch circuit's load current; None for an unknown load type.
-/// Motors: Table 4.30.4.2, inverse time breaker 250 %. Heating is continuous whatever the
-/// load says (4.24.1.3(B)), and its 125 % stays under the 150 % of 4.22.2.2(E)(3). Any
-/// other load: 125 % when continuous, 100 % when not (2.10.2.3(A)).
+/// Motors: Table 4.30.4.2, inverse time breaker 250 %. Fixed space heating is a continuous
+/// load whatever the load says (4.24.1.3(B)), so 125 % (2.10.2.3(A)). Any other load:
+/// 125 % when continuous, 100 % when not (2.10.2.3(A)).
 pub fn load_factor(load_type: Option<&str>, continuous: bool) -> Option<f64> {
     let by_duty = if continuous { 1.25 } else { 1.0 };
     match load_type.filter(|t| !t.is_empty()) {
@@ -172,20 +172,81 @@ pub fn load_factor(load_type: Option<&str>, continuous: bool) -> Option<f64> {
     }
 }
 
+/// PEC 2017 2.10.2.1: "The rating for other than individual branch circuits shall be 15,
+/// 20, 30, 40, and 50 amperes."
+pub const MULTIOUTLET_RATINGS: [f64; 5] = [15.0, 20.0, 30.0, 40.0, 50.0];
+
+/// The largest rating of a branch circuit supplying `outlets` outlets of `load_type`, when
+/// it is a multioutlet one: 50 A (2.10.2.1; over 50 A no lighting, 2.10.2.6(D)), or 30 A
+/// for fixed space heating (4.24.1.3(A); heda takes no infrared heating's 50 A). A load in
+/// VA/m² is always on multioutlet circuits (2.10.1.11(B)). None for an individual circuit.
+// shortcut: the 2.10.2.1 Exception (over 50 A nonlighting on industrial premises) and
+// three-phase equipment rows of several units are not limited; add an input if needed.
+fn multioutlet_limit(load_type: Option<&str>, outlets: f64) -> Option<f64> {
+    match load_type? {
+        GENERAL_LIGHTING => Some(50.0),
+        LIGHTING_LOAD | CONVENIENCE_OUTLET if outlets >= 2.0 => Some(50.0),
+        HEATING_EQUIPMENT if outlets >= 2.0 => Some(30.0),
+        _ => None,
+    }
+}
+
 /// A branch circuit's breaker: its current times `load_factor`, up to the next standard
-/// rating of PEC 2017 Table 2.40.1.6(A) (15 A at the least). A dwelling circuit of
-/// 2.10.1.11(C) is 20 A: 0 when its load needs more, as when the current is past the table.
+/// rating of PEC 2017 Table 2.40.1.6(A) (15 A at the least), or of 2.10.2.1's multioutlet
+/// ratings when `outlets` make it one, up to its `multioutlet_limit`. A dwelling circuit of
+/// 2.10.1.11(C) is 20 A. 0 when the load needs more, as when the current is past the table.
 pub fn ampere_trip(
     current: f64,
     load_type: Option<&str>,
     continuous: bool,
     dwelling_circuit: bool,
+    outlets: f64,
 ) -> f64 {
     let calculated_at = current * load_factor(load_type, continuous).unwrap_or(f64::NAN);
     if dwelling_circuit {
         return if calculated_at <= 20.0 { 20.0 } else { 0.0 };
     }
-    next_rating(calculated_at)
+    match multioutlet_limit(load_type, outlets) {
+        Some(limit) => MULTIOUTLET_RATINGS
+            .into_iter()
+            .find(|rating| calculated_at <= *rating && *rating <= limit)
+            .unwrap_or(0.0),
+        None => next_rating(calculated_at),
+    }
+}
+
+/// What a multioutlet branch circuit rated `at` (0: none fits) needs said: past its
+/// `multioutlet_limit`, the load is split over circuits of 20 A (30 A for heating); a
+/// lighting circuit over 20 A needs heavy-duty lampholders and may not be in a dwelling
+/// unit (2.10.2.6(B), (C); 2.10.2.4(A)), else the same 20 A split. None otherwise.
+pub fn multioutlet_warning(
+    load_type: Option<&str>,
+    outlets: f64,
+    current: f64,
+    continuous: bool,
+    at: f64,
+) -> Option<String> {
+    let limit = multioutlet_limit(load_type, outlets)?;
+    let heating = load_type == Some(HEATING_EQUIPMENT);
+    let lighting = matches!(load_type, Some(LIGHTING_LOAD | GENERAL_LIGHTING));
+    let split_at = if heating { 30.0 } else { 20.0 };
+    let calculated_at = current * load_factor(load_type, continuous)?;
+    let circuits = (calculated_at / split_at - 1e-9).ceil();
+    let split = format!("{circuits} circuits of {split_at} A");
+    let rule = if heating {
+        "4.24.1.3(A)"
+    } else if load_type == Some(GENERAL_LIGHTING) {
+        "2.10.1.11(B), 2.10.2.1"
+    } else {
+        "2.10.2.1, 2.10.2.6(D)"
+    };
+    if at <= 0.0 || at > limit {
+        Some(format!("A branch circuit with two or more outlets is {limit} A at most (PEC 2017 {rule}): split this load over at least {split}"))
+    } else if lighting && at > 20.0 {
+        Some(format!("A {at} A lighting circuit needs heavy-duty lampholders and is not permitted in a dwelling unit (PEC 2017 2.10.2.6(B), (C)); else split this load over {split} (2.10.1.11(B))"))
+    } else {
+        None
+    }
 }
 
 /// Whether a load type is a motor's.

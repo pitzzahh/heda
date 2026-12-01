@@ -37,6 +37,8 @@ const COMPUTED_CIRCUIT_ENTRIES = {
 	overload: v.optional(v.number()),
 	/** Why the engineer's conductor breaks a PEC rule (e.g. 3.10.2.1(H)(1) parallel sets under 50 mm²); absent when it does not. */
 	conductor_warning: v.optional(v.string()),
+	/** Why the breaker breaks a PEC rule, or what the rule asks of it (e.g. 2.10.2.1 multioutlet ratings); absent when nothing. */
+	breaker_warning: v.optional(v.string()),
 	/** On a three-phase supply: the VA it puts on each phase (or line pair) in label order, null where none (heda's split; the PEC sets none). */
 	phase_loads: v.optional(
 		v.tuple([v.nullable(v.number()), v.nullable(v.number()), v.nullable(v.number())])

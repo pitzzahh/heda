@@ -41,4 +41,18 @@ describe('schedule base columns', () => {
 		expect(columns.map((column) => column.header).slice(-2)).toEqual(['OVERLOAD (A)', 'Actions']);
 		expect(keysOf(columns)).toContain('overload');
 	});
+
+	test("the AT footer shows the engine's breaker warning (PEC 2017 2.10.2.1)", () => {
+		const warning = 'A branch circuit with two or more outlets is 50 A at most (PEC 2017 2.10.2.1)';
+		const columns = createLeftMostBaseColumns({
+			at: 0,
+			breaker_warning: warning
+		} as PhaseLoadSchedule);
+		const breaker = columns.find((column) => column.header === 'CIRCUIT BREAKER') as unknown as {
+			columns: { footer: () => unknown }[];
+		};
+		expect(breaker.columns[0].footer()).toMatchObject({
+			props: { trigger_value: '-', tooltip_content: warning }
+		});
+	});
 });

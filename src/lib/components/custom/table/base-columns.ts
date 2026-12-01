@@ -65,6 +65,14 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				accessorKey: 'at',
 				cell: (info) => {
 					const at = info.getValue();
+					const { breaker_warning } = info.row.original;
+
+					if (breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: at ? String(at) : '-',
+							tooltip_content: breaker_warning
+						});
+					}
 
 					if (!at) {
 						return renderComponent(ErrorCell, {
@@ -77,6 +85,13 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				},
 				header: () => 'AT',
 				footer: (props) => {
+					if (current_node.breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: current_node.at ? String(current_node.at) : '-',
+							tooltip_content: current_node.breaker_warning
+						});
+					}
+
 					const child_load_ampere_trips = props.table
 						.getFilteredRowModel()
 						.rows.map((row) => row.original.at || row.original.overrided_at)
