@@ -219,8 +219,6 @@ export const FIELD_VALIDATION = {
 	}
 };
 
-export const AMBIENT_TEMPERATURES = Array.from({ length: 70 }, (_, index) => index + 1);
-
 /**
  * Drawing sheet sizes of PEC 2017 1.3.1.1, landscape, in mm: (A) the three standard
  * sizes, and (C) A3, permitted only for a dwelling unit of at most 50 m² with a total load

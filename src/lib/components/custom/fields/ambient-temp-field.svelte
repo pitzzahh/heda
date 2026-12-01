@@ -15,7 +15,7 @@
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
 	import FieldErrors from '#lib/components/custom/field-errors.svelte';
-	import { AMBIENT_TEMPERATURES } from '#lib/constants.js';
+	import { getCatalog } from '#lib/core/catalog.js';
 	import { cn } from '#lib/utils/index.js';
 	import { useId } from 'bits-ui';
 	import { tick } from 'svelte';
@@ -31,6 +31,8 @@
 			document.getElementById(trigger_id)?.focus();
 		});
 	}
+
+	const { ambient_temps } = getCatalog();
 </script>
 
 <Field of={form} path={['ambient_temperature']}>
@@ -52,18 +54,17 @@
 				</Popover.Trigger>
 				<Popover.Content class="w-auto p-0">
 					<Command.Root>
-						<Command.Input autofocus placeholder="Search a terminal temp..." class="h-9" />
-						<Command.Empty>No terminal temp found.</Command.Empty>
+						<Command.Input autofocus placeholder="Search an ambient temp..." class="h-9" />
+						<Command.Empty>No ambient temp found.</Command.Empty>
 						<Command.Group>
 							<ScrollArea class="h-64 pr-2.5">
-								{#each AMBIENT_TEMPERATURES as ambient_temp (ambient_temp)}
+								{#each ambient_temps as ambient_temp (ambient_temp)}
 									<Command.Item
 										value={ambient_temp.toString()}
 										onSelect={() => {
 											field.onInput(ambient_temp);
 											closeAndFocus();
 										}}
-										disabled={ambient_temp !== 30}
 									>
 										{ambient_temp}
 										<CheckIcon

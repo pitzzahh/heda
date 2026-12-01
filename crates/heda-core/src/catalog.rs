@@ -19,6 +19,8 @@ pub struct Catalog {
     pub motor_flc: MotorTables,
     /// A three-phase motor's types (`model::motor_types`), the default first.
     pub motor_types: Vec<Choice>,
+    /// Whole-degree ambients (°C) up to the last row of Table 3.10.2.6(B)(2)(a).
+    pub ambient_temps: Vec<f64>,
     /// Most nodes one copy may create (`edit::MAX_COPY_NODES`), so the copy dialog caps its count.
     pub max_copy_nodes: usize,
 }
@@ -75,6 +77,8 @@ pub fn catalog() -> Catalog {
         .filter_map(|(_, size)| *size)
         .collect();
     egc_sizes.sort_by(f64::total_cmp);
+    let (last_ambient, _) =
+        tables::AMBIENT_CORRECTION_FACTORS[tables::AMBIENT_CORRECTION_FACTORS.len() - 1];
     Catalog {
         breaker_ratings: tables::STANDARD_AMPERE_RATINGS.to_vec(),
         conductor_sizes: tables::COPPER_AMPACITIES
@@ -89,6 +93,21 @@ pub fn catalog() -> Catalog {
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
         motor_types: MOTOR_TYPES.into(),
+        ambient_temps: (1..=last_ambient as u8).map(f64::from).collect(),
         max_copy_nodes: crate::edit::MAX_COPY_NODES,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambient_temps_cover_table_3_10_2_6_b_2_a_up_to_85_c() {
+        // PEC 2017 Table 3.10.2.6(B)(2)(a) (p. 170) runs from "10 or less" to "81 - 85" °C.
+        let temps = catalog().ambient_temps;
+        assert_eq!(temps.first(), Some(&1.0));
+        assert_eq!(temps.last(), Some(&85.0));
+        assert_eq!(temps.len(), 85);
     }
 }
