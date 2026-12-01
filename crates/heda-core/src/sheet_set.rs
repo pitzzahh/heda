@@ -25,7 +25,6 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use serde::Deserialize;
 use serde_json::Value;
-use skrifa::MetadataProvider;
 use std::collections::HashMap;
 
 const PT_PER_MM: f64 = 72.0 / 25.4;
@@ -97,15 +96,12 @@ pub struct SheetSetInputs<'a> {
 impl Metrics {
     /// `text` as glyphs one per character, advanced by the font's own widths. These are
     /// short Latin labels, so a full shaper (krilla's `draw_text`) adds nothing but time.
-    fn glyphs(&self, text: &str, bold: bool) -> Vec<KrillaGlyph> {
-        let (font, metrics) = if bold { &self.bold } else { &self.regular };
-        let charmap = font.charmap();
-        text.char_indices()
-            .map(|(i, c)| {
-                let glyph = charmap.map(c).unwrap_or_default();
+    fn krilla_glyphs(&self, text: &str, bold: bool) -> Vec<KrillaGlyph> {
+        self.glyphs(text, bold)
+            .map(|(i, c, glyph, advance)| {
                 KrillaGlyph::new(
-                    GlyphId::new(glyph.to_u32()),
-                    metrics.advance_width(glyph).unwrap_or(0.0),
+                    GlyphId::new(glyph),
+                    advance,
                     0.0,
                     0.0,
                     0.0,
@@ -1333,7 +1329,7 @@ fn render(surface: &mut krilla::surface::Surface, ops: &[Op], fonts: &Fonts) {
                 let font = if *bold { &fonts.bold } else { &fonts.regular };
                 surface.draw_glyphs(
                     Point::from_xy(at[0] as f32, at[1] as f32),
-                    &fonts.metrics.glyphs(text, *bold),
+                    &fonts.metrics.krilla_glyphs(text, *bold),
                     font.clone(),
                     text,
                     *size as f32,
