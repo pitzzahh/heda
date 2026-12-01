@@ -66,3 +66,35 @@ fn table_2_20_2_3_unit_loads_are_the_minimum_lighting_load() {
     // A load without an occupancy has no table row to check.
     assert_eq!(warning(load("L", "general_lighting", 100.0, 10.0)), None);
 }
+
+fn outlet(id: &str, quantity: f64, varies: f64) -> Value {
+    load(id, "convenience_outlet", quantity, varies)
+}
+
+#[test]
+fn a_receptacle_outlet_is_at_least_180_va_a_yoke_2_20_2_5_i() {
+    // 2.20.2.5(I): "not less than 180 volt-amperes for each single or for each multiple
+    // receptacle on one yoke".
+    let low = warning(outlet("R", 4.0, 100.0)).unwrap();
+    assert!(
+        low.contains("2.20.2.5(I)") && low.contains("180 VA"),
+        "{low}"
+    );
+    assert_eq!(warning(outlet("R", 4.0, 180.0)), None);
+    // A 4-gang outlet at 90 VA a receptacle is 360 VA.
+    assert_eq!(warning(outlet("R", 1.0, 360.0)), None);
+}
+
+#[test]
+fn dwelling_receptacles_take_no_180_va_floor_2_20_2_5_j() {
+    // 2.20.2.5(J)(1): a dwelling's general-use receptacles are in its 24 VA/m²; (J)(1)
+    // names the 2.10.1.11(C)(3) bathroom circuit, which heda presets at 0 VA.
+    let mut bathroom = outlet("R", 2.0, 0.0);
+    bathroom["load_data"]["dwelling_circuit"] = json!("bathroom");
+    assert_eq!(warning(bathroom), None);
+    let found = warnings(vec![
+        lighting("L", "dwelling", 100.0, 24.0),
+        outlet("R", 4.0, 0.0),
+    ]);
+    assert_eq!(found[1].1, None);
+}

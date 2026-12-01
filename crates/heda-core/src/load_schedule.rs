@@ -3,7 +3,7 @@
 
 use crate::graph::Graph;
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING};
-use crate::model::Node;
+use crate::model::{occupancies, Node};
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
@@ -436,19 +436,56 @@ pub fn load_row<'g>(
 
 /// Where a load is below what PEC 2017 Article 2.20 Part II calculates it at: a general
 /// lighting load under its occupancy's Table 2.20.2.3 unit load, "the minimum lighting
-/// load" (2.20.2.3).
-fn load_warning(_graph: &Graph, node: &Node) -> Option<String> {
+/// load" (2.20.2.3); a receptacle outlet under 180 VA outside a dwelling unit (2.20.2.5(I),
+/// which (J) leaves out for dwellings).
+fn load_warning(graph: &Graph, node: &Node) -> Option<String> {
     let data = node.load_data.as_ref()?;
     let varies = num::stored(data.varies.as_ref()).unwrap_or(0.0);
-    if node.load_type() == Some(GENERAL_LIGHTING) {
-        let (_, label, unit_load) = tables::GENERAL_LIGHTING_UNIT_LOADS
-            .iter()
-            .find(|(occupancy, _, _)| data.occupancy.as_deref() == Some(*occupancy))?;
-        return (varies < *unit_load).then(|| {
-            format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies))
-        });
+    match node.load_type()? {
+        GENERAL_LIGHTING => {
+            let (_, label, unit_load) = tables::GENERAL_LIGHTING_UNIT_LOADS
+                .iter()
+                .find(|(occupancy, _, _)| data.occupancy.as_deref() == Some(*occupancy))?;
+            (varies < *unit_load).then(|| {
+                format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies))
+            })
+        }
+        CONVENIENCE_OUTLET => {
+            let dwelling = data.dwelling_circuit.is_some() || in_dwelling(graph, node);
+            (!dwelling && varies < RECEPTACLE_VA).then(|| {
+                format!("PEC 2017 2.20.2.5(I) calculates a receptacle outlet at no less than {RECEPTACLE_VA} VA for each single or multiple receptacle on one yoke (90 VA a receptacle for four or more): this load is {} VA an outlet", num::display(varies))
+            })
+        }
+        _ => None,
     }
-    None
+}
+
+/// PEC 2017 2.20.2.5(I): the least load of a receptacle outlet, VA a yoke.
+const RECEPTACLE_VA: f64 = 180.0;
+
+/// Whether a load is in a dwelling unit or a hotel guest room, where 2.20.2.5(J) puts its
+/// receptacles in the general lighting load: the project is a small dwelling, or a
+/// general lighting load on the same panel is one of those occupancies (Table 2.20.2.3
+/// note a).
+// shortcut: heda knows occupancies per general lighting load only; a dwelling panel with
+// its lighting on another panel is not seen; add a panel occupancy if that shows up.
+fn in_dwelling(graph: &Graph, node: &Node) -> bool {
+    let small = graph
+        .root()
+        .and_then(|root| root.highest_unit_form.as_ref())
+        .and_then(|form| form.small_dwelling)
+        == Some(true);
+    small
+        || node.parent_id.as_deref().is_some_and(|parent| {
+            graph.children(parent).any(|sibling| {
+                sibling.load_type() == Some(GENERAL_LIGHTING)
+                    && sibling
+                        .load_data
+                        .as_ref()
+                        .and_then(|d| d.occupancy.as_deref())
+                        .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o))
+            })
+        })
 }
 
 /// What a circuit puts on each phase (3P-Y) or line pair (delta) of its supply, in the
