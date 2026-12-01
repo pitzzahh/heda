@@ -1,6 +1,7 @@
 //! Hand-worked sizing cases, ported from `src/lib/utils/computations/sizing.test.ts`.
 
 use heda_core::model::load_types::*;
+use heda_core::model::motor_types::*;
 use heda_core::sizing::*;
 
 /// A panel ("Main") sizes its conductor from the breaker rating, so `at` is the ampacity
@@ -14,6 +15,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         at,
         current: 0.0,
         rating: Rating::C90,
+        design_letter: false,
     }
 }
 
@@ -255,14 +257,42 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn an_overridden_motor_breaker_is_capped_by_4_30_4_2_c_1_exception_2_c() {
         // 28 A: 400 % = 112 A; 110 A is fine, 125 A is not.
-        assert_eq!(motor_breaker_error(110.0, 28.0, 1.0), None);
-        assert!(motor_breaker_error(125.0, 28.0, 1.0).is_some_and(|w| w.contains("400 %")));
+        assert_eq!(motor_breaker_error(110.0, 28.0, 1.0, None), None);
+        assert!(motor_breaker_error(125.0, 28.0, 1.0, None).is_some_and(|w| w.contains("400 %")));
         // 120 A: 300 % = 360 A; 350 A is fine, 400 A is not.
-        assert_eq!(motor_breaker_error(350.0, 120.0, 1.0), None);
-        assert!(motor_breaker_error(400.0, 120.0, 1.0).is_some_and(|w| w.contains("300 %")));
+        assert_eq!(motor_breaker_error(350.0, 120.0, 1.0, None), None);
+        assert!(motor_breaker_error(400.0, 120.0, 1.0, None).is_some_and(|w| w.contains("300 %")));
         // 2 A: 400 % is 8 A, but Exception No. 1 allows the next rating up from 250 %, 15 A.
-        assert_eq!(motor_breaker_error(15.0, 2.0, 1.0), None);
-        assert!(motor_breaker_error(20.0, 2.0, 1.0).is_some());
+        assert_eq!(motor_breaker_error(15.0, 2.0, 1.0, None), None);
+        assert!(motor_breaker_error(20.0, 2.0, 1.0, None).is_some());
+    }
+
+    /// PEC 2017 Table 4.30.4.2 (PDF p.379), inverse time breaker column: 250 % for
+    /// single-phase, polyphase other than wound-rotor, squirrel cage, design B
+    /// energy-efficient and synchronous motors; 150 % for wound-rotor.
+    #[test]
+    fn a_wound_rotor_motor_takes_150_percent_table_4_30_4_2() {
+        // 34 A: 250 % = 85 A → 90 A; 150 % = 51 A → 60 A (4.30.4.2(C)(1) Exception No. 1),
+        // both above the 4.30.2.4 load of 34 × 1.25 = 42.5 A.
+        assert_eq!(inverse_time_factor(None), 2.5);
+        assert_eq!(inverse_time_factor(Some(DESIGN_B_ENERGY_EFFICIENT)), 2.5);
+        assert_eq!(inverse_time_factor(Some(WOUND_ROTOR)), 1.5);
+        assert_eq!(motor_trip(34.0, 1.0, None), 90.0);
+        assert_eq!(motor_trip(34.0, 1.0, Some(DESIGN_D)), 90.0);
+        assert_eq!(motor_trip(34.0, 1.0, Some(WOUND_ROTOR)), 60.0);
+        // Two 34 A wound-rotor motors: 60 A + 34 A = 94 A ceiling (4.30.4.3(C)(4)), load
+        // 34 × 2.25 = 76.5 A: 90 A.
+        assert_eq!(motor_trip(34.0, 2.0, Some(WOUND_ROTOR)), 90.0);
+    }
+
+    #[test]
+    fn a_wound_rotor_motor_gets_no_exception_1_room_from_250_percent() {
+        // 490 A: Exception No. 2(c) caps at 300 % = 1470 A. Exception No. 1 lifts a squirrel
+        // cage motor to the rating next above 250 % (1225 A → 1600 A); a wound-rotor one
+        // only above 150 % (735 A → 800 A), so 1600 A is past its limit.
+        assert_eq!(motor_breaker_error(1600.0, 490.0, 1.0, None), None);
+        assert!(motor_breaker_error(1600.0, 490.0, 1.0, Some(WOUND_ROTOR))
+            .is_some_and(|w| w.contains("1470 A")));
     }
 
     /// PEC 2017 2.40.1.4: a breaker protects its conductors at their ampacity; (B) allows
@@ -355,6 +385,41 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         };
         assert_eq!(motor.at, 45.0);
         assert_eq!(conductor_size(motor), 5.5);
+    }
+
+    /// PEC 2017 1.10.1.14(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
+    /// marked design B, C or D may use conductors rated 75 °C or more at their 75 °C ampacity.
+    #[test]
+    fn a_design_b_c_or_d_motor_terminates_at_75_c_1_10_1_14_c_1_a_4() {
+        // 34 A on a 90 A breaker needs 42.5 A (4.30.2.2). At 60 °C 8.0 mm² is 40 A, so 14 mm²
+        // (55 A); at 75 °C 8.0 mm² is 50 A.
+        let motor = ConductorInput {
+            sizing: Sizing::MotorFeeder,
+            current: 42.5,
+            ..panel(90.0)
+        };
+        assert_eq!(conductor_size(motor), 14.0);
+        let design = ConductorInput {
+            design_letter: true,
+            ..motor
+        };
+        assert_eq!(conductor_size(design), 8.0);
+        assert_eq!(allowable_ampacity(8.0, design), Some(50.0));
+        assert_eq!(
+            conductor_size(ConductorInput {
+                rating: Rating::C75,
+                ..design
+            }),
+            8.0
+        );
+        // TW is rated 60 °C, so (a)(4) does not apply: still 14 mm².
+        assert_eq!(
+            conductor_size(ConductorInput {
+                rating: Rating::C60,
+                ..design
+            }),
+            14.0
+        );
     }
 
     #[test]

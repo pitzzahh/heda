@@ -2,6 +2,7 @@
 //! `src/lib/utils/computations/index.ts`.
 
 use crate::model::load_types::*;
+use crate::model::motor_types::*;
 use crate::num;
 use crate::tables::*;
 use serde::Serialize;
@@ -285,13 +286,32 @@ pub fn motor_group_load(current: f64, motors: f64) -> f64 {
     current * (motors + 0.25)
 }
 
+/// PEC 2017 Table 4.30.4.2 (PDF p.379), inverse time breaker column: 150 % of full-load
+/// current for a wound-rotor motor, 250 % for every other AC motor.
+pub fn inverse_time_factor(motor_type: Option<&str>) -> f64 {
+    if motor_type == Some(WOUND_ROTOR) {
+        1.5
+    } else {
+        2.5
+    }
+}
+
+/// Whether a motor of `motor_type` is marked design B, C or D, whose conductors rated 75 °C
+/// or more may terminate at their 75 °C ampacity (PEC 2017 1.10.1.14(C)(1)(a)(4)).
+pub fn has_design_letter(motor_type: Option<&str>) -> bool {
+    matches!(
+        motor_type,
+        Some(DESIGN_B | DESIGN_B_ENERGY_EFFICIENT | DESIGN_C | DESIGN_D)
+    )
+}
+
 /// The inverse time breaker of `motors` motors of full-load current `current` each on one
-/// branch circuit (one motor alike): at most the Table 4.30.4.2 rating of one, 250 % or the
-/// next standard rating up (4.30.4.2(C)(1) Exception No. 1), plus the others' full-load
-/// currents (4.30.4.3(C)(4)); the largest standard rating within that and not below
-/// their 4.30.2.4 load, as a motor feeder's. 0 past the table.
-pub fn motor_trip(current: f64, motors: f64) -> f64 {
-    let one = next_rating(current * 2.5);
+/// branch circuit (one motor alike): at most the Table 4.30.4.2 rating of one (by
+/// `inverse_time_factor`) or the next standard rating up (4.30.4.2(C)(1) Exception No. 1),
+/// plus the others' full-load currents (4.30.4.3(C)(4)); the largest standard rating within
+/// that and not below their 4.30.2.4 load, as a motor feeder's. 0 past the table.
+pub fn motor_trip(current: f64, motors: f64, motor_type: Option<&str>) -> f64 {
+    let one = next_rating(current * inverse_time_factor(motor_type));
     if one == 0.0 {
         return 0.0;
     }
@@ -301,13 +321,20 @@ pub fn motor_trip(current: f64, motors: f64) -> f64 {
 
 /// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows
 /// `motors` motors of full-load current `current` each, else `None`: for one of them
-/// Table 4.30.4.2's 250 % or the next standard rating up (Exception No. 1), or, increased
-/// for starting, 400 % of a full-load current of 100 A or less and 300 % above (Exception
-/// No. 2(c)); plus the others' full-load currents (4.30.4.3(C)(4)).
-pub fn motor_breaker_error(at: f64, current: f64, motors: f64) -> Option<String> {
+/// Table 4.30.4.2's rating (`inverse_time_factor`) or the next standard rating up
+/// (Exception No. 1), or, increased for starting, 400 % of a full-load current of 100 A or
+/// less and 300 % above (Exception No. 2(c)); plus the others' full-load currents
+/// (4.30.4.3(C)(4)).
+pub fn motor_breaker_error(
+    at: f64,
+    current: f64,
+    motors: f64,
+    motor_type: Option<&str>,
+) -> Option<String> {
     let percent = if current <= 100.0 { 400.0 } else { 300.0 };
     let others = current * (motors - 1.0);
-    let limit = (current * percent / 100.0).max(next_rating(current * 2.5)) + others;
+    let table = next_rating(current * inverse_time_factor(motor_type));
+    let limit = (current * percent / 100.0).max(table) + others;
     let group = if motors > 1.0 {
         ", plus the other motors' full-load currents (4.30.4.3(C)(4))"
     } else {
@@ -396,6 +423,8 @@ pub struct ConductorInput<'a> {
     pub at: f64,
     pub current: f64,
     pub rating: Rating,
+    /// A motor branch circuit of a design B, C or D motor (`has_design_letter`).
+    pub design_letter: bool,
 }
 
 /// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
@@ -422,7 +451,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
         .map(|(size, _)| *size)
         .filter(|size| parallel_error(input.sets, *size).is_none())
         .find(|size| {
-            termination_ampacity(*size, input.rating, input.at) >= required
+            termination_ampacity(*size, input.rating, input.at, input.design_letter) >= required
                 && corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment)
                     >= required
         });
@@ -436,7 +465,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
 pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
-    let termination = termination_ampacity(size, input.rating, input.at);
+    let termination = termination_ampacity(size, input.rating, input.at, input.design_letter);
     let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment);
     let total = termination.min(corrected) * input.sets;
     (termination.is_finite() && corrected.is_finite() && total > 0.0).then(|| num::round(total, 2))
@@ -467,9 +496,10 @@ pub fn corrected_ampacity(size: f64, rating: Rating, ambient_temp: f64, adjustme
 /// PEC 2017 1.10.1.14(C)(1): what the terminations allow, uncorrected, which 3.10.2.6(B)
 /// caps the corrected ampacity at. Circuits of 100 A or less take the 60 °C column, (a);
 /// over 100 A the 75 °C one, (b), which admits only conductors rated 75 °C or more, so a
-/// TW conductor fits no size there (NaN).
-pub fn termination_ampacity(size: f64, rating: Rating, at: f64) -> f64 {
-    if at <= 100.0 {
+/// TW conductor fits no size there (NaN). A `design_letter` motor's conductors rated 75 °C
+/// or more take the 75 °C column at 100 A or less too, (a)(4).
+pub fn termination_ampacity(size: f64, rating: Rating, at: f64, design_letter: bool) -> f64 {
+    if at <= 100.0 && !(design_letter && rating >= Rating::C75) {
         ampacity(size, Rating::C60)
     } else if rating >= Rating::C75 {
         ampacity(size, Rating::C75)

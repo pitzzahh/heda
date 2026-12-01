@@ -210,7 +210,7 @@ pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
         .iter()
         .map(|(size, _)| *size)
         .find(|size| {
-            let termination = termination_ampacity(*size, Rating::C90, rating);
+            let termination = termination_ampacity(*size, Rating::C90, rating, false);
             let corrected = corrected_ampacity(*size, Rating::C90, circuit.ambient, adjustment);
             round9(termination) >= round9(least)
                 && round9(corrected) >= round9(carried)

@@ -20,6 +20,18 @@ pub mod load_types {
     pub const THREE_P_EQUIPMENT: &str = "three_phase_equipment";
 }
 
+/// A three-phase motor's type (`LoadData::motor_type`), where it sizes differently from a
+/// squirrel-cage motor without a design letter (`SQUIRREL_CAGE`, also what an absent type
+/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.14(C)(1)(a)(4).
+pub mod motor_types {
+    pub const SQUIRREL_CAGE: &str = "squirrel_cage";
+    pub const DESIGN_B: &str = "design_b";
+    pub const DESIGN_B_ENERGY_EFFICIENT: &str = "design_b_energy_efficient";
+    pub const DESIGN_C: &str = "design_c";
+    pub const DESIGN_D: &str = "design_d";
+    pub const WOUND_ROTOR: &str = "wound_rotor";
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -123,6 +135,10 @@ pub struct LoadData {
     /// rise of 40 °C or less (4.30.3.2(A)(1): 125 % instead of 115 %).
     #[serde(default, deserialize_with = "boolean")]
     pub nameplate_marked: Option<bool>,
+    /// A three-phase motor's type (`motor_types`), as its nameplate marks it (4.30.1.7);
+    /// absent is a squirrel-cage motor without a design letter.
+    #[serde(default)]
+    pub motor_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -70,7 +70,9 @@ export const NODE_DOC_SCHEMA = v.object({
 			dwelling_circuit: v.optional(v.string()),
 			/** A motor's nameplate current and marking, for its overload relay (PEC 2017 4.30.3.2(A)(1)). */
 			nameplate_current: v.optional(v.number()),
-			nameplate_marked: v.optional(v.boolean())
+			nameplate_marked: v.optional(v.boolean()),
+			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
+			motor_type: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(

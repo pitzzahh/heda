@@ -19,11 +19,25 @@
 		default_load_types.THREE_P_MOTOR__RATED_CURRENT
 	];
 
-	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)): another load type would
-	 * carry it along unseen and size a stale overload relay if it became a motor again. */
+	// Wound-rotor and design letters B, C, D are polyphase motor types (PEC 2017 Table 4.30.4.2).
+	const THREE_PHASE_MOTOR_LOAD_TYPES: readonly string[] = [
+		default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER,
+		default_load_types.THREE_P_MOTOR__RATED_CURRENT
+	];
+
+	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
+	 * its type: another load type would carry them along unseen and size a stale overload
+	 * relay or breaker if it became that motor again. */
 	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
-		if (MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
-		return { ...load_data, nameplate_current: undefined, nameplate_marked: undefined };
+		if (THREE_PHASE_MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
+		if (MOTOR_LOAD_TYPES.includes(load_data.load_type))
+			return { ...load_data, motor_type: undefined };
+		return {
+			...load_data,
+			nameplate_current: undefined,
+			nameplate_marked: undefined,
+			motor_type: undefined
+		};
 	}
 </script>
 
@@ -61,6 +75,8 @@
 		VariesField
 	} from './(components)/index.js';
 	import { GENERIC_PHASE_MAIN_LOAD_SCHEMA } from '#lib/validators/load.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { getCatalog } from '#lib/core/catalog.js';
 	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 	import { page } from '$app/state';
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
@@ -113,6 +129,7 @@
 			dwelling_circuit: node_to_edit.load_data.dwelling_circuit as DwellingCircuit | undefined,
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
+			motor_type: node_to_edit.load_data.motor_type,
 			length: node_to_edit.length
 		};
 	}
@@ -204,6 +221,9 @@
 	const is_motor = $derived(
 		MOTOR_LOAD_TYPES.includes(getInput(form, { path: ['load_type'] }) ?? '')
 	);
+	const is_three_phase_motor = $derived(
+		THREE_PHASE_MOTOR_LOAD_TYPES.includes(getInput(form, { path: ['load_type'] }) ?? '')
+	);
 	const hp_currents = $derived(
 		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase) ?? []
 	);
@@ -225,6 +245,8 @@
 	}
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
+
+	const { motor_types } = getCatalog();
 </script>
 
 <form
@@ -382,6 +404,36 @@
 						</div>
 					{/snippet}
 				</Field>
+				{#if is_three_phase_motor}
+					<Field of={form} path={['motor_type']}>
+						{#snippet children(field)}
+							<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+								<Label>Motor type</Label>
+								<Select.Root
+									type="single"
+									value={field.input ?? motor_types[0].value}
+									onValueChange={(value) => field.onInput(value)}
+								>
+									<Select.Trigger class="w-full">
+										{motor_types.find(
+											(option) => option.value === (field.input ?? motor_types[0].value)
+										)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each motor_types as option (option.value)}
+											<Select.Item value={option.value}>{option.label}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<p class="text-[0.8rem] text-muted-foreground">
+									As marked on the nameplate: the inverse time breaker takes PEC 2017 Table
+									4.30.4.2's percentage; design B, C and D may terminate at 75 °C
+									(1.10.1.14(C)(1)(a)(4)).
+								</p>
+							</div>
+						{/snippet}
+					</Field>
+				{/if}
 			</div>
 		{/if}
 	</div>

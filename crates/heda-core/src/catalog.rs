@@ -2,6 +2,7 @@
 //! conductor, EGC and conduit sizes) and the motor horsepower pickers. The app reads
 //! them once at startup (`catalog`), so the tables live only in `tables.rs`.
 
+use crate::model::motor_types;
 use crate::tables;
 use serde::Serialize;
 
@@ -16,6 +17,8 @@ pub struct Catalog {
     /// Table 10.1.1.4, ascending trade sizes (mm).
     pub conduit_sizes: Vec<f64>,
     pub motor_flc: MotorTables,
+    /// A three-phase motor's types (`model::motor_types`), the default first.
+    pub motor_types: Vec<Choice>,
     /// Most nodes one copy may create (`edit::MAX_COPY_NODES`), so the copy dialog caps its count.
     pub max_copy_nodes: usize,
 }
@@ -30,6 +33,41 @@ pub struct MotorTables {
     /// Table 4.30.14.4, 400 V (400Y/230 V supplies).
     pub three_phase_400: Vec<(&'static str, f64)>,
 }
+
+/// One choice of a picker: the stored value and its label.
+#[derive(Debug, Serialize)]
+pub struct Choice {
+    pub value: &'static str,
+    pub label: &'static str,
+}
+
+/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
+const MOTOR_TYPES: [Choice; 6] = [
+    Choice {
+        value: motor_types::SQUIRREL_CAGE,
+        label: "Squirrel cage or synchronous, no design letter: 250 %",
+    },
+    Choice {
+        value: motor_types::DESIGN_B,
+        label: "Design B: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_B_ENERGY_EFFICIENT,
+        label: "Design B energy-efficient: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_C,
+        label: "Design C: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_D,
+        label: "Design D: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::WOUND_ROTOR,
+        label: "Wound-rotor: 150 %",
+    },
+];
 
 pub fn catalog() -> Catalog {
     let mut egc_sizes: Vec<f64> = tables::AMPERE_TRIP_TO_COPPER
@@ -50,6 +88,7 @@ pub fn catalog() -> Catalog {
             three_phase_230: tables::THREE_PHASE_MOTOR_FLC_230V.to_vec(),
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
+        motor_types: MOTOR_TYPES.into(),
         max_copy_nodes: crate::edit::MAX_COPY_NODES,
     }
 }

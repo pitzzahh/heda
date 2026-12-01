@@ -198,6 +198,16 @@ pub fn load_row<'g>(
     let ambient_temp =
         num::positive(node.load_data.as_ref().and_then(|d| d.ambient_temperature)).unwrap_or(30.0);
     let (va, current) = own_load(node, supply);
+    // Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
+    // polyphase motors other than wound-rotor"; Table 4.30.14.5(B)).
+    let motor_type = node
+        .load_data
+        .as_ref()
+        .and_then(|d| d.motor_type.as_deref())
+        .filter(|_| {
+            sizing::is_motor(load_type)
+                && load_type.is_some_and(|t| sizing::THREE_PHASE_LOAD_TYPES.contains(&t))
+        });
     let input = |current: f64, at: f64, sizing: Sizing<'g>, ambient_temp: f64| ConductorInput {
         sets: count(node.conductor_sets),
         qty: count(node.conductor_qty),
@@ -206,6 +216,7 @@ pub fn load_row<'g>(
         at,
         current,
         rating: Rating::of(node.conductor_insulation.as_deref()),
+        design_letter: sizing::has_design_letter(motor_type),
     };
     let load_data = node.load_data.as_ref();
     let continuous = load_data.and_then(|d| d.continuous).unwrap_or(true);
@@ -224,7 +235,7 @@ pub fn load_row<'g>(
     let flc = current / motors;
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
         if motor {
-            sizing::motor_trip(flc, motors)
+            sizing::motor_trip(flc, motors, motor_type)
         } else {
             sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
         }
@@ -365,7 +376,7 @@ pub fn load_row<'g>(
                 .flatten()
                 .or_else(|| {
                     motor
-                        .then(|| sizing::motor_breaker_error(at, flc, motors))
+                        .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
                         .flatten()
                 }),
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
