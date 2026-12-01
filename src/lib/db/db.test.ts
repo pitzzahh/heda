@@ -13,6 +13,7 @@ import {
 	createProject,
 	loadCurrentProject,
 	overrideField,
+	overrideFields,
 	removeNode,
 	redoEdit,
 	removeNodesById,
@@ -908,6 +909,16 @@ describe('incremental writes and reads', () => {
 		await settled();
 		return { root, a, a1, deep, b, b_load };
 	}
+
+	it('refuses an ampere frame below the trip rating and writes nothing', async () => {
+		const { a1, deep } = await buildTree();
+		const row = () => getComputedLoads(a1.id)[0]!;
+		expect(await overrideFields(deep.id, { at: 100, ampere_frames: 50 })).toMatch(/AF.*AT/);
+		expect(getNode(deep.id)?.overrided_at).toBeUndefined();
+		expect(await overrideFields(deep.id, { at: 100, ampere_frames: 100 })).toBeUndefined();
+		await settled();
+		expect(row()).toMatchObject({ at: 100, ampere_frames: 100 });
+	});
 
 	it('recomputes only the edited branch and its ancestors', async () => {
 		const { root, a, deep, b } = await buildTree();

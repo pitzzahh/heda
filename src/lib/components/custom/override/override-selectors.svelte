@@ -48,7 +48,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { RemoveOverrideButton, StepperField } from './(components)/index.js';
-	import { overrideField, type FieldType } from '#lib/db/mutations/index.js';
+	import { overrideField, overrideFields, type FieldType } from '#lib/db/mutations/index.js';
 	import { toast } from 'svelte-sonner';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import Input from '#lib/components/ui/input/input.svelte';
@@ -126,75 +126,41 @@
 	);
 
 	async function handleOverride() {
-		const overridden_fields: string[] = [];
+		const fields: Partial<Record<FieldType, number>> = {};
+		const labels: string[] = [];
+		const pick = (field_type: FieldType, label: string, value: number) => {
+			fields[field_type] = value;
+			labels.push(label);
+		};
 
-		if (isPicked(selected_ampere_rating, current_at)) {
-			await overrideField({
-				node_id,
-				field_data: selected_ampere_rating,
-				field_type: 'at'
-			});
-			overridden_fields.push('AT');
-		}
-
+		if (isPicked(selected_ampere_rating, current_at)) pick('at', 'AT', selected_ampere_rating);
 		if (isPicked(selected_conductor_size, current_conductor_size)) {
-			await overrideField({
-				node_id,
-				field_data: selected_conductor_size,
-				field_type: 'conductor_size'
-			});
-			overridden_fields.push('Conductor Size');
+			pick('conductor_size', 'Conductor Size', selected_conductor_size);
 		}
-
 		if (isPicked(selected_egc_size, current_egc_size)) {
-			await overrideField({
-				node_id,
-				field_data: selected_egc_size,
-				field_type: 'egc_size'
-			});
-			overridden_fields.push('EGC Size');
+			pick('egc_size', 'EGC Size', selected_egc_size);
 		}
-
 		if (isPicked(selected_conduit_size, current_conduit_size)) {
-			await overrideField({
-				node_id,
-				field_data: selected_conduit_size,
-				field_type: 'conduit_size'
-			});
-			overridden_fields.push('Conduit Size');
+			pick('conduit_size', 'Conduit Size', selected_conduit_size);
 		}
-
 		if (ampere_frames !== current_ampere_frames.toString()) {
-			await overrideField({
-				node_id,
-				field_data: Number(ampere_frames),
-				field_type: 'ampere_frames'
-			});
-			overridden_fields.push('Ampere Frames (AT)');
+			const frames = Number(ampere_frames);
+			if (!(frames > 0)) {
+				toast.error('Ampere Frames (AF) must be a number greater than 0.');
+				return;
+			}
+			pick('ampere_frames', 'Ampere Frames (AF)', frames);
 		}
+		if (current_length && length !== current_length) pick('length', 'Length', length);
+		if (current_z && z !== current_z) pick('z', 'Z', z);
 
-		if (current_length && length !== current_length) {
-			await overrideField({
-				node_id,
-				field_data: length,
-				field_type: 'length'
-			});
-			overridden_fields.push('Length');
+		// One edit, so the engine checks the AT and AF together (AF ≥ AT).
+		const error = await overrideFields(node_id, fields);
+		if (error) {
+			toast.error(error);
+			return;
 		}
-
-		if (current_z && z !== current_z) {
-			await overrideField({
-				node_id,
-				field_data: z,
-				field_type: 'z'
-			});
-			overridden_fields.push('Z');
-		}
-
-		if (overridden_fields.length > 0) {
-			toast.success(`Overridden: ${overridden_fields.join(', ')}.`);
-		}
-
+		if (labels.length > 0) toast.success(`Overridden: ${labels.join(', ')}.`);
 		closeDialog();
 	}
 	async function removeOverride(field_type: FieldType) {
@@ -285,7 +251,7 @@
 		<div class="flex flex-col gap-2">
 			<p class="text-sm">Ampere Frames (AF)</p>
 			<div class="flex items-center gap-2">
-				<Input type="text" bind:value={ampere_frames} />
+				<Input type="text" inputmode="decimal" bind:value={ampere_frames} />
 				<Select.Root type="single" bind:value={ampere_frames}>
 					<Select.Trigger class="w-20 shrink-0 text-xs">{ampere_frames}</Select.Trigger>
 					<Select.Content class="text-sm">

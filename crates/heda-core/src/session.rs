@@ -241,11 +241,15 @@ impl Session {
                 ..Edited::default()
             });
         }
-        let before = after
+        let before: Vec<(String, Option<Value>)> = after
             .iter()
             .map(|(id, _)| (id.clone(), self.docs.get(id).cloned()))
             .collect();
         let mut edited = self.store(after.clone())?;
+        if let Some(error) = frame_error(&before, &after, &edited.computed) {
+            self.store(before)?;
+            return Err(error);
+        }
         self.history.undo.push(Change { before, after });
         if self.history.undo.len() > MAX_HISTORY {
             self.history.undo.remove(0);
@@ -564,6 +568,30 @@ fn parse_nodes(docs: &[Value]) -> Result<Vec<Node>, String> {
     docs.iter()
         .map(|doc| Node::deserialize(doc).map_err(|error| format!("invalid node: {error}")))
         .collect()
+}
+
+/// Why an edit that changes a circuit's AT or AF override leaves an overridden frame
+/// below its trip rating, else `None`. The frame is manufacturer data (no PEC clause);
+/// a frame smaller than the trip it carries cannot exist.
+fn frame_error(
+    before: &[(String, Option<Value>)],
+    after: &[(String, Option<Value>)],
+    computed: &Computed,
+) -> Option<String> {
+    let field = |doc: &Option<Value>, name: &str| doc.as_ref().map(|doc| doc[name].clone());
+    before.iter().zip(after).find_map(|((id, old), (_, new))| {
+        let changed = ["overrided_at", "overrided_ampere_frames"]
+            .iter()
+            .any(|name| field(old, name) != field(new, name));
+        let row = computed.rows.get(id)?;
+        let overridden = new.as_ref()?["overrided_ampere_frames"].is_number();
+        (changed && overridden && row.ampere_frames < row.at).then(|| {
+            format!(
+                "The ampere frame ({} AF) cannot be smaller than the trip rating ({} AT).",
+                row.ampere_frames, row.at
+            )
+        })
+    })
 }
 
 fn id_of(doc: &Value) -> String {

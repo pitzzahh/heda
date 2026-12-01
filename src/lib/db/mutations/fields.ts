@@ -1,4 +1,5 @@
-import { findNode, patchNode, patchNodes } from './nodes.js';
+import { edit } from '../index.js';
+import { editError, findNode, patchNode, patchNodes } from './nodes.js';
 import type { ShortCircuitSource } from '#lib/types/short-circuit.js';
 import type { FieldType } from '#lib/types/misc.js';
 import type { PhaseAssignment } from '#lib/types/phase.js';
@@ -30,6 +31,25 @@ export function overrideField({
 }) {
 	const data = unoverride && !field_data ? undefined : field_data;
 	return patchNode(node_id, { [FIELD_TYPE_MAPPING[field_type]]: data });
+}
+
+/**
+ * Sets several overrides of one node in one undoable step. Answers the engine's refusal
+ * (an ampere frame below the trip rating), which writes nothing.
+ */
+export async function overrideFields(
+	node_id: string,
+	fields: Partial<Record<FieldType, number>>
+): Promise<string | undefined> {
+	const set = Object.entries(fields).map(([type, value]) => [
+		FIELD_TYPE_MAPPING[type as FieldType],
+		value
+	]);
+	try {
+		await edit('patch_nodes', { patches: [{ id: node_id, set: Object.fromEntries(set) }] });
+	} catch (error) {
+		return editError(error);
+	}
 }
 
 export function updateConductorSets({ node_id, sets }: { node_id: string; sets: number }) {

@@ -714,3 +714,45 @@ fn refuses_a_motor_quantity_that_is_not_a_whole_number() {
     )
     .is_ok());
 }
+
+/// A breaker's frame carries its trip rating, so an overridden ampere frame below the
+/// trip (AF < AT) is refused, alone or with the AT it sits with; the refusal writes nothing.
+/// No PEC clause sets the frame: it is manufacturer data, checked for consistency only.
+#[test]
+fn an_overridden_frame_is_never_below_the_trip() {
+    let set = |id: &str, fields: Value| json!({ "patches": [{ "id": id, "set": fields }] });
+    let mut session = session("one_phase");
+    let load = add_load(&mut session, "P", "lighting_load", 1.0);
+    let depth = session.history_depth().undo;
+    assert!(run(
+        &mut session,
+        "patch_nodes",
+        set(
+            &load,
+            json!({ "overrided_at": 100, "overrided_ampere_frames": 50 })
+        )
+    )
+    .is_err());
+    assert_eq!(session.history_depth().undo, depth);
+    assert!(doc(&mut session, &load).get("overrided_at").is_none());
+
+    run(
+        &mut session,
+        "patch_nodes",
+        set(&load, json!({ "overrided_ampere_frames": 50 })),
+    )
+    .unwrap();
+    assert!(run(
+        &mut session,
+        "patch_nodes",
+        set(&load, json!({ "overrided_at": 100 }))
+    )
+    .is_err());
+    let raised = set(
+        &load,
+        json!({ "overrided_at": 100, "overrided_ampere_frames": 100 }),
+    );
+    let rows = run(&mut session, "patch_nodes", raised).unwrap()["rows"].clone();
+    assert_eq!(rows[&load]["at"], 100.0);
+    assert_eq!(rows[&load]["ampere_frames"], 100.0);
+}
