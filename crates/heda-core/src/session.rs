@@ -86,11 +86,12 @@ pub struct Computed {
     pub rows: HashMap<String, LoadRow>,
 }
 
-/// The whole session, for a webview that reloads while the app keeps running.
+/// The whole session, for a webview that reloads while the app keeps running. It
+/// borrows the documents: the answer is serialized once, with no copy in between.
 #[derive(Debug, Serialize)]
-pub struct Snapshot {
-    pub project: Value,
-    pub nodes: Vec<Value>,
+pub struct Snapshot<'a> {
+    pub project: &'a Value,
+    pub nodes: Vec<&'a Value>,
     #[serde(flatten)]
     pub computed: Computed,
     pub history: HistoryDepth,
@@ -99,16 +100,20 @@ pub struct Snapshot {
 /// A file opened as the session (`open_file`): its documents as migrated, and
 /// whether they predate the current PEC 2017 revision.
 #[derive(Debug, Serialize)]
-pub struct OpenedFile {
+pub struct OpenedFile<'a> {
     #[serde(flatten)]
-    pub snapshot: Snapshot,
+    pub snapshot: Snapshot<'a>,
     pub pec_2017_migrated: bool,
 }
 
 impl Session {
     /// Opens a file's project and nodes as the session, migrated to the current
     /// format first (`migrate::migrate_file`). A rejected file leaves the session empty.
-    pub fn open_file(&mut self, project: Value, nodes: Vec<Value>) -> Result<OpenedFile, String> {
+    pub fn open_file(
+        &mut self,
+        project: Value,
+        nodes: Vec<Value>,
+    ) -> Result<OpenedFile<'_>, String> {
         let opened = crate::migrate::migrate_file(project, nodes).and_then(|migrated| {
             let computed = self.open(migrated.project, migrated.nodes)?;
             Ok((computed, migrated.pec_2017_migrated))
@@ -116,7 +121,7 @@ impl Session {
         let (computed, pec_2017_migrated) = opened.inspect_err(|_| *self = Session::default())?;
         Ok(OpenedFile {
             snapshot: Snapshot {
-                project: self.project.clone(),
+                project: &self.project,
                 nodes: self.nodes_in_order(),
                 computed,
                 history: HistoryDepth::default(),
@@ -188,21 +193,22 @@ impl Session {
         self.recompute(touched)
     }
 
-    pub fn snapshot(&mut self) -> Snapshot {
+    pub fn snapshot(&mut self) -> Snapshot<'_> {
+        let computed = self.compute_all();
         Snapshot {
-            project: self.project.clone(),
+            project: &self.project,
             nodes: self.nodes_in_order(),
-            computed: self.compute_all(),
+            computed,
             history: self.history_depth(),
         }
     }
 
     /// Every stored node, in the graph's order.
-    fn nodes_in_order(&self) -> Vec<Value> {
+    fn nodes_in_order(&self) -> Vec<&Value> {
         self.graph
             .ids_in_order()
             .into_iter()
-            .filter_map(|id| self.docs.get(id).cloned())
+            .filter_map(|id| self.docs.get(id))
             .collect()
     }
 
@@ -633,7 +639,7 @@ mod tests {
             .map(|n| n["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["root", "a", "b", "x"]);
-        assert_eq!(snapshot.nodes[3], x);
+        assert_eq!(snapshot.nodes[3], &x);
     }
 
     #[test]
