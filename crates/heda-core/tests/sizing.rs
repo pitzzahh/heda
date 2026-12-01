@@ -658,6 +658,15 @@ mod egc_increased_pec_2017_2_50_6_13_b {
         assert_eq!(egc_increased(5.5, 38.0, -1.0), 5.5);
     }
 
+    /// 2.50.6.13(A): "in no case shall they be required to be larger than the circuit
+    /// conductors", which (D)(1) applies to motor circuits too.
+    #[test]
+    fn a_motor_egc_is_never_larger_than_its_conductors() {
+        // ¾ hp, 230 V: 6.9 A (Table 4.30.14.2). Breaker 250 % = 17.25 A → 20 A, so Table
+        // 2.50.6.13 gives 3.5 mm²; the conductor carries 125 % = 8.63 A on 2.0 mm².
+        assert_eq!(egc_increased(3.5, 2.0, 2.0), 2.0);
+    }
+
     #[test]
     fn need_not_be_larger_than_the_circuit_conductors() {
         // 14 × 100 / 22 = 63.6 mm², so 80 mm², under the 100 mm² circuit conductors.

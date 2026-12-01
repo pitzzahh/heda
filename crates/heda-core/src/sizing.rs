@@ -566,11 +566,15 @@ pub fn bonding_jumper_size(area: f64) -> Option<f64> {
 /// PEC 2017 2.50.6.13(B): where the ungrounded conductors are increased from the minimum
 /// size that carries the load (`minimum`) to `conductor`, a wire-type EGC grows by the same
 /// ratio of area from its Table 2.50.6.13 size (`table`), to the next standard size of
-/// Table 3.10.2.6(B)(16). 2.50.6.13(A) never requires it larger than the circuit
-/// conductors. Otherwise, the table size.
+/// Table 3.10.2.6(B)(16). Otherwise, the table size. 2.50.6.13(A) never requires it
+/// larger than the circuit conductors, motor circuits included ((D)(1)).
 pub fn egc_increased(table: f64, conductor: f64, minimum: f64) -> f64 {
     if !(table > 0.0 && minimum > 0.0 && conductor > minimum) {
-        return table;
+        return if table > 0.0 && conductor > 0.0 {
+            table.min(conductor)
+        } else {
+            table
+        };
     }
     let area = table * conductor / minimum;
     COPPER_AMPACITIES
