@@ -39,6 +39,10 @@ pub const COPPER_AMPACITIES: [(f64, [f64; 3]); 21] = [
     (500.0, [445.0, 530.0, 595.0]),
 ];
 
+/// PEC 2017 2.40.1.4(D)(3), (5), (7) (p. 106-107): the largest overcurrent protection of
+/// small copper conductors, mm² to amperes, after the ampacity corrections.
+pub const SMALL_CONDUCTOR_PROTECTION: [(f64, f64); 3] = [(2.0, 15.0), (3.5, 20.0), (5.5, 30.0)];
+
 /// A dash in Table 3.10.2.6(B)(2)(a): the conductor may not be used at that ambient.
 const NO_FACTOR: f64 = f64::NAN;
 

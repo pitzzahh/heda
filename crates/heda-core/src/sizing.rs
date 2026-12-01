@@ -63,7 +63,7 @@ impl<'a> Sizing<'a> {
     /// Whether the conductor is sized on the breaker rating rather than on its load: every
     /// circuit but a motor's or a motor feeder's (Table 2.40.1.4(G) lets Article 4.30
     /// breakers exceed the conductor).
-    fn sizes_on_trip(self) -> bool {
+    pub fn sizes_on_trip(self) -> bool {
         !self.is_motor() && self != Sizing::MotorFeeder
     }
 }
@@ -255,17 +255,72 @@ pub fn is_motor(load_type: Option<&str>) -> bool {
 }
 
 /// A panel main's breaker from its feeder `load` (2.15.1.3: the noncontinuous load plus
-/// 125 % of the continuous, with 4.30.2.4's motor load) and the `ceiling` a motor
-/// feeder may not exceed (4.30.5.2(A), 4.30.5.3: the other loads, plus the largest motor
-/// branch breaker and the other motors' full-load currents); without motors the two are
-/// equal. The largest standard rating between them (App. D Ex. D10: 131 A gives 125 A),
-/// else the next one up from the load. 0 past the table.
-pub fn feeder_trip(load: f64, ceiling: f64) -> f64 {
-    STANDARD_AMPERE_RATINGS
-        .into_iter()
-        .rev()
-        .find(|rating| *rating <= ceiling && *rating >= load)
-        .unwrap_or_else(|| next_rating(load))
+/// 125 % of the continuous, with 4.30.2.4's motor load) and the `ceiling` a motor feeder
+/// may not exceed (4.30.5.2(A), 4.30.5.3: the other loads, plus the largest motor branch
+/// breaker and the other motors' full-load currents); without motors the two are equal.
+/// The largest standard rating between them (App. D Ex. D10: 131 A gives 125 A), else the
+/// next one up from the load; a feeder of motors only (`motor_only`) instead takes the
+/// largest at or below its ceiling, 4.30.5.2(A) being "not greater than" with no
+/// next-higher exception. 0 past the table.
+pub fn feeder_trip(load: f64, ceiling: f64, motor_only: bool) -> f64 {
+    let largest = |above: f64| {
+        STANDARD_AMPERE_RATINGS
+            .into_iter()
+            .rev()
+            .find(|rating| *rating <= ceiling && *rating >= above)
+    };
+    match largest(load) {
+        Some(rating) => rating,
+        None if motor_only => largest(0.0).unwrap_or(0.0),
+        None => next_rating(load),
+    }
+}
+
+/// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows a motor
+/// of full-load current `current`, else `None`: Table 4.30.4.2's 250 % or the next standard
+/// rating up (Exception No. 1), or, increased for starting, 400 % of a full-load current of
+/// 100 A or less and 300 % above (Exception No. 2(c)).
+pub fn motor_breaker_error(at: f64, current: f64) -> Option<String> {
+    let percent = if current <= 100.0 { 400.0 } else { 300.0 };
+    let limit = (current * percent / 100.0).max(next_rating(current * 2.5));
+    (at > limit + 1e-9).then(|| {
+        format!("An inverse time breaker on a {} A motor may not exceed {percent} % of its full-load current, {} A (PEC 2017 4.30.4.2(C)(1) Exception No. 2(c))", num::round(current, 2), num::round(limit, 2))
+    })
+}
+
+/// Why a breaker of `at` does not protect conductors of `size` mm² whose allowable
+/// ampacity is `ampacity` (all sets), else `None`. PEC 2017 2.40.1.4: at their ampacity;
+/// (B) the next standard rating up, to 800 A, where `next_up` (not on a multioutlet circuit
+/// supplying receptacles, (B)(1)); (C) over 800 A no less ampacity than the rating; (D)
+/// small copper conductors at most `SMALL_CONDUCTOR_PROTECTION`. Motor circuits are not
+/// checked here: Table 2.40.1.4(G) sends them to Article 4.30.
+pub fn protection_error(
+    at: f64,
+    size: f64,
+    ampacity: Option<f64>,
+    next_up: bool,
+) -> Option<String> {
+    if let Some(limit) = lookup(&SMALL_CONDUCTOR_PROTECTION, size).filter(|limit| at > **limit) {
+        return Some(format!("A {size} mm² copper conductor is protected at {limit} A at most (PEC 2017 2.40.1.4(D))"));
+    }
+    let ampacity = ampacity?;
+    if at <= ampacity {
+        return None;
+    }
+    if at > 800.0 {
+        return Some(format!("Over 800 A the conductors' ampacity, {ampacity} A, must be at least the {at} A rating (PEC 2017 2.40.1.4(C))"));
+    }
+    if next_up && at <= next_rating(ampacity) {
+        return None;
+    }
+    let rule = if next_up {
+        "2.40.1.4(B): only the next standard rating above it"
+    } else {
+        "2.40.1.4(B)(1): no next size up on a circuit of several receptacles"
+    };
+    Some(format!(
+        "The {at} A breaker does not protect conductors of {ampacity} A ampacity (PEC 2017 {rule})"
+    ))
 }
 
 /// The smallest standard rating of Table 2.40.1.6(A) at or above `at`; 0 past the table.

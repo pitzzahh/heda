@@ -230,17 +230,67 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn a_feeder_without_motors_takes_the_next_rating_up() {
         // 2.15.1.3: 72 A continuous × 1.25 = 90 A; 437.5 A → 450 A; 5 A → 15 A.
-        assert_eq!(feeder_trip(90.0, 90.0), 90.0);
-        assert_eq!(feeder_trip(437.5, 437.5), 450.0);
-        assert_eq!(feeder_trip(5.0, 5.0), 15.0);
+        assert_eq!(feeder_trip(90.0, 90.0, false), 90.0);
+        assert_eq!(feeder_trip(437.5, 437.5, false), 450.0);
+        assert_eq!(feeder_trip(5.0, 5.0, false), 15.0);
     }
 
     #[test]
     fn a_motor_feeder_takes_the_largest_rating_within_its_4_30_5_2_ceiling() {
         // App. D Ex. D10: 83.5 A load, 131 A ceiling → 125 A.
-        assert_eq!(feeder_trip(83.5, 131.0), 125.0);
-        // No rating between 81 and 84 A: the next one up from the load.
-        assert_eq!(feeder_trip(81.0, 84.0), 90.0);
+        assert_eq!(feeder_trip(83.5, 131.0, true), 125.0);
+        // No rating between 81 and 84 A: 4.30.5.2(A) "not greater than" the ceiling, and
+        // it has no next-higher exception, so 80 A, never 90 A.
+        assert_eq!(feeder_trip(81.0, 84.0, true), 80.0);
+        // A ceiling under the smallest standard rating has none (0, "no valid AT").
+        assert_eq!(feeder_trip(9.0, 12.0, true), 0.0);
+        // Motors with other loads (4.30.5.3) keep the next rating up from the load.
+        assert_eq!(feeder_trip(81.0, 84.0, false), 90.0);
+    }
+
+    /// PEC 2017 4.30.4.2(C)(1): the Table 4.30.4.2 250 %, or the next standard rating up
+    /// (Exception No. 1); an inverse time breaker increased past that for starting
+    /// (Exception No. 2(c)) may not exceed 400 % of a full-load current of 100 A or less,
+    /// 300 % above 100 A.
+    #[test]
+    fn an_overridden_motor_breaker_is_capped_by_4_30_4_2_c_1_exception_2_c() {
+        // 28 A: 400 % = 112 A; 110 A is fine, 125 A is not.
+        assert_eq!(motor_breaker_error(110.0, 28.0), None);
+        assert!(motor_breaker_error(125.0, 28.0).is_some_and(|w| w.contains("400 %")));
+        // 120 A: 300 % = 360 A; 350 A is fine, 400 A is not.
+        assert_eq!(motor_breaker_error(350.0, 120.0), None);
+        assert!(motor_breaker_error(400.0, 120.0).is_some_and(|w| w.contains("300 %")));
+        // 2 A: 400 % is 8 A, but Exception No. 1 allows the next rating up from 250 %, 15 A.
+        assert_eq!(motor_breaker_error(15.0, 2.0), None);
+        assert!(motor_breaker_error(20.0, 2.0).is_some());
+    }
+
+    /// PEC 2017 2.40.1.4: a breaker protects its conductors at their ampacity; (B) allows
+    /// the next standard rating up to 800 A, not on a multioutlet receptacle circuit
+    /// ((B)(1)); (C) over 800 A the ampacity must reach the rating; (D) caps 2.0, 3.5 and
+    /// 5.5 mm² copper at 15, 20 and 30 A.
+    #[test]
+    fn an_overridden_breaker_must_protect_its_conductors_per_2_40_1_4() {
+        // 3.5 mm² at 60 °C is 20 A: a 60 A breaker on it is flagged by (D).
+        assert!(protection_error(60.0, 3.5, Some(20.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(D)")));
+        assert_eq!(protection_error(20.0, 3.5, Some(20.0), true), None);
+        assert!(protection_error(20.0, 2.0, Some(25.0), true).is_some_and(|w| w.contains("15 A")));
+        // (B): 92 A ampacity is no standard rating; the next one up, 100 A, is allowed,
+        // 110 A is not, and none on a multioutlet receptacle circuit.
+        assert_eq!(protection_error(100.0, 30.0, Some(92.0), true), None);
+        assert!(protection_error(110.0, 30.0, Some(92.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(B)")));
+        assert!(protection_error(100.0, 30.0, Some(92.0), false).is_some());
+        // An ampacity that is a standard rating has no next size up: 100 A on 90 A? 90 A is
+        // standard, so 100 A is flagged.
+        assert!(protection_error(100.0, 30.0, Some(90.0), true).is_some());
+        // (C): 1000 A on 960 A of conductors is flagged; on 1000 A it is not.
+        assert!(protection_error(1000.0, 500.0, Some(960.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(C)")));
+        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), true), None);
+        // No ampacity to check against: nothing said.
+        assert_eq!(protection_error(60.0, 30.0, None, true), None);
     }
 }
 
@@ -649,5 +699,61 @@ mod parallel_override_pec_2017_3_10_2_1_h_1 {
     fn two_sets_of_50_mm2_or_one_set_of_38_mm2_are_not() {
         assert_eq!(warning(2, 50.0), None);
         assert_eq!(warning(1, 38.0), None);
+    }
+}
+
+/// The overrides the engineer sets are checked on the row: PEC 2017 2.40.1.4 for the
+/// breaker against its conductors, 4.30.4.2(C)(1) Exception No. 2(c) for a motor's breaker.
+mod override_checks {
+    use heda_core::load_schedule::LoadRow;
+    use heda_core::session::Session;
+    use serde_json::{json, Value};
+
+    fn row(load: Value) -> LoadRow {
+        let tree: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 2 }),
+        ];
+        let mut tree = tree;
+        tree[1]
+            .as_object_mut()
+            .unwrap()
+            .extend(load.as_object().unwrap().clone());
+        let mut session = Session::default();
+        let all = session.open(json!({}), tree).unwrap();
+        all.rows["L"].clone()
+    }
+
+    #[test]
+    fn a_60_a_breaker_on_3_5_mm2_is_flagged_by_2_40_1_4_d() {
+        let lights = json!({ "overrided_at": 60, "overrided_conductor_size": 3.5,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } });
+        let row = row(lights);
+        assert_eq!(row.at, 60.0);
+        assert!(row
+            .conductor_warning
+            .is_some_and(|w| w.contains("2.40.1.4(D)")));
+    }
+
+    #[test]
+    fn computed_sizes_are_not_flagged() {
+        let lights =
+            json!({ "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } });
+        assert_eq!(row(lights).conductor_warning, None);
+    }
+
+    #[test]
+    fn an_overridden_motor_breaker_past_400_percent_is_flagged() {
+        // Table 4.30.14.2: 3 hp, 230 V, 17 A; 400 % = 68 A, so 70 A is past it, 60 A is not.
+        let motor = |at: u32| {
+            json!({ "overrided_at": at,
+                "load_data": { "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": 17 } })
+        };
+        assert!(row(motor(70))
+            .breaker_warning
+            .is_some_and(|w| w.contains("4.30.4.2(C)(1)")));
+        assert_eq!(row(motor(60)).breaker_warning, None);
     }
 }

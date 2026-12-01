@@ -2,6 +2,7 @@
 //! schedule and, the same values, in the node's own sidebar entry and page header.
 
 use crate::graph::Graph;
+use crate::model::load_types::CONVENIENCE_OUTLET;
 use crate::model::Node;
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
@@ -67,6 +68,8 @@ pub struct FeederShare {
     pub current: f64,
     pub largest_motor: Option<Motor>,
     pub largest_breaker: Option<Motor>,
+    /// Whether it holds loads other than motors (4.30.5.3 rather than 4.30.5.2(A)).
+    pub others: bool,
     /// A three-phase panel's share per phase (3P-Y) and line pair (delta), so the feeder
     /// above it carries its imbalance.
     pub phase_va: Option<PhaseVa>,
@@ -147,9 +150,24 @@ fn conduit(node: &Node, conductor_size: f64) -> Conduit {
     }
 }
 
-/// Why the circuit's conductor of `size` breaks a PEC rule, else `None`.
-fn conductor_warning(node: &Node, size: f64) -> Option<String> {
-    sizing::parallel_error(count(node.conductor_sets), size)
+/// Why the circuit's conductor breaks a PEC rule, else `None`: `size` on sets in parallel under 50 mm²
+/// (3.10.2.1(H)(1)), or a breaker of `at` that does not protect it (2.40.1.4; `next_up`
+/// where (B) allows the next rating up). A motor circuit's breaker may exceed its
+/// conductor's ampacity (Table 2.40.1.4(G), Article 4.30).
+fn conductor_warning(
+    size: f64,
+    at: f64,
+    ampacity: Option<f64>,
+    input: ConductorInput,
+    next_up: bool,
+) -> Option<String> {
+    sizing::parallel_error(input.sets, size).or_else(|| {
+        input
+            .sizing
+            .sizes_on_trip()
+            .then(|| sizing::protection_error(at, size, ampacity, next_up))
+            .flatten()
+    })
 }
 
 /// The engineer's EGC, else Table 2.50.6.13's for `at`, grown by 2.50.6.13(B) when the
@@ -202,6 +220,8 @@ pub fn load_row<'g>(
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
 
+    let ampacity = sizing::allowable_ampacity(conductor_size, own_sizing);
+
     let mut row = if let Some(panel_data) = &node.panel_data {
         let panel_supply = Supply::of(node.panel_phase());
         let circuits: Vec<(&Node, LoadRow)> = graph
@@ -221,13 +241,15 @@ pub fn load_row<'g>(
                 .collect::<Vec<_>>(),
         );
         let feeder = feeder_load(node, &circuits);
-        let trip = sizing::feeder_trip(feeder.load, feeder.ceiling);
+        let motors = feeder.share.largest_motor.is_some();
+        let motor_only = motors && !feeder.share.others;
+        let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
         let service_minimum = service_minimum(graph, node, memo);
         let service_at = trip.max(service_minimum);
         let main_at = num::positive(node.overrided_at).unwrap_or(service_at);
         let main_current = num::round(totals.current, 2);
         let ambient_temp = num::positive(panel_data.ambient_temperature).unwrap_or(30.0);
-        let main_sizing = if feeder.share.largest_motor.is_some() {
+        let main_sizing = if motors {
             // The service conductors carry at least the 2.30.6.10 minimum, whatever the
             // motor breaker: PEC 2017 2.30.4.3(B) for the (A)–(D) minimums; heda holds the
             // (E) one the same way (2.30.7.1(A) Ex. No. 2 would allow the next standard
@@ -244,6 +266,7 @@ pub fn load_row<'g>(
         let main_minimum_size = sizing::conductor_size(main_sizing);
         let main_conductor_size =
             sizing::overridden(node.overrided_conductor_size).unwrap_or(main_minimum_size);
+        let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
         LoadRow {
             load_description: num::text(panel_data.name.as_deref())
                 .unwrap_or("")
@@ -263,10 +286,16 @@ pub fn load_row<'g>(
             line_current: totals.line_current,
             balanced_current: totals.balanced_current,
             unbalance: totals.unbalance,
-            ampacity: sizing::allowable_ampacity(main_conductor_size, main_sizing),
+            ampacity: main_ampacity,
             phase_loads: None,
             overload: None,
-            conductor_warning: conductor_warning(node, main_conductor_size),
+            conductor_warning: conductor_warning(
+                main_conductor_size,
+                main_at,
+                main_ampacity,
+                main_sizing,
+                true,
+            ),
             breaker_warning: None,
             feeder: feeder.share.on(label),
         }
@@ -293,7 +322,7 @@ pub fn load_row<'g>(
             line_current: None,
             balanced_current: None,
             unbalance: None,
-            ampacity: sizing::allowable_ampacity(conductor_size, own_sizing),
+            ampacity,
             phase_loads: None,
             overload: load_data
                 .filter(|_| sizing::is_motor(load_type))
@@ -304,11 +333,23 @@ pub fn load_row<'g>(
                     ))
                 })
                 .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false))),
-            conductor_warning: conductor_warning(node, conductor_size),
+            // 2.40.1.4(B)(1): no next size up on a circuit of several receptacles.
+            conductor_warning: conductor_warning(
+                conductor_size,
+                at,
+                ampacity,
+                own_sizing,
+                !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
+            ),
             // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply.
             breaker_warning: (!dwelling_circuit)
                 .then(|| sizing::multioutlet_warning(load_type, outlets, current, continuous, at))
-                .flatten(),
+                .flatten()
+                .or_else(|| {
+                    sizing::is_motor(load_type)
+                        .then(|| sizing::motor_breaker_error(at, current))
+                        .flatten()
+                }),
             feeder: if sizing::is_motor(load_type) {
                 FeederShare {
                     va,
@@ -325,6 +366,7 @@ pub fn load_row<'g>(
                         at,
                         phase: label,
                     }),
+                    others: false,
                     phase_va: None,
                     pair_va: None,
                 }
@@ -336,6 +378,7 @@ pub fn load_row<'g>(
                     current: current * factor,
                     largest_motor: None,
                     largest_breaker: None,
+                    others: va > 0.0,
                     phase_va: None,
                     pair_va: None,
                 }
@@ -444,6 +487,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             current: own.current,
             largest_motor: motor,
             largest_breaker: breaker,
+            others: circuits.iter().any(|(_, row)| row.feeder.others),
             phase_va: own.phase_va,
             pair_va: own.pair_va,
         },
