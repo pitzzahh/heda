@@ -13,6 +13,7 @@ use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
 use crate::riser::phase_label;
+use crate::schedule;
 use crate::sizing::{Conduit, Egc};
 use crate::voltage_drop::VoltageDropRow;
 use rust_xlsxwriter::{DocProperties, Format, FormatAlign, FormatBorder, Workbook};
@@ -437,12 +438,24 @@ impl Schedules<'_> {
         if overload {
             headers.push(header(" ", &["OVERLOAD (A)"]));
         }
+        // PEC 2017 1.3.2.1(E)(2)(c), (e): lighting and receptacle outlets per circuit, only
+        // on a schedule that has such a circuit.
+        let outlets = loads
+            .iter()
+            .any(|(child, _)| schedule::outlets(child) != (None, None));
+        if outlets {
+            headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
+        }
         sheet.headers(start + 4, &headers);
         let mut row = start + 6;
         for (child, load) in &loads {
             let mut cells = load_cells(input, child, load, panel_phase);
             if overload {
                 cells.push(load.overload.map_or(Cell::text(""), Cell::num));
+            }
+            if outlets {
+                let (lighting, receptacle) = schedule::outlets(child);
+                cells.extend([lighting, receptacle].map(|n| n.map_or(Cell::text(""), Cell::num)));
             }
             sheet.put_row(row, cells, Style::Body);
             row += 1;
@@ -454,9 +467,22 @@ impl Schedules<'_> {
             if overload {
                 cells.push(Cell::text("N/A"));
             }
+            if outlets {
+                cells.extend([Cell::text("N/A"), Cell::text("N/A")]);
+            }
             sheet.put_row(row, cells, Style::Total);
             row += 1;
+            // PEC 2017 1.3.2.1(E)(3)(e): "phase loading indicating full load line current".
+            if let Some(lines) =
+                schedule::line_currents(&total).filter(|_| is_three_phase(panel_phase))
+            {
+                sheet.put(row, 0, Cell::text("LINE CURRENT (A)"), Style::Label);
+                let text = format!(": {}", schedule::line_currents_text(lines));
+                sheet.put(row, 1, Cell::Text(text), Style::Plain);
+                row += 1;
+            }
         }
+        row = motor_table(sheet, graph, &loads, row);
         // Two blank rows before the next schedule on this sheet.
         sheet.rows = sheet.rows.max(row + 2);
 
@@ -467,6 +493,51 @@ impl Schedules<'_> {
         }
         Ok(())
     }
+}
+
+/// A panel's motors under its schedule from `row`, PEC 2017 1.3.2.1(E)(1) and (G)(2):
+/// type, horsepower, phases, voltage, full-load and locked-rotor current ("-" where
+/// Table 4.30.14.5 gives none). Returns the row after it.
+fn motor_table(sheet: &mut Sheet, graph: &Graph, loads: &[(&Node, LoadRow)], row: u32) -> u32 {
+    let motors: Vec<Vec<Cell>> = loads
+        .iter()
+        .filter_map(|(node, load)| {
+            let motor = schedule::motor_items(graph, node)?;
+            Some(vec![
+                node.circuit_number.map_or(Cell::Empty, Cell::num),
+                Cell::text(load.load_description.as_str()),
+                Cell::text(motor.motor_type),
+                Cell::text(motor.horsepower.unwrap_or_else(|| "-".into())),
+                Cell::num(motor.phases.into()),
+                Cell::num(load.voltage),
+                Cell::num(motor.flc),
+                motor.lrc.map_or(Cell::text("-"), Cell::num),
+            ])
+        })
+        .collect();
+    if motors.is_empty() {
+        return row;
+    }
+    let mut row = row + 1;
+    sheet.put(row, 0, Cell::text("MOTOR LOADS"), Style::Label);
+    let headers = [
+        "CRKT NO.",
+        "LOAD DESCRIPTION",
+        "TYPE",
+        "RATING (HP)",
+        "PHASES",
+        "VOLTAGE (V)",
+        "FLC (A)",
+        "LRC (A)",
+    ]
+    .map(|sub| header(" ", &[sub]));
+    sheet.headers(row + 1, &headers);
+    row += 3;
+    for cells in motors {
+        sheet.put_row(row, cells, Style::Body);
+        row += 1;
+    }
+    row
 }
 
 /// 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st (the app's `getOrdinalSuffix`).

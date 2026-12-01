@@ -20,6 +20,7 @@ pub mod num;
 pub mod phases;
 pub mod riser;
 pub mod riser_svg;
+pub mod schedule;
 pub mod session;
 pub mod sheet_set;
 pub mod short_circuit;

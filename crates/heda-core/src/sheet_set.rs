@@ -13,6 +13,7 @@ use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
 use crate::riser::{phase_label, RiserLayout, BREAKER_HEIGHT, LINE, TRANSFORMER_HEIGHT};
+use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
 use crate::sizing::{Conduit, Egc};
 use crate::text::{Metrics, BOLD, REGULAR};
@@ -733,6 +734,14 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
         if let (true, Some(unbalance)) = (is_three_phase(panel_phase), total.unbalance) {
             w.heading(&format!("UNBALANCE: {} %", num(unbalance)), false);
         }
+        // PEC 2017 1.3.2.1(E)(3)(e): "phase loading indicating full load line current".
+        if let Some(lines) = schedule::line_currents(&total).filter(|_| is_three_phase(panel_phase))
+        {
+            w.heading(
+                &format!("LINE CURRENT: {}", schedule::line_currents_text(lines)),
+                false,
+            );
+        }
         // A last column for the motors' overload relays (PEC 2017 4.30.3.2(A)(1)), only on
         // a schedule with a motor whose nameplate current is given.
         let overload = loads.iter().any(|(_, row)| row.overload.is_some());
@@ -743,25 +752,90 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
             }
             row
         };
+        // PEC 2017 1.3.2.1(E)(2)(c), (e): lighting and receptacle outlets per circuit, only
+        // on a schedule that has such a circuit.
+        let outlets = loads
+            .iter()
+            .any(|(child, _)| schedule::outlets(child) != (None, None));
+        let extra = |mut row: Row, overload_cell: String, counts: (Option<f64>, Option<f64>)| {
+            row = with_overload(row, overload_cell);
+            if outlets {
+                for count in [counts.0, counts.1] {
+                    row.cells.push(count.map(num).unwrap_or_default());
+                    row.marks.push(false);
+                }
+            }
+            row
+        };
         let mut rows: Vec<Row> = loads
             .iter()
             .map(|(child, row)| {
                 let cells = schedule_row(child, row, input.docs, panel_phase, false);
-                with_overload(cells, row.overload.map(num).unwrap_or_default())
+                extra(
+                    cells,
+                    row.overload.map(num).unwrap_or_default(),
+                    schedule::outlets(child),
+                )
             })
             .collect();
         // The root is the supply, not a panelboard: it has no main of its own to total
         // (the service disconnect is the panel it feeds; 2.30.6.10 sets its minimum rating).
         if node.node_type != "root" {
             let cells = schedule_row(node, &total, input.docs, panel_phase, true);
-            rows.push(with_overload(cells, "N/A".into()));
+            rows.push(extra(cells, "N/A".into(), (None, None)));
         }
         let mut headers = schedule_headers(panel_phase);
         if overload {
             headers.push(header("OVERLOAD (A)", &[]));
         }
+        if outlets {
+            headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
+        }
         table(w, &caption, &headers, &rows);
+        draw_motors(w, graph, &name, &loads);
     }
+}
+
+/// A panel's motors, PEC 2017 1.3.2.1(E)(1) and (G)(2): type, horsepower, phases,
+/// voltage, full-load and locked-rotor current, under the panel's schedule. "-" is a
+/// value Table 4.30.14.5 does not give.
+fn draw_motors(w: &mut Writer, graph: &Graph, name: &str, loads: &[(&Node, LoadRow)]) {
+    let rows: Vec<Row> = loads
+        .iter()
+        .filter_map(|(node, row)| {
+            let motor = schedule::motor_items(graph, node)?;
+            Some(Row {
+                cells: vec![
+                    node.circuit_number.map(num).unwrap_or_default(),
+                    row.load_description.clone(),
+                    motor.motor_type.into(),
+                    motor.horsepower.unwrap_or_else(|| "-".into()),
+                    motor.phases.to_string(),
+                    num(row.voltage),
+                    num(motor.flc),
+                    motor.lrc.map(num).unwrap_or_else(|| "-".into()),
+                ],
+                ..Row::default()
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let caption = format!("MOTOR LOADS: {name}");
+    w.heading(&caption, true);
+    let headers = [
+        "CKT NO.",
+        "LOAD DESCRIPTION",
+        "TYPE",
+        "RATING (HP)",
+        "PHASES",
+        "VOLTAGE (V)",
+        "FLC (A)",
+        "LRC (A)",
+    ]
+    .map(|text| header(text, &[]));
+    table(w, &caption, &headers, &rows);
 }
 
 // ---------------------------------------------------------------------------------------

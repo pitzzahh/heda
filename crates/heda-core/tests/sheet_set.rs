@@ -326,3 +326,177 @@ fn a_long_owner_name_prints_in_full_in_the_title_block() {
         assert!(printed.contains(word), "owner word {word:?} is missing");
     }
 }
+
+/// The schedule sheet after `extra` loads join LP-1, on a `phase` supply and MDP.
+fn schedule_with(phase: &str, extra: Vec<Value>) -> Vec<String> {
+    let mut nodes = nodes(true);
+    nodes[0]["highest_unit_form"]["phase"] = json!(phase);
+    nodes[1]["panel_data"]["phase"] = json!(phase);
+    nodes.extend(extra);
+    let mut session = Session::default();
+    session.open(project("760x1000"), nodes).unwrap();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+    sheets
+        .into_iter()
+        .find(|(title, _)| title == "SCHEDULE OF LOADS")
+        .unwrap()
+        .1
+}
+
+fn motor(id: &str, parent: &str, circuit: f64, load_data: Value) -> Value {
+    json!({
+        "id": id, "node_type": "load", "parent_id": parent, "circuit_number": circuit,
+        "conductor_sets": 1, "conductor_qty": 2, "pole": "2", "load_data": load_data
+    })
+}
+
+/// The cells of the table row that starts at `description`.
+fn row_after<'a>(texts: &'a [String], description: &str) -> &'a [String] {
+    let at = texts
+        .iter()
+        .rposition(|t| t == description)
+        .unwrap_or_else(|| panic!("no row {description:?}"));
+    &texts[at..]
+}
+
+#[test]
+fn lists_motor_type_horsepower_flc_lrc_and_phases_1_3_2_1_e_1_g_2() {
+    let schedule = schedule_with(
+        "one_phase",
+        vec![
+            motor(
+                "Pump",
+                "LP-1",
+                3.0,
+                json!({ "load_description": "1 - Pump",
+                "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": "8",
+                "horsepower": "1" }),
+            ),
+            // An older file kept only the full-load current: Table 4.30.14.2 maps 4.9 A back to 1/2 HP.
+            motor(
+                "Fan",
+                "LP-1",
+                4.0,
+                json!({ "load_description": "1 - Fan",
+                "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": "4.9" }),
+            ),
+        ],
+    );
+    assert!(schedule.iter().any(|t| t == "MOTOR LOADS: LP-1"));
+    for header in ["TYPE", "RATING (HP)", "PHASES", "FLC (A)", "LRC (A)"] {
+        assert!(schedule.iter().any(|t| t == header), "no {header:?}");
+    }
+    // 1 HP: FLC 8 A (Table 4.30.14.2, 230 V), LRC 48 A (Table 4.30.14.5(A), 230 V).
+    assert_eq!(
+        row_after(&schedule, "1 - Pump")[..7],
+        ["1 - Pump", "Single-phase AC", "1", "1", "230", "8", "48"]
+    );
+    // 1/2 HP: FLC 4.9 A, LRC 29.4 A.
+    assert_eq!(
+        row_after(&schedule, "1 - Fan")[..7],
+        [
+            "1 - Fan",
+            "Single-phase AC",
+            "1/2",
+            "1",
+            "230",
+            "4.9",
+            "29.4"
+        ]
+    );
+    // No motor on MDP: no motor table for it.
+    assert!(!schedule.iter().any(|t| t == "MOTOR LOADS: MDP"));
+}
+
+#[test]
+fn gives_a_polyphase_lrc_only_for_design_b_c_d_table_4_30_14_5_b() {
+    let schedule = schedule_with(
+        "three_phase_wye",
+        vec![
+            motor(
+                "M1",
+                "MDP",
+                2.0,
+                json!({ "load_description": "1 - Compressor",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18",
+                "horsepower": "10", "motor_type": "design_b" }),
+            ),
+            // No design letter: Table 4.30.14.5(B) covers Design B, C and D only.
+            motor(
+                "M2",
+                "MDP",
+                3.0,
+                json!({ "load_description": "1 - Blower",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18",
+                "horsepower": "10" }),
+            ),
+        ],
+    );
+    // 10 HP at 400 V: FLC 18 A (Table 4.30.14.4), LRC 107 A (Table 4.30.14.5(B)).
+    assert_eq!(
+        row_after(&schedule, "1 - Compressor")[..7],
+        ["1 - Compressor", "Design B", "10", "3", "400", "18", "107"]
+    );
+    assert_eq!(
+        row_after(&schedule, "1 - Blower")[..7],
+        ["1 - Blower", "Squirrel cage", "10", "3", "400", "18", "-"]
+    );
+}
+
+#[test]
+fn prints_a_three_phase_panel_s_line_currents_1_3_2_1_e_3_e() {
+    // MDP (3P-Y) feeds LP-1 (800 VA on phase A) and a 10 HP motor of 18 A at 400 V:
+    // 1.732 × 400 × 18 = 12 470.4 VA, a third (4156.8 VA) on each phase.
+    // Line A: (800 + 4156.8) / 230 = 21.55 A; B and C: 4156.8 / 230 = 18.07 A.
+    let schedule = schedule_with(
+        "three_phase_wye",
+        vec![motor(
+            "M1",
+            "MDP",
+            2.0,
+            json!({ "load_description": "1 - Compressor",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18" }),
+        )],
+    );
+    assert!(
+        schedule
+            .iter()
+            .any(|t| t == "LINE CURRENT: A 21.55 A, B 18.07 A, C 18.07 A"),
+        "{schedule:?}"
+    );
+}
+
+#[test]
+fn counts_lighting_and_receptacle_outlets_per_circuit_1_3_2_1_e_2() {
+    let schedule = schedule_with(
+        "one_phase",
+        vec![
+            json!({
+                "id": "CO", "node_type": "load", "parent_id": "LP-1", "circuit_number": 3,
+                "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "conduit_type": "PVC",
+                "load_data": { "load_description": "4 - Outlets", "load_type": "convenience_outlet",
+                    "quantity": 4, "varies": 180 }
+            }),
+            json!({
+                "id": "LA", "node_type": "load", "parent_id": "LP-1", "circuit_number": 4,
+                "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "conduit_type": "PVC",
+                "load_data": { "load_description": "6 - Lamps", "load_type": "lighting_load",
+                    "quantity": 6, "varies": 50 }
+            }),
+        ],
+    );
+    assert!(schedule.iter().any(|t| t == "OUTLETS"));
+    assert!(schedule.iter().any(|t| t == "Lighting"));
+    assert!(schedule.iter().any(|t| t == "Receptacle"));
+    // The row ends with its conduit type, then its outlet counts (no lighting outlets,
+    // so that cell prints nothing): 4 receptacle outlets.
+    let row = row_after(&schedule, "4 - Outlets");
+    let pvc = row.iter().position(|t| t == "PVC").unwrap();
+    assert_eq!(row[pvc + 1], "4");
+    // A lighting load of 6 outlets: 6 lighting outlets, no receptacle outlets.
+    let row = row_after(&schedule, "6 - Lamps");
+    let pvc = row.iter().position(|t| t == "PVC").unwrap();
+    assert_eq!(row[pvc + 1], "6");
+}

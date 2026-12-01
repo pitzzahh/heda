@@ -439,6 +439,27 @@ describe('validators', () => {
 		expect(v.safeParse(NODE_DOC_SCHEMA, { ...root, phase_assignment: 'X' }).success).toBe(false);
 	});
 
+	it('keeps a motor picked by horsepower its horsepower (PEC 2017 1.3.2.1(E)(1)(c))', () => {
+		const load_data = {
+			load_description: '1 - Pump',
+			terminal_temperature: '60',
+			ambient_temperature: 30,
+			quantity: 1,
+			varies: '8',
+			continuous: true,
+			load_type: 'one_phase_motor_horse_power',
+			config_preference: 'CUSTOM',
+			horsepower: '1'
+		};
+		const result = v.safeParse(NODE_DOC_SCHEMA, {
+			id: 'n',
+			node_type: 'load',
+			child_ids: [],
+			load_data
+		});
+		expect(result.success && result.output.load_data?.horsepower).toBe('1');
+	});
+
 	it('accepts a 3P motor picked by horsepower and requires a number otherwise', () => {
 		const load = {
 			circuit_number: 1,

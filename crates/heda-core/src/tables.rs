@@ -431,6 +431,55 @@ pub const THREE_PHASE_MOTOR_FLC_400V: [(&str, f64); 26] = [
     ("500", 786.0),
 ];
 
+/// PEC 2017 Table 4.30.14.5(A) (rendered PDF p. 395, printed 372): maximum locked-rotor
+/// current of single-phase motors, 230 V column (A), as `(horsepower, amperes)`. The table
+/// starts at 1/2 HP.
+pub const ONE_PHASE_MOTOR_LRC_230V: [(&str, f64); 9] = [
+    ("1/2", 29.4),
+    ("3/4", 41.4),
+    ("1", 48.0),
+    ("1 1/2", 60.0),
+    ("2", 72.0),
+    ("3", 102.0),
+    ("5", 168.0),
+    ("7 1/2", 240.0),
+    ("10", 300.0),
+];
+
+/// PEC 2017 Table 4.30.14.5(B) (rendered PDF p. 396, printed 373): maximum locked-rotor
+/// current of polyphase Design B, C and D motors, as `(horsepower, 230 V, 400 V)` amperes;
+/// the table prints no 400 V value from 250 HP. "Design A motors are not limited to a
+/// maximum starting current or locked rotor current."
+pub const THREE_PHASE_MOTOR_LRC: [(&str, f64, Option<f64>); 27] = [
+    ("1/2", 20.0, Some(20.0)),
+    ("3/4", 25.0, Some(20.0)),
+    ("1", 30.0, Some(20.0)),
+    ("1 1/2", 40.0, Some(27.0)),
+    ("2", 50.0, Some(34.0)),
+    ("3", 64.0, Some(43.0)),
+    ("5", 92.0, Some(61.0)),
+    ("7 1/2", 127.0, Some(84.0)),
+    ("10", 162.0, Some(107.0)),
+    ("15", 232.0, Some(154.0)),
+    ("20", 290.0, Some(194.0)),
+    ("25", 365.0, Some(243.0)),
+    ("30", 435.0, Some(289.0)),
+    ("40", 580.0, Some(387.0)),
+    ("50", 725.0, Some(482.0)),
+    ("60", 870.0, Some(578.0)),
+    ("75", 1085.0, Some(722.0)),
+    ("100", 1450.0, Some(965.0)),
+    ("125", 1815.0, Some(1207.0)),
+    ("150", 2170.0, Some(1441.0)),
+    ("200", 2900.0, Some(1927.0)),
+    ("250", 3650.0, None),
+    ("300", 4400.0, None),
+    ("350", 5100.0, None),
+    ("400", 5800.0, None),
+    ("450", 6500.0, None),
+    ("500", 7250.0, None),
+];
+
 /// Looks a value up in a `(key, value)` table by exact key (`8.0` finds the `8.0` entry).
 pub fn lookup<T>(table: &[(f64, T)], key: f64) -> Option<&T> {
     table

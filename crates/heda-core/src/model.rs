@@ -147,6 +147,10 @@ pub struct LoadData {
     /// rise of 40 °C or less (4.30.3.2(A)(1): 125 % instead of 115 %).
     #[serde(default, deserialize_with = "boolean")]
     pub nameplate_marked: Option<bool>,
+    /// A motor's horsepower as picked (PEC 2017 1.3.2.1(E)(1)(c)); `varies` holds its
+    /// Table 4.30.14.2 / 4.30.14.4 full-load current, which sizes it.
+    #[serde(default)]
+    pub horsepower: Option<String>,
     /// A three-phase motor's type (`motor_types`), as its nameplate marks it (4.30.1.7);
     /// absent is a squirrel-cage motor without a design letter.
     #[serde(default)]

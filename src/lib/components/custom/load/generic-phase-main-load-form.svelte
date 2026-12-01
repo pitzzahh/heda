@@ -118,17 +118,20 @@
 			});
 			return {};
 		}
+		const load_data = node_to_edit.load_data;
+		const parent_phase = supplyPhaseOf(
+			node_to_edit.parent_id ? getNode(node_to_edit.parent_id) : undefined
+		);
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			load_description: node_to_edit.load_data.load_description.split(' - ')[1],
 			terminal_temperature: node_to_edit.load_data.terminal_temperature as TerminalTemperature,
 			load_type: node_to_edit.load_data.load_type as LoadType,
 			quantity: node_to_edit.load_data.quantity,
-			varies: horsepowerOfCurrent(
-				node_to_edit.load_data.load_type,
-				node_to_edit.load_data.varies,
-				supplyPhaseOf(node_to_edit.parent_id ? getNode(node_to_edit.parent_id) : undefined)
-			),
+			// The horsepower as picked; older files kept only its full-load current.
+			varies:
+				(horsepowerTable(load_data.load_type, parent_phase) && load_data.horsepower) ||
+				horsepowerOfCurrent(load_data.load_type, load_data.varies, parent_phase),
 			continuous: node_to_edit.load_data.continuous,
 			dwelling_circuit: node_to_edit.load_data.dwelling_circuit as DwellingCircuit | undefined,
 			nameplate_current: node_to_edit.load_data.nameplate_current,
@@ -184,10 +187,12 @@
 					load_description,
 					config_preference: load_type,
 
-					// Motors picked by horsepower are stored as their full-load current: PEC 2017
+					// Motors picked by horsepower are sized by their full-load current: PEC 2017
 					// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
+					// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
 					...(horsepowerTable(data.load_type, supply_phase) && {
-						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase)
+						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
+						horsepower: data.varies
 					})
 				}) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
 				// The engine refuses a load its panel cannot supply (heda's supply rules).

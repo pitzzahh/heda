@@ -75,6 +75,8 @@ export const NODE_DOC_SCHEMA = v.object({
 			/** A motor's nameplate current and marking, for its overload relay (PEC 2017 4.30.3.2(A)(1)). */
 			nameplate_current: v.optional(v.number()),
 			nameplate_marked: v.optional(v.boolean()),
+			/** A motor's horsepower as picked (PEC 2017 1.3.2.1(E)(1)(c)); `varies` holds its full-load current. */
+			horsepower: v.optional(v.string()),
 			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
 			motor_type: v.optional(v.string()),
 			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
