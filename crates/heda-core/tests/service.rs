@@ -368,3 +368,36 @@ fn a_small_dwellings_single_circuit_is_20_a_2_wire_up_to_3680_va_2_10_1_11_c_5()
     let lines = supply_lines(vec![dwelling.clone(), panel("SP", 1.0), small]);
     assert!(lines.contains(&"Single circuit: not 20 A 2-wire".to_string()));
 }
+
+#[test]
+fn the_supply_box_gives_the_available_fault_current_to_mark_1_10_1_24() {
+    // PEC 2017 1.10.1.24(A) (PDF p. 47): service equipment is marked with the maximum
+    // available fault current. D13's 100 kVA 230 V transformer at 2.5 % on the 1 000 MVA
+    // line of D14 step 3: Z = 100 / 1 000 000 + 0.025 = 0.0251 pu,
+    // I = 100 000 / 230 / 0.0251 = 17 322 A at the service bus.
+    let source = |is_service: Option<bool>| {
+        let mut node = root(is_service);
+        let form = &mut node["highest_unit_form"];
+        form["utility_sc_kva"] = json!(1_000_000);
+        form["transformer_kva"] = json!(100);
+        form["transformer_z_percent"] = json!(2.5);
+        node
+    };
+    let lines = |is_service: Option<bool>| {
+        let mut session = Session::default();
+        let nodes = vec![
+            source(is_service),
+            panel("SP", 1.0),
+            load("a", "SP", 1.0, 2.0),
+        ];
+        session.open(json!({}), nodes).unwrap();
+        session.riser("root").unwrap().boxes[0].lines.clone()
+    };
+    assert!(lines(None)
+        .iter()
+        .any(|line| line == "Available fault current: 17322 A"));
+    // A building supplied by a feeder has no service equipment to mark.
+    assert!(!lines(Some(false))
+        .iter()
+        .any(|line| line.starts_with("Available fault current")));
+}

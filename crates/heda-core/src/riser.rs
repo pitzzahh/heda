@@ -349,7 +349,11 @@ fn supply_voltage(phase: Option<&str>) -> &'static str {
     }
 }
 
-fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
+fn source_lines(
+    source: &HighestUnitForm,
+    tree: &RiserTree,
+    service_fault: Option<f64>,
+) -> Vec<String> {
     let phase = source.phase.as_deref();
     let first = [phase_label(phase), supply_voltage(phase).to_string()]
         .into_iter()
@@ -396,6 +400,13 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
     }
     if let Some(kva) = num::positive(source.utility_sc_kva) {
         lines.push(format!("Utility fault level: {} kVA", num(kva)));
+    }
+    if let Some(current) = service_fault.filter(|_| source.is_service != Some(false)) {
+        // 1.10.1.24(A): service equipment is field marked with the maximum available fault current.
+        lines.push(format!(
+            "Available fault current: {} A",
+            num(current.round())
+        ));
     }
     lines.retain(|line| !line.is_empty());
     lines
@@ -589,9 +600,17 @@ fn leaves(tree: &RiserTree) -> f64 {
 /// Places the panels top-down, each centred over the panels it feeds. With a `source`,
 /// `tree` is the service (the project root) and its box shows the supply; otherwise
 /// `tree` is a panel and its own feeder is drawn coming in from above.
-pub fn layout_riser(tree: &RiserTree, source: Option<&HighestUnitForm>) -> RiserLayout {
+/// `service_fault` is the available fault current at the service bus, from the
+/// short-circuit study.
+pub fn layout_riser(
+    tree: &RiserTree,
+    source: Option<&HighestUnitForm>,
+    service_fault: Option<f64>,
+) -> RiserLayout {
     let mut layout = RiserLayout::default();
-    let source_lines = source.map(|s| source_lines(s, tree)).unwrap_or_default();
+    let source_lines = source
+        .map(|s| source_lines(s, tree, service_fault))
+        .unwrap_or_default();
     let standby = source.map(standby_panels).unwrap_or_default();
     let metrics = Metrics::new();
     // Each line wraps to the box, so a long list (Branch CBs) never crosses its border.

@@ -384,11 +384,22 @@ impl Session {
 
     /// The riser diagram from `id` down; from the project root it starts at the service.
     pub fn riser(&mut self, id: &str) -> Option<RiserLayout> {
+        let is_root = self.graph.get(id)?.node_type == "root";
+        // The service bus: what every circuit on the root sees at its line terminals.
+        let service_fault = if is_root {
+            let faults = self.short_circuits();
+            faults
+                .iter()
+                .filter(|f| self.graph.get(&f.id).and_then(|n| n.parent_id.as_deref()) == Some(id))
+                .filter_map(|f| f.supply_fault_current)
+                .reduce(f64::max)
+        } else {
+            None
+        };
         let tree = riser_tree(&self.graph, &self.docs, &mut self.load_rows, id)?;
         let node = tree.circuit.node;
-        let source =
-            (node.node_type == "root").then(|| node.highest_unit_form.clone().unwrap_or_default());
-        Some(layout_riser(&tree, source.as_ref()))
+        let source = is_root.then(|| node.highest_unit_form.clone().unwrap_or_default());
+        Some(layout_riser(&tree, source.as_ref(), service_fault))
     }
 
     /// The overcurrent device pairs the PEC requires to be selectively coordinated
