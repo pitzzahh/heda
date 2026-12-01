@@ -139,6 +139,27 @@ fn keeps_poles_a_user_changed_and_single_phase_files_as_they_are() {
     assert_eq!(migrate(single)[2]["pole"], "2");
 }
 
+/// PEC 2017 2.40.1.15(A), (B) (PDF p.109): a pole on each ungrounded conductor. Revision 3
+/// gives a breaker saved with fewer the circuit's count, once; enough poles stay as they are.
+#[test]
+fn gives_too_few_poles_one_on_each_ungrounded_conductor() {
+    let mut delta = legacy_nodes();
+    delta[0]["highest_unit_form"]["phase"] = json!("three_phase_delta");
+    delta[1]["panel_data"]["phase"] = json!("three_phase_delta");
+    delta[1]["pole"] = json!("2");
+    delta[1]["conductor_qty"] = json!(3);
+    delta[2]["pole"] = json!("1");
+    let migrated = migrate(delta);
+    // The delta panel is three-phase: 3; the lighting load is line to line: 2.
+    assert_eq!(migrated[1]["pole"], "3");
+    assert_eq!(migrated[1]["conductor_qty"], 3);
+    assert_eq!(migrated[2]["pole"], "2");
+
+    let mut single = legacy_nodes();
+    single[2]["pole"] = json!("1");
+    assert_eq!(migrate(single)[2]["pole"], "1");
+}
+
 #[test]
 fn flags_a_pre_pec_file_for_the_notice_then_marks_it_once() {
     let migrated = migrate_file(project(), legacy_nodes()).unwrap();

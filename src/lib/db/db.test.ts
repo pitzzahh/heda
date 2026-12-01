@@ -101,7 +101,7 @@ describe('db', () => {
 			phase: default_phases.ONE_PHASE
 		});
 		const root = getNode(single!.root_node_id)!;
-		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 2 });
+		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 3 });
 		expect(root.highest_unit_form?.wye_circuit_defaults).toBeUndefined();
 		// The engine completes a root with the defaults every inserted node gets.
 		expect(root).toMatchObject({
@@ -1037,7 +1037,7 @@ describe('incremental writes and reads', () => {
 			distribution_unit: 'Transformer',
 			phase: default_phases.ONE_PHASE,
 			pec_2017_sizing: true,
-			pec_2017_revision: 2,
+			pec_2017_revision: 3,
 			...source
 		});
 		expect(await updateShortCircuitSource(a.id, source)).toBeUndefined();

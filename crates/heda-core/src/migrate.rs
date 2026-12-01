@@ -7,8 +7,9 @@
 //! `pec_2017_revision`), so what the user changes afterwards survives reopening.
 
 use crate::defaults::{self, PEC_2017_REVISION};
-use crate::model::{load_types, phases};
+use crate::model::{load_types, phases, Node};
 use crate::num;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -135,7 +136,7 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 /// The PEC 2017 sizing revision a file was migrated to. 1: the sizing tables (breaker
 /// ratings, Ch. 10 conduit fill, heating at 125 %), once marked only by `pec_2017_sizing`.
 /// 2: conductors by 3.10.2.6(B) and 1.10.1.14(C), continuous loads, dwelling circuits
-/// and motor feeders.
+/// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15).
 fn revision_of(root: &Value) -> u32 {
     let form = &root["highest_unit_form"];
     match form["pec_2017_revision"].as_f64() {
@@ -201,6 +202,24 @@ fn dwelling_circuit(node: &mut Value) {
     }
 }
 
+/// Revision 3: a breaker saved with fewer poles than its circuit's ungrounded conductors
+/// gets one on each (PEC 2017 2.40.1.15(A), (B)), which edits now require.
+fn enough_poles(node: &mut Value, system_phase: Option<&str>) {
+    let Some(poles) = node["pole"]
+        .as_str()
+        .and_then(|pole| pole.parse::<u8>().ok())
+    else {
+        return;
+    };
+    let Ok(parsed) = Node::deserialize(&*node) else {
+        return;
+    };
+    let least = crate::phases::min_poles(&parsed, system_phase);
+    if poles < least {
+        node["pole"] = json!(least.to_string());
+    }
+}
+
 /// Once per revision: brings the file's nodes up to `PEC_2017_REVISION` and records it.
 fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
     let revision = revision_of(&nodes[root]);
@@ -219,9 +238,15 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         "pec_2017_revision",
         json!(PEC_2017_REVISION),
     );
+    let system_phase = nodes[root]["highest_unit_form"]["phase"]
+        .as_str()
+        .map(str::to_owned);
     for (index, node) in nodes.iter_mut().enumerate() {
         if index == root {
             continue;
+        }
+        if revision < 3 {
+            enough_poles(node, system_phase.as_deref());
         }
         if revision < 1 {
             let size = node["overrided_conduit_size"].as_f64();
