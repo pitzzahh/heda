@@ -1,8 +1,8 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 import { default_phases } from '#lib/constants.js';
 import { phaseLabels } from '#lib/utils/computations/index.js';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import { onePhaseMainOrWyeCols } from './one-phase-load-cols/index.js';
 import { PhaseDropdown, ThreePhaseCurrentFooterCell } from './(components)/index.js';
 

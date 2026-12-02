@@ -1,7 +1,7 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { createLeftMostBaseColumns, createRightMostBaseColumns } from '../base-columns.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import { ConductorSetsCell, InsulationsDropdown, ErrorCell } from '../(components)/index.js';
 
 export function onePhaseMainOrWyeCols(

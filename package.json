@@ -42,7 +42,7 @@
 		"@tailwindcss/vite": "^4.3.5",
 		"@tauri-apps/cli": "^2.13.0",
 		"@types/eslint": "^9.6.1",
-		"@types/node": "^22.20.7",
+		"@types/node": "^26.6.11",
 		"bits-ui": "^2.22.0",
 		"eslint": "^10.16.0",
 		"eslint-plugin-svelte": "^3.24.1",
@@ -60,7 +60,7 @@
 	},
 	"dependencies": {
 		"@formisch/svelte": "^1.2.0",
-		"@tanstack/table-core": "^8.21.3",
+		"@tanstack/svelte-table": "^9.3.2",
 		"@tanstack/virtual-core": "^3.19.16",
 		"@tauri-apps/api": "^2.13.0",
 		"@tauri-apps/plugin-dialog": "~2.9.0",

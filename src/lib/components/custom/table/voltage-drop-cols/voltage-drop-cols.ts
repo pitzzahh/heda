@@ -1,6 +1,6 @@
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';
-import type { ColumnDef } from '@tanstack/table-core';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import type { ColumnDef } from '#lib/types/table.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import VdCurrentCell from '../(components)/vd-current-cell.svelte';
 import { ActionsColumnDropdown } from '../(components)/index.js';
 import { dashIfNone } from '#lib/utils/format.js';
@@ -62,7 +62,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 			{
 				accessorKey: 'current',
 				cell: (info) => {
-					const current = info.getValue();
+					const current = info.getValue<number>();
 					const node = info.row.original;
 
 					return renderComponent(VdCurrentCell, {

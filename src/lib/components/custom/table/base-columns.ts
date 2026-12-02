@@ -1,5 +1,5 @@
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
-import type { ColumnDef } from '@tanstack/table-core';
+import { renderComponent } from '@tanstack/svelte-table';
+import type { ColumnDef } from '#lib/types/table.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 import {
 	PoleDropdown,

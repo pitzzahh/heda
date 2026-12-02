@@ -1,4 +1,4 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { describe, expect, test } from 'vitest';
 import { voltageDropColumns } from './voltage-drop-cols.js';
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';

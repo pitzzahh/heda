@@ -1,6 +1,6 @@
 import type { ShortCircuit } from '#lib/types/short-circuit.js';
-import type { ColumnDef } from '@tanstack/table-core';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import type { ColumnDef } from '#lib/types/table.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import { KaicCell, ScStatusCell } from '../(components)/index.js';
 
 /** Fault current in whole amperes; a dash when there is no source to compute it from. */

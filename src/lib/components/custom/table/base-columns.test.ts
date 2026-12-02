@@ -1,4 +1,4 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { describe, expect, test } from 'vitest';
 import { createLeftMostBaseColumns, createRightMostBaseColumns } from './base-columns.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';

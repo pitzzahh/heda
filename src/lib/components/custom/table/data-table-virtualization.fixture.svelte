@@ -1,11 +1,11 @@
 <script lang="ts" module>
-	import type { ColumnDef } from '@tanstack/table-core';
+	import type { ColumnDef } from '#lib/types/table.js';
 
 	type Row = { id: string; name: string; value: number };
 
 	const ROW_COUNT = 200;
 
-	const columns: ColumnDef<Row, string | number>[] = [
+	const columns: ColumnDef<Row>[] = [
 		{ accessorKey: 'name', header: 'Name' },
 		{ accessorKey: 'value', header: 'Value' }
 	];
