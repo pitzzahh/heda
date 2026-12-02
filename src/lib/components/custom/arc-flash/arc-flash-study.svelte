@@ -13,8 +13,6 @@
 
 	// A card with its form is about this tall before it is measured.
 	const CARD_ESTIMATE_SIZE = 240;
-	// The intro paragraph scrolls with the cards as item 0, so the window's offsets stay true.
-	const INTRO_KEY = 'intro';
 
 	const amps = (value: number | null) =>
 		value == null ? '-' : `${Math.round(value).toLocaleString()} A`;
@@ -30,24 +28,11 @@
 
 <script lang="ts">
 	import { getNode, getArcFlashAsync, getSnapshotRevision } from '#lib/db/queries/index.js';
-	import { VirtualWindow } from '#lib/hooks/virtual-window.svelte.js';
+	import VirtualCardList from '#lib/components/custom/virtual-card-list.svelte';
 	import ArcFlashForm from './arc-flash-form.svelte';
 
 	let rows = $state<ArcFlashRow[]>([]);
 	let loaded = $state(false);
-
-	const virtual = new VirtualWindow({
-		estimate_size: CARD_ESTIMATE_SIZE,
-		overscan: 4,
-		initial_render_count: 6,
-		get_item_key: (index) => (index === 0 ? INTRO_KEY : (rows[index - 1]?.id ?? index))
-	});
-
-	// Mounts the external virtualizer; returns its observer cleanup on teardown.
-	$effect(() => virtual.mount());
-
-	// Syncs the item count (intro + cards) into virtual-core's imperative lifecycle.
-	$effect(() => virtual.sync(rows.length + 1));
 
 	// The engine answers asynchronously; stale answers are dropped (external async, so an effect).
 	$effect(() => {
@@ -62,33 +47,30 @@
 	});
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col overflow-y-auto" {@attach virtual.attach_scroll_element}>
-	<div style:padding-top="{virtual.padding_start}px" style:padding-bottom="{virtual.padding_end}px">
-		{#each virtual.visible_items as item (item.key)}
-			<!-- Spacing is padding, not a flex gap, so the measured height includes it. -->
-			<div {@attach virtual.measure} data-index={item.index} class="pb-4">
-				{#if item.index === 0}
-					<p
-						class="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground"
-					>
-						PEC 2017 1.3.2.1(F)(6) asks for an arc-flash hazard analysis to determine the required
-						PPE (Appendix H) in other than dwelling units. heda uses the IEEE Std 1584-2002
-						empirical model its FPN No. 3 names: arc in a box, at each panel's bus, from the
-						short-circuit study. Read each protecting device's trip curve at the arcing current and
-						at 85 % of it, and enter the longer clearing time.
-					</p>
-				{:else if rows[item.index - 1]}
-					{@render card(rows[item.index - 1])}
-				{/if}
-			</div>
-		{/each}
+<VirtualCardList
+	items={rows}
+	key={(row) => row.id}
+	estimate_size={CARD_ESTIMATE_SIZE}
+	{intro}
+	{card}
+	empty={loaded ? empty : undefined}
+/>
+
+{#snippet intro()}
+	<p class="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+		PEC 2017 1.3.2.1(F)(6) asks for an arc-flash hazard analysis to determine the required PPE
+		(Appendix H) in other than dwelling units. heda uses the IEEE Std 1584-2002 empirical model its
+		FPN No. 3 names: arc in a box, at each panel's bus, from the short-circuit study. Read each
+		protecting device's trip curve at the arcing current and at 85 % of it, and enter the longer
+		clearing time.
+	</p>
+{/snippet}
+
+{#snippet empty()}
+	<div class="grid flex-1 place-items-center text-sm text-muted-foreground">
+		No panel to analyze.
 	</div>
-	{#if loaded && rows.length === 0}
-		<div class="grid flex-1 place-items-center text-sm text-muted-foreground">
-			No panel to analyze.
-		</div>
-	{/if}
-</div>
+{/snippet}
 
 {#snippet card(row: ArcFlashRow)}
 	{@const node = getNode(row.id)}
