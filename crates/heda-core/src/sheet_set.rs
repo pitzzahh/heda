@@ -7,6 +7,7 @@
 //! final sheet count), then written with krilla, which embeds a subset of Liberation
 //! Sans (SIL Open Font License, `fonts/`).
 
+use crate::arc_flash::{self, Equipment};
 use crate::coordination::{Device, Pair, Status};
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
@@ -90,6 +91,8 @@ pub struct SheetSetInputs<'a> {
     pub short_circuits: Vec<ShortCircuitRow>,
     /// The selective coordination pairs (`coordination::coordination`).
     pub coordination: Vec<Pair>,
+    /// The arc-flash hazard analysis (`arc_flash::arc_flash`); empty for dwelling units.
+    pub arc_flash: Vec<arc_flash::Row>,
     pub riser: RiserLayout,
     pub title_block: TitleBlock,
     pub project_name: String,
@@ -1027,6 +1030,124 @@ fn draw_coordination(w: &mut Writer, input: &SheetSetInputs) {
     );
 }
 
+/// PEC 2017 1.3.2.1(F)(6) arc-flash hazard analysis by IEEE Std 1584-2002 (its FPN No. 3),
+/// with the PPE of Appendix H, then the 1.10.1.17(B) label of service equipment rated
+/// 1200 A or more. No sheet without panels or for dwelling units (FPN No. 1).
+fn draw_arc_flash(w: &mut Writer, input: &SheetSetInputs) {
+    if input.arc_flash.is_empty() {
+        return;
+    }
+    let dash = || "—".to_string();
+    let rows: Vec<Row> = input
+        .arc_flash
+        .iter()
+        .map(|row| {
+            let class = match row.equipment {
+                Equipment::Panel => "Panelboard",
+                Equipment::Switchgear => "Switchboard",
+            };
+            let mut cells = vec![
+                row.name.clone(),
+                format!("{class}, {} mm gap", num(row.equipment.gap_mm())),
+                num(row.voltage),
+                amperes(row.bolted_fault_current),
+                amperes(row.arcing_current),
+                row.clearing_time.map_or_else(dash, num),
+                num(row.working_distance_mm),
+            ];
+            cells.extend(match row.status {
+                arc_flash::Status::Computed {
+                    incident_energy,
+                    boundary_mm,
+                    category,
+                } => {
+                    vec![
+                        format!("{:.2}", incident_energy),
+                        num(boundary_mm.round()),
+                        category.map_or_else(|| "Above 100 cal/cm²".into(), |c| c.to_string()),
+                        arc_flash::ppe(category),
+                    ]
+                }
+                other => vec![arc_flash_status_label(other).into(), dash(), dash(), dash()],
+            });
+            Row {
+                cells,
+                ..Row::default()
+            }
+        })
+        .collect();
+    w.start("ARC-FLASH HAZARD ANALYSIS");
+    w.heading("ARC-FLASH HAZARD ANALYSIS", true);
+    w.heading(
+        "PEC 2017 1.3.2.1(F)(6), by the IEEE Std 1584-2002 empirical model (FPN No. 3): arc in a box, three-phase, 400Y/230 V solidly grounded, 230 V delta ungrounded; energy at the working distance, boundary at 1.2 cal/cm² (5.0 J/cm²); PPE by Appendix H. Clearing times are the engineer's, read from each device's trip curve at the arcing current and at 85 % of it, the longer of the two.",
+        false,
+    );
+    table(
+        w,
+        "ARC-FLASH HAZARD ANALYSIS",
+        &[
+            header("EQUIPMENT", &[]),
+            header("CLASS", &[]),
+            header("VOLTAGE (V)", &[]),
+            header("FAULT CURRENT", &["Bolted (A)", "Arcing (A)"]),
+            header("CLEARING TIME (s)", &[]),
+            header("WORKING DISTANCE (mm)", &[]),
+            header("INCIDENT ENERGY (cal/cm²)", &[]),
+            header("ARC-FLASH BOUNDARY (mm)", &[]),
+            header("CATEGORY", &[]),
+            header("MINIMUM PPE RATING AND CLOTHING", &[]),
+        ],
+        &rows,
+    );
+    let labels: Vec<Row> = input
+        .arc_flash
+        .iter()
+        .filter(|row| row.service_label)
+        .map(|row| Row {
+            cells: vec![
+                row.name.clone(),
+                format!("{} V", num(row.voltage)),
+                amperes(row.service_fault_current),
+                row.clearing_time.map_or_else(dash, num),
+                "____________".into(),
+            ],
+            ..Row::default()
+        })
+        .collect();
+    if labels.is_empty() {
+        return;
+    }
+    w.heading(
+        "SERVICE EQUIPMENT LABEL, PEC 2017 1.10.1.17(B): service equipment rated 1200 A or more, permanent label per 1.10.1.21(B).",
+        false,
+    );
+    table(
+        w,
+        "SERVICE EQUIPMENT LABEL",
+        &[
+            header("SERVICE EQUIPMENT", &[]),
+            header("NOMINAL SYSTEM VOLTAGE", &[]),
+            header("AVAILABLE FAULT CURRENT (A)", &[]),
+            header("CLEARING TIME (s)", &[]),
+            header("DATE LABEL APPLIED", &[]),
+        ],
+        &labels,
+    );
+}
+
+fn arc_flash_status_label(status: arc_flash::Status) -> &'static str {
+    match status {
+        arc_flash::Status::Computed { .. } => "",
+        arc_flash::Status::ClearingTimeNotSet => "Clearing time not set",
+        arc_flash::Status::NoFaultCurrent => "No fault current: enter the source",
+        arc_flash::Status::SinglePhase => "Single-phase: outside IEEE 1584-2002 (three-phase)",
+        arc_flash::Status::Below240VUnder125Kva => {
+            "Below 240 V, under 125 kVA: not required by IEEE 1584-2002"
+        }
+        arc_flash::Status::OutsideRange => "Fault outside IEEE 1584-2002's 0.7-106 kA",
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Riser diagram
 
@@ -1757,6 +1878,7 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
     draw_voltage_drops(&mut w, &mut input);
     draw_short_circuits(&mut w, &mut input);
     draw_coordination(&mut w, &input);
+    draw_arc_flash(&mut w, &input);
 
     let count = w.sheets.len();
     let frames: Vec<Vec<Op>> = w

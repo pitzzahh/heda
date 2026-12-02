@@ -419,6 +419,12 @@ impl Session {
         crate::coordination::coordination(&self.graph, &mut self.load_rows, &faults)
     }
 
+    /// The arc-flash hazard analysis of every panel (`arc_flash`).
+    pub fn arc_flash(&mut self) -> Vec<crate::arc_flash::Row> {
+        let faults = self.short_circuits();
+        crate::arc_flash::arc_flash(&self.graph, &mut self.load_rows, &faults)
+    }
+
     /// The bill of materials of `id` and everything below it (`bom`).
     pub fn bill_of_materials(&mut self, id: &str) -> Result<crate::bom::Bom, String> {
         crate::bom::bill_of_materials(&self.graph, &self.docs, &mut self.load_rows, id)
@@ -485,6 +491,12 @@ impl Session {
         let riser = self.riser(&root_id).unwrap_or_default();
         let voltage_drops = self.voltage_drops();
         let coordination = self.coordination();
+        // 1.3.2.1(F)(6) FPN No. 1: not required for dwelling units.
+        let arc_flash = if crate::arc_flash::dwelling_only(&self.graph) {
+            Vec::new()
+        } else {
+            self.arc_flash()
+        };
         let mut short_circuits = self.short_circuits();
         // Without a utility and transformer there is nothing to compute; no sheet of dashes.
         if short_circuits
@@ -545,6 +557,7 @@ impl Session {
             voltage_drops,
             short_circuits,
             coordination,
+            arc_flash,
             riser,
             title_block,
             project_name,

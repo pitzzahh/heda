@@ -99,6 +99,14 @@ pub struct Node {
     /// on, e.g. a manufacturer's selectivity table.
     #[serde(default)]
     pub coordination_reference: Option<String>,
+    /// A panel's IEEE 1584-2002 equipment class for the arc-flash analysis (PEC 2017
+    /// 1.3.2.1(F)(6)): `switchgear`, else MCCs and panels (`arc_flash::Equipment`).
+    #[serde(default)]
+    pub arc_flash_equipment: Option<String>,
+    /// The clearing time, s, of the device protecting a panel, which the engineer reads from
+    /// the manufacturer's trip curve at the arcing current (PEC 2017 1.3.2.1(F)(6)).
+    #[serde(default, deserialize_with = "number")]
+    pub arc_flash_clearing_time: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

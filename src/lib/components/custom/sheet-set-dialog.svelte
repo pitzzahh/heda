@@ -98,10 +98,10 @@
 		<Dialog.Header>
 			<Dialog.Title>Sheet set (PDF)</Dialog.Title>
 			<Dialog.Description>
-				Legend and general notes, riser diagram, schedules of loads, voltage drop, short circuit and
-				protection coordination sheets, each with the PEC 2017 1.3.2.2 title block. Not drawn: floor
-				plans (1.3.2.1(A), (D)), the arc-flash analysis ((F)(6)), and the general notes heda has no
-				data for (fire alarm, special equipment, clearances); add them to the set. Saved with the
+				Legend and general notes, riser diagram, schedules of loads, voltage drop, short circuit,
+				protection coordination and arc-flash hazard analysis sheets, each with the PEC 2017 1.3.2.2
+				title block. Not drawn: floor plans (1.3.2.1(A), (D)) and the general notes heda has no data
+				for (fire alarm, special equipment, clearances); add them to the set. Saved with the
 				project; sign and seal the printed sheets.
 			</Dialog.Description>
 		</Dialog.Header>

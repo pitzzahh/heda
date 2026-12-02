@@ -71,7 +71,9 @@ fn every_sheet_carries_the_1_3_2_2_title_block() {
             "RISER DIAGRAM",
             "SCHEDULE OF LOADS",
             "VOLTAGE DROP CALCULATION",
-            "SHORT CIRCUIT CALCULATION"
+            "SHORT CIRCUIT CALCULATION",
+            // Its panels are single-phase, which the sheet says IEEE 1584-2002 leaves out.
+            "ARC-FLASH HAZARD ANALYSIS"
         ]
     );
     let count = sheets.len();

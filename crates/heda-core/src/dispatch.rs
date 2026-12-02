@@ -32,6 +32,7 @@ pub fn dispatch(session: &mut Session, command: &str, args: Value) -> Result<Val
             to_json(session.riser(&node_id))
         }
         "coordination" => to_json(session.coordination()),
+        "arc_flash" => to_json(session.arc_flash()),
         "bill_of_materials" => {
             let NodeId { node_id } = parse(args)?;
             to_json(session.bill_of_materials(&node_id)?)

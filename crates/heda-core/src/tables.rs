@@ -276,6 +276,34 @@ pub const CONDUCTOR_RESISTANCE_REACTANCE: [(f64, ResistanceReactance); 21] = [
     (500.0, rx(0.037, 0.046, 0.015, 0.019, 0.018)),
 ];
 
+/// PEC 2017 Appendix H (PDF p. 1107 (printed 1081)), arc-flash hazard risk categories and
+/// PPE ratings, as `(category, upper bound of the incident energy in cal/cm², minimum PPE
+/// rating in cal/cm², clothing required)`. Each range is open below and closed above
+/// (1.2 < E ≤ 4), category 0 being 0 ≤ E ≤ 1.2; the table ends at 100 cal/cm².
+pub const ARC_FLASH_PPE_CATEGORIES: [(u8, f64, Option<f64>, &str); 6] = [
+    (0, 1.2, None, "4.5 - 14.0 oz/yd² untreated cotton"),
+    (1, 4.0, Some(4.0), "Flame retardant (FR) shirt and pants"),
+    (2, 8.0, Some(8.0), "Cotton underclothing plus FR shirt and pants"),
+    (
+        3,
+        25.0,
+        Some(25.0),
+        "Cotton underclothing plus FR shirt, pants, overalls or equivalent",
+    ),
+    (
+        4,
+        40.0,
+        Some(40.0),
+        "Cotton underclothing plus FR shirt, pants, plus double layer switching coat and pants or equivalent",
+    ),
+    (
+        5,
+        100.0,
+        Some(100.0),
+        "Cotton underclothing plus FR shirt, pants, plus multi-layer switching suit or equivalent",
+    ),
+];
+
 /// PEC 2017 2.40.7.4(C): only breakers rated other than 5 000 A must show their
 /// interrupting rating, so a breaker with none entered is taken as 5 kA.
 pub const UNMARKED_BREAKER_INTERRUPTING_RATING_KA: f64 = 5.0;
