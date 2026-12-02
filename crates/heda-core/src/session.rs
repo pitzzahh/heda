@@ -6,11 +6,12 @@
 //! so a write recomputes the written nodes, their ancestors (old and new parents)
 //! and their direct children, plus the service disconnect, the first panel on the
 //! supply, before and after the write (its 2.30.6.10 minimum rating depends on every
-//! circuit on the supply); everything else stays cached. Each write answers with the
+//! circuit on the supply), and a small dwelling's single circuit (2.10.1.11(C)(5));
+//! everything else stays cached. Each write answers with the
 //! rows it recomputed.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, single_dwelling_circuit, LoadRow};
 use crate::model::Node;
 use crate::riser::{layout_riser, riser_tree, RiserLayout};
 use crate::sheet_set::{self, SheetSetInputs};
@@ -86,11 +87,12 @@ pub struct Computed {
     pub rows: HashMap<String, LoadRow>,
 }
 
-/// The whole session, for a webview that reloads while the app keeps running.
+/// The whole session, for a webview that reloads while the app keeps running. It
+/// borrows the documents: the answer is serialized once, with no copy in between.
 #[derive(Debug, Serialize)]
-pub struct Snapshot {
-    pub project: Value,
-    pub nodes: Vec<Value>,
+pub struct Snapshot<'a> {
+    pub project: &'a Value,
+    pub nodes: Vec<&'a Value>,
     #[serde(flatten)]
     pub computed: Computed,
     pub history: HistoryDepth,
@@ -99,16 +101,20 @@ pub struct Snapshot {
 /// A file opened as the session (`open_file`): its documents as migrated, and
 /// whether they predate the current PEC 2017 revision.
 #[derive(Debug, Serialize)]
-pub struct OpenedFile {
+pub struct OpenedFile<'a> {
     #[serde(flatten)]
-    pub snapshot: Snapshot,
+    pub snapshot: Snapshot<'a>,
     pub pec_2017_migrated: bool,
 }
 
 impl Session {
     /// Opens a file's project and nodes as the session, migrated to the current
     /// format first (`migrate::migrate_file`). A rejected file leaves the session empty.
-    pub fn open_file(&mut self, project: Value, nodes: Vec<Value>) -> Result<OpenedFile, String> {
+    pub fn open_file(
+        &mut self,
+        project: Value,
+        nodes: Vec<Value>,
+    ) -> Result<OpenedFile<'_>, String> {
         let opened = crate::migrate::migrate_file(project, nodes).and_then(|migrated| {
             let computed = self.open(migrated.project, migrated.nodes)?;
             Ok((computed, migrated.pec_2017_migrated))
@@ -116,7 +122,7 @@ impl Session {
         let (computed, pec_2017_migrated) = opened.inspect_err(|_| *self = Session::default())?;
         Ok(OpenedFile {
             snapshot: Snapshot {
-                project: self.project.clone(),
+                project: &self.project,
                 nodes: self.nodes_in_order(),
                 computed,
                 history: HistoryDepth::default(),
@@ -146,6 +152,11 @@ impl Session {
     /// Inserts or replaces nodes.
     pub fn put(&mut self, nodes: Vec<Value>) -> Result<Computed, String> {
         let parsed = parse_nodes(&nodes)?;
+        Ok(self.put_parsed(nodes, parsed))
+    }
+
+    /// `put` for documents already parsed into `parsed` (same order).
+    fn put_parsed(&mut self, nodes: Vec<Value>, parsed: Vec<Node>) -> Computed {
         let ids: Vec<String> = parsed.iter().map(|node| node.id.clone()).collect();
         // The old chain (a move leaves its old parents stale) and service disconnect, then
         // the new ones.
@@ -166,7 +177,7 @@ impl Session {
             .collect();
         touched.extend(children);
         touched.extend(self.service_panels());
-        Ok(self.recompute(touched))
+        self.recompute(touched)
     }
 
     pub fn remove(&mut self, ids: &[String]) -> Computed {
@@ -183,21 +194,22 @@ impl Session {
         self.recompute(touched)
     }
 
-    pub fn snapshot(&mut self) -> Snapshot {
+    pub fn snapshot(&mut self) -> Snapshot<'_> {
+        let computed = self.compute_all();
         Snapshot {
-            project: self.project.clone(),
+            project: &self.project,
             nodes: self.nodes_in_order(),
-            computed: self.compute_all(),
+            computed,
             history: self.history_depth(),
         }
     }
 
     /// Every stored node, in the graph's order.
-    fn nodes_in_order(&self) -> Vec<Value> {
+    fn nodes_in_order(&self) -> Vec<&Value> {
         self.graph
             .ids_in_order()
             .into_iter()
-            .filter_map(|id| self.docs.get(id).cloned())
+            .filter_map(|id| self.docs.get(id))
             .collect()
     }
 
@@ -230,11 +242,15 @@ impl Session {
                 ..Edited::default()
             });
         }
-        let before = after
+        let before: Vec<(String, Option<Value>)> = after
             .iter()
             .map(|(id, _)| (id.clone(), self.docs.get(id).cloned()))
             .collect();
         let mut edited = self.store(after.clone())?;
+        if let Some(error) = frame_error(&before, &after, &edited.computed) {
+            self.store(before)?;
+            return Err(error);
+        }
         self.history.undo.push(Change { before, after });
         if self.history.undo.len() > MAX_HISTORY {
             self.history.undo.remove(0);
@@ -306,9 +322,11 @@ impl Session {
             }
         }
         // Checked before anything is written, so a bad document leaves the session as it was.
-        parse_nodes(&nodes)?;
+        let parsed = parse_nodes(&nodes)?;
         let mut computed = self.remove(&removed);
-        computed.rows.extend(self.put(nodes.clone())?.rows);
+        computed
+            .rows
+            .extend(self.put_parsed(nodes.clone(), parsed).rows);
         for id in &removed {
             computed.rows.remove(id);
         }
@@ -331,15 +349,20 @@ impl Session {
     /// (PEC 2017 2.30.6.10) depends on every circuit on the supply, under its siblings
     /// too, and the combined rating of 2.30.6.11 on its siblings'.
     fn service_panels(&self) -> Vec<String> {
-        self.graph
-            .root()
-            .and_then(|root| {
-                self.graph
-                    .children(&root.id)
-                    .find(|child| child.panel_data.is_some())
-            })
-            .map(|panel| vec![panel.id.clone()])
-            .unwrap_or_default()
+        let service = self.graph.root().and_then(|root| {
+            self.graph
+                .children(&root.id)
+                .find(|child| child.panel_data.is_some())
+        });
+        // The 2.10.1.11(C)(5) circuit is sized by how many circuits the project has.
+        let single = single_dwelling_circuit(&self.graph)
+            .map(|node| self.graph.ancestors_and_self(&node.id))
+            .unwrap_or_default();
+        service
+            .map(|panel| panel.id.clone())
+            .into_iter()
+            .chain(single)
+            .collect()
     }
 
     pub fn graph(&self) -> &Graph {
@@ -371,11 +394,22 @@ impl Session {
 
     /// The riser diagram from `id` down; from the project root it starts at the service.
     pub fn riser(&mut self, id: &str) -> Option<RiserLayout> {
+        let is_root = self.graph.get(id)?.node_type == "root";
+        // The service bus: what every circuit on the root sees at its line terminals.
+        let service_fault = if is_root {
+            let faults = self.short_circuits();
+            faults
+                .iter()
+                .filter(|f| self.graph.get(&f.id).and_then(|n| n.parent_id.as_deref()) == Some(id))
+                .filter_map(|f| f.supply_fault_current)
+                .reduce(f64::max)
+        } else {
+            None
+        };
         let tree = riser_tree(&self.graph, &self.docs, &mut self.load_rows, id)?;
         let node = tree.circuit.node;
-        let source =
-            (node.node_type == "root").then(|| node.highest_unit_form.clone().unwrap_or_default());
-        Some(layout_riser(&tree, source.as_ref()))
+        let source = is_root.then(|| node.highest_unit_form.clone().unwrap_or_default());
+        Some(layout_riser(&tree, source.as_ref(), service_fault))
     }
 
     /// The overcurrent device pairs the PEC requires to be selectively coordinated
@@ -383,6 +417,12 @@ impl Session {
     pub fn coordination(&mut self) -> Vec<crate::coordination::Pair> {
         let faults = self.short_circuits();
         crate::coordination::coordination(&self.graph, &mut self.load_rows, &faults)
+    }
+
+    /// The arc-flash hazard analysis of every panel (`arc_flash`).
+    pub fn arc_flash(&mut self) -> Vec<crate::arc_flash::Row> {
+        let faults = self.short_circuits();
+        crate::arc_flash::arc_flash(&self.graph, &mut self.load_rows, &faults)
     }
 
     /// The bill of materials of `id` and everything below it (`bom`).
@@ -450,6 +490,13 @@ impl Session {
         let root_id = self.graph.root().ok_or("no project is open")?.id.clone();
         let riser = self.riser(&root_id).unwrap_or_default();
         let voltage_drops = self.voltage_drops();
+        let coordination = self.coordination();
+        // 1.3.2.1(F)(6) FPN No. 1: not required for dwelling units.
+        let arc_flash = if crate::arc_flash::dwelling_only(&self.graph) {
+            Vec::new()
+        } else {
+            self.arc_flash()
+        };
         let mut short_circuits = self.short_circuits();
         // Without a utility and transformer there is nothing to compute; no sheet of dashes.
         if short_circuits
@@ -473,6 +520,22 @@ impl Session {
             if !small_dwelling {
                 return Err("A3 sheets are only for a dwelling unit of at most 50 m² (PEC 2017 1.3.1.1(C)); mark the project as one in Settings, or pick a larger sheet.".into());
             }
+            // A load with no rating counts as 0 VA, so the 3680 VA cap can't be checked.
+            let loads: Vec<&Node> = self
+                .graph
+                .preorder(self.graph.root().ok_or("no project is open")?)
+                .into_iter()
+                .filter(|node| node.load_data.is_some())
+                .collect();
+            if let Some(load) = loads
+                .into_iter()
+                .find(|load| load_row(&self.graph, load, &mut self.load_rows).va <= 0.0)
+            {
+                return Err(format!(
+                    "A3 sheets need every load rated to check the 3680 VA of PEC 2017 1.3.1.1(C); give \"{}\" its rating, or pick a larger sheet.",
+                    load.load_data.as_ref().and_then(|data| data.load_description.as_deref()).unwrap_or_default()
+                ));
+            }
             // As the app totals it: the rows under the root, a NaN row counting as 0.
             let total_va: f64 = self
                 .graph
@@ -493,6 +556,8 @@ impl Session {
             rows: &mut self.load_rows,
             voltage_drops,
             short_circuits,
+            coordination,
+            arc_flash,
             riser,
             title_block,
             project_name,
@@ -540,6 +605,30 @@ fn parse_nodes(docs: &[Value]) -> Result<Vec<Node>, String> {
     docs.iter()
         .map(|doc| Node::deserialize(doc).map_err(|error| format!("invalid node: {error}")))
         .collect()
+}
+
+/// Why an edit that changes a circuit's AT or AF override leaves an overridden frame
+/// below its trip rating, else `None`. The frame is manufacturer data (no PEC clause);
+/// a frame smaller than the trip it carries cannot exist.
+fn frame_error(
+    before: &[(String, Option<Value>)],
+    after: &[(String, Option<Value>)],
+    computed: &Computed,
+) -> Option<String> {
+    let field = |doc: &Option<Value>, name: &str| doc.as_ref().map(|doc| doc[name].clone());
+    before.iter().zip(after).find_map(|((id, old), (_, new))| {
+        let changed = ["overrided_at", "overrided_ampere_frames"]
+            .iter()
+            .any(|name| field(old, name) != field(new, name));
+        let row = computed.rows.get(id)?;
+        let overridden = new.as_ref()?["overrided_ampere_frames"].is_number();
+        (changed && overridden && row.ampere_frames < row.at).then(|| {
+            format!(
+                "The ampere frame ({} AF) cannot be smaller than the trip rating ({} AT).",
+                row.ampere_frames, row.at
+            )
+        })
+    })
 }
 
 fn id_of(doc: &Value) -> String {
@@ -626,7 +715,7 @@ mod tests {
             .map(|n| n["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["root", "a", "b", "x"]);
-        assert_eq!(snapshot.nodes[3], x);
+        assert_eq!(snapshot.nodes[3], &x);
     }
 
     #[test]

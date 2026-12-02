@@ -31,12 +31,16 @@
 		}
 	};
 
+	// A card with its pairs and form is about this tall before it is measured.
+	const CARD_ESTIMATE_SIZE = 220;
+
 	const amps = (value: number | null) =>
 		value == null ? '-' : `${Math.round(value).toLocaleString()} A`;
 </script>
 
 <script lang="ts">
 	import { getNode, getCoordinationAsync, getSnapshotRevision } from '#lib/db/queries/index.js';
+	import VirtualCardList from '#lib/components/custom/virtual-card-list.svelte';
 	import ReferenceForm from './reference-form.svelte';
 
 	let pairs = $state<CoordinationPair[]>([]);
@@ -56,45 +60,59 @@
 	});
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+<VirtualCardList
+	items={groups}
+	key={(group) => group.downstream.id}
+	estimate_size={CARD_ESTIMATE_SIZE}
+	{intro}
+	{card}
+	empty={loaded ? empty : undefined}
+/>
+
+{#snippet intro()}
 	<p class="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
 		PEC 2017 requires the overcurrent devices of emergency (7.0.6.3), legally required standby
 		(7.1.4.3), critical operations power (7.8.4.5) and critical operations data (6.45.1.27) systems
-		to be selectively coordinated with all supply-side devices, selected and documented by a
-		licensed professional electrical engineer. Mark those panels by their System; read each pair in
-		the manufacturer's selectivity table at the available fault current, and record what you used.
+		to be selectively coordinated with all supply-side devices, and a device common to an emergency
+		system and other loads with the next downstream device of those loads (7.0.2.1(B)(5)(b)(ii));
+		7.0.6.3, 7.1.4.3 and 7.8.4.5 have it selected and documented by a licensed professional
+		electrical engineer or other qualified persons engaged primarily in the design, installation, or
+		maintenance of electrical systems. Mark those panels by their System; read each pair in the
+		manufacturer's selectivity table at the available fault current, and record what you used.
 	</p>
-	{#if loaded && groups.length === 0}
-		<div class="grid flex-1 place-items-center text-sm text-muted-foreground">
-			No panel is marked as one of these systems.
+{/snippet}
+
+{#snippet empty()}
+	<div class="grid flex-1 place-items-center text-sm text-muted-foreground">
+		No panel is marked as one of these systems.
+	</div>
+{/snippet}
+
+{#snippet card(group: Group)}
+	{@const stored = getNode(group.downstream.id)?.coordination_reference}
+	<section class="grid gap-3 rounded-2xl border border-border bg-card px-5 py-4">
+		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<h3 class="font-semibold">
+				{group.downstream.name}
+				<span class="font-normal text-muted-foreground"
+					>· {group.downstream.at} AT / {group.downstream.af} AF</span
+				>
+			</h3>
+			<span class="text-xs text-muted-foreground">
+				PEC {group.section} · available fault {amps(group.pairs[0].available_fault_current)}
+			</span>
 		</div>
-	{/if}
-	{#each groups as group (group.downstream.id)}
-		{@const stored = getNode(group.downstream.id)?.coordination_reference}
-		<section class="grid gap-3 rounded-2xl border border-border bg-card px-5 py-4">
-			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				<h3 class="font-semibold">
-					{group.downstream.name}
-					<span class="font-normal text-muted-foreground"
-						>· {group.downstream.at} AT / {group.downstream.af} AF</span
-					>
-				</h3>
-				<span class="text-xs text-muted-foreground">
-					PEC {group.section} · available fault {amps(group.pairs[0].available_fault_current)}
-				</span>
-			</div>
-			<ul class="grid gap-1 text-sm">
-				{#each group.pairs as pair (pair.upstream.id)}
-					<li class="flex flex-wrap justify-between gap-x-3">
-						<span>with {pair.upstream.name} ({pair.upstream.at} AT / {pair.upstream.af} AF)</span>
-						<span class={STATUS[pair.status.kind].tone}>{STATUS[pair.status.kind].label}</span>
-					</li>
-				{/each}
-			</ul>
-			<!-- Remount on undo/redo too, so the input never shows a reference that was undone. -->
-			{#key stored}
-				<ReferenceForm node_id={group.downstream.id} reference={stored} />
-			{/key}
-		</section>
-	{/each}
-</div>
+		<ul class="grid gap-1 text-sm">
+			{#each group.pairs as pair (pair.upstream.id)}
+				<li class="flex flex-wrap justify-between gap-x-3">
+					<span>with {pair.upstream.name} ({pair.upstream.at} AT / {pair.upstream.af} AF)</span>
+					<span class={STATUS[pair.status.kind].tone}>{STATUS[pair.status.kind].label}</span>
+				</li>
+			{/each}
+		</ul>
+		<!-- Remount on undo/redo too, so the input never shows a reference that was undone. -->
+		{#key stored}
+			<ReferenceForm node_id={group.downstream.id} reference={stored} />
+		{/key}
+	</section>
+{/snippet}

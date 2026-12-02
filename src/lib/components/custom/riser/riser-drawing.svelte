@@ -14,7 +14,15 @@
 </script>
 
 <script lang="ts">
-	import { BREAKER_HEIGHT, LINE, TRANSFORMER_HEIGHT, boxPath, wirePath } from './layout.js';
+	import {
+		BREAKER_HEIGHT,
+		LINE,
+		SYMBOL_HEIGHT,
+		SYMBOL_WIDTH,
+		TRANSFORMER_HEIGHT,
+		boxPath,
+		wirePath
+	} from './layout.js';
 
 	let { layout, items, detail, transform, class: className }: Props = $props();
 
@@ -51,6 +59,30 @@
 			<path d="M-15 24 a5 5 0 0 0 10 0 a5 5 0 0 0 10 0 a5 5 0 0 0 10 0" fill="none" />
 			<line x1="0" y1="29" x2="0" y2={TRANSFORMER_HEIGHT} />
 		</symbol>
+		<!-- Appendix A 1.14 main distribution, 1.15 power, 1.16 lighting panelboard. -->
+		<symbol id="riser-mdp" overflow="visible">
+			<rect width={SYMBOL_WIDTH} height={SYMBOL_HEIGHT} stroke-width="1" class="fill-card" />
+			<text
+				x={SYMBOL_WIDTH / 2}
+				y="8.5"
+				text-anchor="middle"
+				font-size="7"
+				font-weight="700"
+				fill="currentColor"
+				stroke="none">MDP</text
+			>
+		</symbol>
+		<symbol id="riser-pp" overflow="visible">
+			<rect width={SYMBOL_WIDTH} height={SYMBOL_HEIGHT} stroke-width="1" class="fill-card" />
+			<path
+				d="M0 {SYMBOL_HEIGHT} L{SYMBOL_WIDTH} 0 L{SYMBOL_WIDTH} {SYMBOL_HEIGHT} Z"
+				fill="currentColor"
+				stroke="none"
+			/>
+		</symbol>
+		<symbol id="riser-lp" overflow="visible">
+			<rect width={SYMBOL_WIDTH} height={SYMBOL_HEIGHT} stroke-width="1" fill="currentColor" />
+		</symbol>
 	</defs>
 	<g data-viewport {transform} stroke="currentColor" stroke-width="1.5">
 		<path d={wires} fill="none" vector-effect={stroke_effect} />
@@ -67,10 +99,13 @@
 				{/each}
 			{/each}
 			{#each items.boxes as box (box.id)}
-				<!-- Appendix A 1.14: a panelboard is a plain rectangle. -->
+				<!-- The box holds the panelboard's data; its Appendix A symbol leads the title. -->
 				<rect x={box.x} y={box.y} width={box.width} height={box.height} rx="2" class="fill-card" />
+				{#if box.symbol}
+					<use href="#riser-{box.symbol.toLowerCase()}" x={box.x + 12} y={box.y + 14} />
+				{/if}
 				<text
-					x={box.x + 12}
+					x={box.x + 12 + (box.symbol ? SYMBOL_WIDTH + 6 : 0)}
 					y={box.y + 12 + LINE - 4}
 					font-weight="700"
 					fill="currentColor"

@@ -66,13 +66,14 @@ export const DEFAULT_TERMINAL_TEMPERATURES = [
 
 export const DEFAULT_LOADS = [
 	{
-		description: 'Lighting Outlet (50W)',
+		// PEC 2017 2.20.2.5(D): a luminaire's maximum VA rating, not its lamp watts.
+		description: 'Lighting Outlet (50 VA)',
 		varies: '50',
 		continuous: true,
 		type: default_load_types.LIGHTING_LOAD
 	},
 	{
-		description: 'Lighting Outlet (100W)',
+		description: 'Lighting Outlet (100 VA)',
 		varies: '100',
 		continuous: true,
 		type: default_load_types.LIGHTING_LOAD
@@ -112,6 +113,15 @@ export const DEFAULT_LOADS = [
 		dwelling_circuit: 'garage'
 	},
 	{
+		description: 'Clothes Dryer (5000 VA)',
+		// PEC 2017 2.20.3.15: a household dryer is "either 5000 watts (volt-amperes) or the
+		// nameplate rating, whichever is larger"; on its own 30 A circuit as in App. D Ex. D5.
+		// shortcut: a custom dryer under 5000 VA is not caught (heda has no dryer load type).
+		varies: '5000',
+		continuous: true,
+		type: default_load_types.CONVENIENCE_OUTLET
+	},
+	{
 		description: 'Convenience Outlet (Simplex)',
 		varies: '180',
 		continuous: true,
@@ -145,13 +155,15 @@ export const DEFAULT_LOADS = [
 		description: 'Dwelling Unit',
 		varies: '24',
 		continuous: true,
-		type: default_load_types.GENERAL_LIGHTING
+		type: default_load_types.GENERAL_LIGHTING,
+		occupancy: 'dwelling'
 	},
 	{
 		description: 'Office Buildings',
 		varies: '28',
 		continuous: true,
-		type: default_load_types.GENERAL_LIGHTING
+		type: default_load_types.GENERAL_LIGHTING,
+		occupancy: 'offices'
 	}
 ] as Readonly<DefaultLoad[]>;
 
@@ -181,8 +193,8 @@ export const DEFAULT_PHASES = [
 ] as const;
 
 export const load_type_to_varies_label = {
-	[default_load_types.LIGHTING_LOAD]: 'Unit Wattage',
-	[default_load_types.CONVENIENCE_OUTLET]: 'Unit Wattage',
+	[default_load_types.LIGHTING_LOAD]: 'Unit VA',
+	[default_load_types.CONVENIENCE_OUTLET]: 'Unit VA',
 	[default_load_types.GENERAL_LIGHTING]: 'Unit Load',
 	[default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER]: 'Horsepower Rating',
 	[default_load_types.ONE_P_MOTOR__RATED_CURRENT]: 'Current Rating',
@@ -207,7 +219,8 @@ export const FIELD_VALIDATION = {
 		LOWERCASE: (value: string) => /[a-z]/.test(value),
 		UPPERCASE: (value: string) => /[A-Z]/.test(value),
 		NUMBER: (value: string) => value && /.*[0-9].*/.test(value),
-		ALL_NUMBER: (value: string) => /^[0-9]+$/.test(value)
+		// A positive decimal, as a nameplate rating reads (PEC 2017 2.20.2.5(A)).
+		ALL_NUMBER: (value: string) => /^[0-9]+(\.[0-9]+)?$/.test(value) && Number(value) > 0
 	},
 	MSG: {
 		MIN_LEN: 'Must be at least 8 characters long.',
@@ -218,8 +231,6 @@ export const FIELD_VALIDATION = {
 		MATCH: 'Must match.'
 	}
 };
-
-export const AMBIENT_TEMPERATURES = Array.from({ length: 70 }, (_, index) => index + 1);
 
 /**
  * Drawing sheet sizes of PEC 2017 1.3.1.1, landscape, in mm: (A) the three standard
@@ -249,12 +260,12 @@ export const COORDINATION_SYSTEMS = [
 
 /**
  * Where a solar PV array is, for its PEC 2017 6.90.2.1 dc limit: 600 V on or in one- and
- * two-family dwellings, 1000 V on other buildings, 1500 V for listed equipment away from
- * buildings. The two dwellings also take 7.5.1.12(B)(2)(c)(4).
+ * two-family dwellings, 1000 V on other buildings; away from buildings, listed equipment up
+ * to 1500 V is exempt from Parts 4.90.2 and 4.90.3, and over it Article 4.90 applies. The two dwellings also take 7.5.1.12(B)(2)(c)(4).
  */
 export const PV_BUILDINGS = [
 	{ value: 'one_two_family', label: 'One- or two-family dwelling (600 V)' },
 	{ value: 'multifamily', label: 'Multifamily dwelling (1000 V)' },
 	{ value: 'other', label: 'Other building (1000 V)' },
-	{ value: 'none', label: 'Not on a building (1500 V)' }
+	{ value: 'none', label: 'Not on a building (Art. 4.90 over 1500 V)' }
 ] as const;

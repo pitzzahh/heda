@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { ARC_FLASH_EQUIPMENT_FIELD } from './arc-flash.js';
 import {
 	TRANSFORMER_KVA_FIELD,
 	TRANSFORMER_Z_PERCENT_FIELD,
@@ -47,11 +48,17 @@ export const NODE_DOC_SCHEMA = v.object({
 	is_at_used_as_currents_value: v.optional(v.boolean()),
 	/** The engineer's documented selective coordination of this device (PEC 2017 7.0.6.3). */
 	coordination_reference: v.optional(v.string()),
+	/** A panel's IEEE 1584-2002 equipment class for the arc-flash analysis; absent means a panel. */
+	arc_flash_equipment: v.optional(ARC_FLASH_EQUIPMENT_FIELD),
+	/** Clearing time, s, of the device protecting a panel, from its trip curve (PEC 2017 1.3.2.1(F)(6)). */
+	arc_flash_clearing_time: v.optional(v.number()),
 	panel_data: v.optional(
 		v.object({
 			name: v.string(),
 			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
+			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
+			near_roof: v.optional(v.boolean()),
 			phase: v.string(),
 			system: v.optional(v.nullable(v.string()))
 		})
@@ -61,6 +68,8 @@ export const NODE_DOC_SCHEMA = v.object({
 			load_description: v.string(),
 			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
+			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
+			near_roof: v.optional(v.boolean()),
 			quantity: v.number(),
 			varies: v.string(),
 			continuous: v.boolean(),
@@ -70,7 +79,13 @@ export const NODE_DOC_SCHEMA = v.object({
 			dwelling_circuit: v.optional(v.string()),
 			/** A motor's nameplate current and marking, for its overload relay (PEC 2017 4.30.3.2(A)(1)). */
 			nameplate_current: v.optional(v.number()),
-			nameplate_marked: v.optional(v.boolean())
+			nameplate_marked: v.optional(v.boolean()),
+			/** A motor's horsepower as picked (PEC 2017 1.3.2.1(E)(1)(c)); `varies` holds its full-load current. */
+			horsepower: v.optional(v.string()),
+			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
+			motor_type: v.optional(v.string()),
+			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
+			occupancy: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(

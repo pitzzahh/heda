@@ -6,7 +6,8 @@
 //! prints it, so both show the same diagram.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, LoadRow, Motor};
+use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
 use crate::phases::{supply_of, Supply};
@@ -32,6 +33,9 @@ const LABEL_OVERHANG: f64 = 100.0;
 /// The circuit breaker symbol (Appendix A 1.11) breaks the feeder this far below the bus.
 const BREAKER_AT: f64 = 8.0;
 pub const BREAKER_HEIGHT: f64 = 22.0;
+/// The Appendix A 1.14-1.16 panelboard symbol, drawn before a box's title.
+pub const SYMBOL_WIDTH: f64 = 24.0;
+pub const SYMBOL_HEIGHT: f64 = 11.0;
 /// Where the cross-lines counting the wires (Appendix A 1.37) sit on a feeder.
 const TICKS_AT: f64 = 48.0;
 /// Room above the service for the transformer (Appendix A 3.1).
@@ -50,6 +54,10 @@ pub struct RiserBox {
     pub height: f64,
     pub title: String,
     pub lines: Vec<String>,
+    /// Its PEC 2017 Appendix A symbol: 1.14 "MDP", 1.15 "PP" or 1.16 "LP" (`panel_symbol`);
+    /// none for the supply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -117,6 +125,10 @@ pub struct RiserTree<'a> {
     /// Equivalent area (mm², sets × size) of one ungrounded conductor of each branch
     /// circuit, summed per line A, B, C; `None` when one has no listed size.
     pub branch_area: Option<[f64; 3]>,
+    /// The branch circuits' motor with the highest full-load current.
+    pub branch_motor: Option<Motor>,
+    /// Its Appendix A symbol (`RiserBox::symbol`).
+    pub symbol: Option<&'static str>,
 }
 
 /// The tree under `id` from the computed rows.
@@ -136,6 +148,8 @@ pub fn riser_tree<'a>(
     let mut branch_ats = Vec::new();
     let mut branch_va = 0.0;
     let mut branch_area = Some([0.0; 3]);
+    let mut branch_motor = None;
+    let mut lighting = false;
     let supply = supply_of(Some(node));
     let children: Vec<&Node> = graph.children(id).collect();
     for child in children {
@@ -146,15 +160,53 @@ pub fn riser_tree<'a>(
             branch_ats.push(row.at);
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
+            branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            lighting |= matches!(
+                child.load_type(),
+                Some(LIGHTING_LOAD | CONVENIENCE_OUTLET | GENERAL_LIGHTING)
+            );
         }
     }
+    let on_supply = node
+        .parent_id
+        .as_deref()
+        .and_then(|id| graph.get(id))
+        .is_some_and(|parent| parent.node_type == "root");
     Some(RiserTree {
         circuit: circuit(node, rows),
         panels,
         branch_ats,
         branch_va,
         branch_area,
+        branch_motor,
+        symbol: (node.node_type == "panel").then(|| panel_symbol(on_supply, lighting)),
     })
+}
+
+/// PEC 2017 Appendix A (PDF p. 971) draws three panelboards: 1.14 Main Distribution
+/// (MDP), 1.15 Power (PP) and 1.16 Lighting (LP). heda's reading: the panel on the supply
+/// is the main distribution panelboard; below it a panel with lighting or receptacle
+/// circuits is a lighting panelboard, any other a power panelboard.
+fn panel_symbol(on_supply: bool, lighting: bool) -> &'static str {
+    match (on_supply, lighting) {
+        (true, _) => "MDP",
+        (false, true) => "LP",
+        (false, false) => "PP",
+    }
+}
+
+/// The motor with the higher full-load current (4.30.1.17's highest rated).
+fn larger(a: Option<Motor>, b: Option<Motor>) -> Option<Motor> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if b.current > a.current { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The Article 2.20 calculated load, kVA, of circuits of `va` whose largest motor is
+/// `motor`: 2.20.3.11 calculates motor loads by 4.30.2.4, which adds 25 % of it once.
+fn calculated_kva(va: f64, motor: Option<Motor>) -> f64 {
+    (va + motor.map_or(0.0, |m| m.va * 0.25)) / 1000.0
 }
 
 /// One ungrounded conductor of every parallel set together, mm², on each line A, B, C the
@@ -245,7 +297,7 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
         ),
         _ => "-".into(),
     };
-    let or_dash = |value: Option<f64>| value.map_or("-".into(), num);
+    let or_dash = |value: Option<f64>| value.map_or_else(|| "-".into(), num);
     let conductor = format!(
         "{}{} × {} mm² {}",
         if sets > 1.0 {
@@ -284,6 +336,16 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
     ]
 }
 
+/// A panel's name, else its circuit's description.
+fn title(circuit: &Circuit) -> String {
+    circuit
+        .node
+        .panel_data
+        .as_ref()
+        .and_then(|p| p.name.clone())
+        .unwrap_or_else(|| circuit.row.load_description.clone())
+}
+
 fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
     let Circuit { node, row, .. } = &tree.circuit;
     let panel = node.panel_data.as_ref();
@@ -293,9 +355,7 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
     } else {
         String::new()
     };
-    let title = panel
-        .and_then(|p| p.name.clone())
-        .unwrap_or_else(|| row.load_description.clone());
+    let title = title(&tree.circuit);
     let mut lines = vec![
         [phase, voltage]
             .into_iter()
@@ -317,7 +377,11 @@ fn supply_voltage(phase: Option<&str>) -> &'static str {
     }
 }
 
-fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
+fn source_lines(
+    source: &HighestUnitForm,
+    tree: &RiserTree,
+    service_fault: Option<f64>,
+) -> Vec<String> {
     let phase = source.phase.as_deref();
     let first = [phase_label(phase), supply_voltage(phase).to_string()]
         .into_iter()
@@ -330,10 +394,18 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
         lines.extend(transformer_lines(kva, phase, tree));
     }
     lines.extend(grounding_lines(
-        num::positive(source.transformer_kva).is_some(),
+        source.is_service != Some(false),
         Supply::of(phase),
         tree,
     ));
+    let disconnects = tree.panels.len() + tree.branch_ats.len();
+    if source.is_service != Some(false) && disconnects > 6 {
+        // 2.30.6.2(A): not more than six switches or sets of circuit breakers per service.
+        lines.push(format!("Service disconnects: {disconnects}, over 6"));
+    }
+    if source.small_dwelling == Some(true) {
+        lines.extend(single_circuit_line(tree));
+    }
     lines.extend(generator_lines(source, phase, tree));
     if let Some(pv) = &source.solar_pv {
         let panel_ambient = solar::connected_panel(pv)
@@ -357,6 +429,13 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
     if let Some(kva) = num::positive(source.utility_sc_kva) {
         lines.push(format!("Utility fault level: {} kVA", num(kva)));
     }
+    if let Some(current) = service_fault.filter(|_| source.is_service != Some(false)) {
+        // 1.10.1.24(A): service equipment is field marked with the maximum available fault current.
+        lines.push(format!(
+            "Available fault current: {} A",
+            num(current.round())
+        ));
+    }
     lines.retain(|line| !line.is_empty());
     lines
 }
@@ -367,7 +446,12 @@ fn source_lines(source: &HighestUnitForm, tree: &RiserTree) -> Vec<String> {
 /// PEC 2017 Table 4.50.1.3(B) Note 2 caps at the largest secondary protection allowed.
 fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
     let panels_va: f64 = tree.panels.iter().map(|p| p.circuit.row.va).sum();
-    let load_kva = (panels_va + tree.branch_va) / 1000.0;
+    let motor = tree
+        .panels
+        .iter()
+        .map(|p| p.circuit.row.feeder.largest_motor)
+        .fold(tree.branch_motor, larger);
+    let load_kva = calculated_kva(panels_va + tree.branch_va, motor);
     let over = |exceeded: bool| if exceeded { ", OVER" } else { "" };
     let mut lines = vec![format!(
         "Load: {} kVA{}",
@@ -381,46 +465,75 @@ fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<Str
         lines.push(format!(
             "Secondary OCPD ≤ {} A{}",
             num(ocpd),
-            over(mains > ocpd)
+            // Note 2: at most six devices, whose ratings together stay within the one's.
+            over(mains > ocpd || tree.panels.len() + tree.branch_ats.len() > 6)
         ));
     }
     lines
 }
 
-/// The grounding at the supply, from the copper conductors it feeds: PEC 2017 Table
-/// 2.50.3.17's grounding electrode conductor and 2.50.2.9(D)(1)'s bonding jumper (Table
-/// 2.50.5.13(C)(1)), both by the equivalent area of those conductors. Parallel sets add,
-/// and so do the sets of every circuit on the supply: Note 3 of Table 2.50.5.13(C)(1)
-/// takes the largest sum of the areas of the corresponding conductors of each set, so
-/// line by line, for multiple sets of service-entrance conductors (2.30.4.1 Exception
-/// No. 2) or of a separately derived system's ungrounded conductors, and heda applies it
-/// to every circuit on the supply. From a transformer they are the separately derived
-/// system's: 2.50.2.11(A)(5) sizes its GEC and (A)(1) its system bonding jumper the same
-/// way; else the service's GEC (2.50.2.5(D)) and main bonding jumper.
-fn grounding_lines(transformer: bool, supply: Supply, tree: &RiserTree) -> Vec<String> {
-    let area = tree
+/// A dwelling of at most 50 m² on one branch circuit: PEC 2017 2.10.1.11(C)(5) permits it
+/// a single 20 A 2-wire circuit, which heda sizes as one, whose total load does not
+/// exceed 3680 VA.
+fn single_circuit_line(tree: &RiserTree) -> Option<String> {
+    fn ats(tree: &RiserTree) -> Vec<f64> {
+        let below = tree.panels.iter().flat_map(ats);
+        tree.branch_ats.iter().copied().chain(below).collect()
+    }
+    let [_] = ats(tree)[..] else {
+        return None;
+    };
+    let va = tree.panels.iter().map(|p| p.circuit.row.va).sum::<f64>() + tree.branch_va;
+    (va > 3680.0).then(|| format!("Single circuit: {} VA, over 3680", num(va)))
+}
+
+/// The grounding at the supply, from the copper conductors it feeds. PEC 2017 Table
+/// 2.50.3.17's grounding electrode conductor takes the equivalent area of all of them:
+/// parallel sets add, and so do the sets of every circuit on the supply, since Note 3 of
+/// Table 2.50.5.13(C)(1) takes the largest sum of the areas of the corresponding conductors of
+/// each set (line by line) for multiple sets of service-entrance conductors (2.30.4.1 Exc. 2).
+/// 2.50.2.13(E) sizes a feeder-supplied building's GEC the same way.
+/// A service (a utility transformer included: 2.50.2.5, not 2.50.2.11) has a main bonding
+/// jumper in each enclosure, sized by Table 2.50.5.13(C)(1) on the conductors serving that
+/// enclosure (2.50.2.9(D)(1), (D)(2)); each panel on the supply is one, and the circuits
+/// wired straight on it share one. A building supplied by a feeder has none: its grounded
+/// conductor is not connected to the EGC or the electrode (2.50.2.13(B)(1)).
+fn grounding_lines(service: bool, supply: Supply, tree: &RiserTree) -> Vec<String> {
+    let widest = |area: Option<[f64; 3]>| area.map(|lines| lines.into_iter().fold(0.0, f64::max));
+    let enclosures: Vec<(String, Option<[f64; 3]>)> = tree
         .panels
         .iter()
-        .map(|panel| set_area(panel.circuit.node, &panel.circuit.row, supply))
-        .fold(tree.branch_area, add)
-        .map(|lines| lines.into_iter().fold(0.0, f64::max));
-    let jumper = if transformer { "System" } else { "Main" };
+        .map(|panel| {
+            let circuit = &panel.circuit;
+            (title(circuit), set_area(circuit.node, &circuit.row, supply))
+        })
+        .chain((!tree.branch_ats.is_empty()).then(|| ("Branch CBs".into(), tree.branch_area)))
+        .collect();
+    let total = enclosures
+        .iter()
+        .try_fold([0.0; 3], |sum, (_, area)| add(Some(sum), *area));
     // A conductor with no listed size leaves the area unknown: a size from the others
     // alone would be too small.
-    let Some(area) = area else {
-        return vec![
-            "GEC: supply conductors unsized".into(),
-            format!("{jumper} bonding jumper: unsized"),
-        ];
-    };
-    [
-        sizing::gec_size(area).map(|gec| format!("GEC ≥ {} mm² Cu", num(gec))),
-        sizing::bonding_jumper_size(area)
-            .map(|size| format!("{jumper} bonding jumper ≥ {} mm² Cu", num(size))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let mut lines = vec![match widest(total) {
+        Some(area) => sizing::gec_size(area).map(|gec| format!("GEC ≥ {} mm² Cu", num(gec))),
+        None => Some("GEC: supply conductors unsized".into()),
+    }];
+    if service {
+        // One enclosure keeps the jumper on one line; several list theirs by name.
+        let named = enclosures.len() > 1;
+        if named {
+            lines.push(Some("Main bonding jumpers:".into()));
+        }
+        lines.extend(enclosures.iter().map(|(name, area)| {
+            let jumper = if named { name } else { "Main bonding jumper" };
+            match widest(*area) {
+                Some(area) => sizing::bonding_jumper_size(area)
+                    .map(|size| format!("{jumper} ≥ {} mm² Cu", num(size))),
+                None => Some(format!("{jumper}: unsized")),
+            }
+        }));
+    }
+    lines.into_iter().flatten().collect()
 }
 
 /// The panel `id` in the tree.
@@ -446,24 +559,29 @@ fn standby_panels(source: &HighestUnitForm) -> Vec<&str> {
 /// another chosen panel counts once, with it), and (B)(2)(a) has an automatically
 /// transferred source carry all of it. 4.45.1.13(A) gives its conductors' least ampacity.
 fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
-    fn standby_va(tree: &RiserTree, standby: &[&str]) -> f64 {
+    /// The chosen panels' VA and largest motor.
+    fn standby_va(tree: &RiserTree, standby: &[&str]) -> (f64, Option<Motor>) {
         tree.panels
             .iter()
             .map(|panel| {
+                let row = &panel.circuit.row;
                 if standby.contains(&panel.circuit.node.id.as_str()) {
-                    panel.circuit.row.va
+                    (row.va, row.feeder.largest_motor)
                 } else {
                     standby_va(panel, standby)
                 }
             })
-            .sum()
+            .fold((0.0, None), |(va, motor), (more, other)| {
+                (va + more, larger(motor, other))
+            })
     }
     let standby = standby_panels(source);
     let kva = num::positive(source.generator_kva);
     if standby.is_empty() && kva.is_none() {
         return Vec::new();
     }
-    let load_kva = standby_va(tree, &standby) / 1000.0;
+    let (va, motor) = standby_va(tree, &standby);
+    let load_kva = calculated_kva(va, motor);
     let load = num((load_kva * 100.0).round() / 100.0);
     let Some(kva) = kva else {
         return vec![format!("Standby load: {load} kVA")];
@@ -501,9 +619,17 @@ fn leaves(tree: &RiserTree) -> f64 {
 /// Places the panels top-down, each centred over the panels it feeds. With a `source`,
 /// `tree` is the service (the project root) and its box shows the supply; otherwise
 /// `tree` is a panel and its own feeder is drawn coming in from above.
-pub fn layout_riser(tree: &RiserTree, source: Option<&HighestUnitForm>) -> RiserLayout {
+/// `service_fault` is the available fault current at the service bus, from the
+/// short-circuit study.
+pub fn layout_riser(
+    tree: &RiserTree,
+    source: Option<&HighestUnitForm>,
+    service_fault: Option<f64>,
+) -> RiserLayout {
     let mut layout = RiserLayout::default();
-    let source_lines = source.map(|s| source_lines(s, tree)).unwrap_or_default();
+    let source_lines = source
+        .map(|s| source_lines(s, tree, service_fault))
+        .unwrap_or_default();
     let standby = source.map(standby_panels).unwrap_or_default();
     let metrics = Metrics::new();
     // Each line wraps to the box, so a long list (Branch CBs) never crosses its border.
@@ -620,6 +746,7 @@ pub fn layout_riser(tree: &RiserTree, source: Option<&HighestUnitForm>) -> Riser
                 height,
                 title,
                 lines,
+                symbol: node.symbol,
             });
             if depth == 0 && self.has_transformer {
                 self.layout

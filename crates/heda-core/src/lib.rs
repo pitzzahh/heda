@@ -5,6 +5,7 @@
 //! it, and the `wasm` feature adds the bindings the app's tests and browser
 //! development load (`src/lib/core/`).
 
+pub mod arc_flash;
 pub mod bom;
 pub mod catalog;
 pub mod coordination;
@@ -20,6 +21,7 @@ pub mod num;
 pub mod phases;
 pub mod riser;
 pub mod riser_svg;
+pub mod schedule;
 pub mod session;
 pub mod sheet_set;
 pub mod short_circuit;

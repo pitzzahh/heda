@@ -46,12 +46,19 @@ export const CIRCUIT_NUMBER_FIELD = v.pipe(
 	v.check((value) => value > 0, 'Circuit number must be greater than 0.')
 );
 
+/** PEC 2017 3.10.2.6(B)(3)(c): a raceway or cable in sunlight less than 23 mm above a roof takes 33 °C more. */
+export const NEAR_ROOF_FIELD = v.optional(v.boolean());
+
 export const AMBIENT_TEMPERATURE_FIELD = v.optional(
 	v.number('Please enter a valid ambient temperature.'),
 	30
 );
 
-export const LENGTH_FIELD = v.number('Please enter a valid length.');
+/** A run's length in metres: a negative or zero length would give a wrong voltage drop. */
+export const LENGTH_FIELD = v.pipe(
+	v.number('Please enter a valid length.'),
+	v.check((value) => value > 0, 'Length must be greater than 0.')
+);
 
 export const QUANTITY_FIELD = v.pipe(
 	v.number('Please enter a valid quantity.'),

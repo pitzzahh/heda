@@ -5,7 +5,7 @@ use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::num;
 use crate::sizing::SQRT_3;
-use crate::tables::{lookup, ALTERNATING_CURRENT_REACTANCE};
+use crate::tables::{effective_z, Conduit};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -27,6 +27,10 @@ pub struct VoltageDropRow {
     /// Absent when the run has no length entered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length: Option<f64>,
+    /// Where the drop passes the 3 % / 5 % that 2.10.2.2(A) FPN No. 4 and 2.15.1.2(A)(1)
+    /// FPN No. 2 recommend: notes, not violations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One row per node in preorder (each node, then its subtree).
@@ -55,7 +59,7 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size);
         let length = crate::sizing::overridden(node.overrided_length).or(node.length);
         let z = crate::sizing::overridden(node.overrided_z)
-            .or_else(|| lookup(&ALTERNATING_CURRENT_REACTANCE, conductor_size).copied());
+            .or_else(|| effective_z(conductor_size, Conduit::of(node.conduit_type.as_deref())));
         // Ohms of this run: Table 10.1.1.9 gives Ω per 305 m. D15 carries it unrounded
         // into VD (1.732 × 295 A × 0.0561 Ω × 15.2 / 305 = 1.428 V); 0.0001 Ω is display only.
         // Parallel sets (3.10.2.1(H)) each carry an equal share, so the run is Z / sets,
@@ -81,6 +85,11 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             4,
         );
         end_fraction.insert(&node.id, voltage_at_end_circuit / nominal_voltage);
+        let notes = recommendation_notes(
+            node,
+            voltage_per_segment / nominal_voltage * 100.0,
+            percent_voltage_drop,
+        );
         rows.push(VoltageDropRow {
             id: node.id.clone(),
             z,
@@ -93,9 +102,33 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             to_node_name: to_node_name(node),
             current,
             length,
+            notes,
         });
     }
     rows
+}
+
+/// PEC 2017 2.10.2.2(A) FPN No. 4 (branch circuits, PDF p. 65) and 2.15.1.2(A)(1) FPN No. 2
+/// (feeders, PDF p. 74): a run sized for no more than 3 % drop, and no more than 5 % on
+/// feeders and branch circuits together to the farthest outlet, gives reasonable efficiency.
+fn recommendation_notes(
+    node: &crate::model::Node,
+    segment_percent: f64,
+    total_percent: f64,
+) -> Vec<String> {
+    let (run, fpn) = if node.node_type == "panel" {
+        ("Feeder", "2.15.1.2(A)(1) FPN No. 2")
+    } else {
+        ("Branch circuit", "2.10.2.2(A) FPN No. 4")
+    };
+    let mut notes = Vec::new();
+    if segment_percent > 3.0 {
+        notes.push(format!("{run} drop over 3 % ({fpn})"));
+    }
+    if total_percent > 5.0 {
+        notes.push(format!("Total drop over 5 % ({fpn})"));
+    }
+    notes
 }
 
 /// The supplying node's name: the root's distribution unit, else the panel's name.

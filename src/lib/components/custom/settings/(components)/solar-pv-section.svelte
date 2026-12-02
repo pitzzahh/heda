@@ -48,7 +48,7 @@
 		const stored: SolarPv = {
 			...output,
 			on_feeder: at_panel ? output.on_feeder : undefined,
-			busbar_rating: back_fed ? output.busbar_rating : undefined,
+			busbar_rating: at_panel ? output.busbar_rating : undefined,
 			center_fed: back_fed ? output.center_fed : undefined,
 			engineered_busbar: back_fed ? output.engineered_busbar : undefined
 		};
@@ -79,9 +79,9 @@
 	const form = createForm({ schema: SOLAR_PV_SCHEMA, initialInput: buildInitialInput() });
 	const panels = $derived(getAllChildNodes(root.id).filter((node) => node.node_type === 'panel'));
 	const supply_side = $derived(getInput(form, { path: ['supply_side'] }));
-	// The feeder and busbar choices apply only to an inverter connected at a panel.
+	// The feeder choice and busbar rating apply only to an inverter connected at a panel.
 	const at_panel = $derived(!supply_side && !!getInput(form, { path: ['panel'] }));
-	// The busbar choices apply only to an inverter on the panel's busbar.
+	// The center-fed and engineered busbar methods apply only to an inverter on the busbar.
 	const back_fed = $derived(at_panel && !getInput(form, { path: ['on_feeder'] }));
 	let saving = $state(false);
 
@@ -119,12 +119,13 @@
 			current, least conductor and OCPD ratings and where a device is required (6.90.2.2, 6.90.2.3),
 			copper sizes once the ambients are set, and the inverter connection: the busbar methods and
 			their labels on a back-fed panel (7.5.1.12(B)(2)(c)), the feeder and its taps on a feeder
-			(7.5.1.12(B)(2)(a), (b)), each marked with all its sources (7.5.1.12(B)(3)), or the inverter
-			breaker against the service rating on the supply side (7.5.1.12(A)).
+			(7.5.1.12(B)(2)(a), (b)) with its panel's busbar by (B)(2)(c)(1), each marked with all its
+			sources (7.5.1.12(B)(3)), or the inverter breaker against the service rating on the supply
+			side (7.5.1.12(A)).
 		</p>
 	</div>
 	<div class="grid gap-2 sm:grid-cols-2">
-		{#each NUMBER_FIELDS.filter(({ key }) => key !== 'busbar_rating' || back_fed) as { key, label, unit, step } (key)}
+		{#each NUMBER_FIELDS.filter(({ key }) => key !== 'busbar_rating' || at_panel) as { key, label, unit, step } (key)}
 			<Field of={form} path={[key]}>
 				{#snippet children(field)}
 					<div class="flex min-w-0 flex-col gap-1">

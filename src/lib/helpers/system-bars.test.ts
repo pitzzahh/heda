@@ -5,6 +5,7 @@ import { syncSystemBars, watchSafeArea } from './system-bars.js';
 describe('syncSystemBars', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 		document.documentElement.style.removeProperty('--background');
 	});
 
@@ -16,8 +17,9 @@ describe('syncSystemBars', () => {
 		const set = vi.fn();
 		vi.stubGlobal('HedaSystemBars', { set });
 		document.documentElement.style.setProperty('--background', '#1b2422');
+		// No canvas (as in jsdom, stubbed so it does not log): the colour passes through unconverted.
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 		syncSystemBars(true);
-		// jsdom has no canvas, so the colour passes through unconverted.
 		expect(set).toHaveBeenCalledWith('#1b2422', true);
 		syncSystemBars(false);
 		expect(set).toHaveBeenLastCalledWith('#1b2422', false);

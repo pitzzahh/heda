@@ -291,3 +291,110 @@ fn a_panel_moved_ahead_of_the_service_disconnect_takes_over_its_minimum() {
     answers_match_a_fresh_open(nodes.clone(), panel("B", 1.0));
     answers_match_a_fresh_open(nodes, panel("A", 4.0));
 }
+
+fn supply_lines(nodes: Vec<Value>) -> Vec<String> {
+    let mut session = Session::default();
+    session.open(json!({}), nodes).unwrap();
+    session.riser("root").unwrap().boxes[0].lines.clone()
+}
+
+fn panels(count: u32) -> Vec<Value> {
+    (1..=count)
+        .map(|n| panel(&format!("P{n}"), n.into()))
+        .collect()
+}
+
+#[test]
+fn a_service_has_at_most_six_disconnects_2_30_6_2_a() {
+    // "Not more than six switches or sets of circuit breakers" per service.
+    let six = [vec![root(None)], panels(6)].concat();
+    assert!(!supply_lines(six)
+        .iter()
+        .any(|l| l.starts_with("Service disconnects")));
+    let seven = [
+        vec![root(None)],
+        panels(6),
+        vec![load("a", "root", 7.0, 2.0)],
+    ]
+    .concat();
+    assert!(supply_lines(seven.clone()).contains(&"Service disconnects: 7, over 6".to_string()));
+    // A building supplied by a feeder has no service disconnects.
+    let mut feeder = seven;
+    feeder[0] = root(Some(false));
+    assert!(!supply_lines(feeder)
+        .iter()
+        .any(|l| l.starts_with("Service disconnects")));
+}
+
+#[test]
+fn a_transformer_secondary_takes_at_most_six_devices_table_4_50_1_3_b_note_2() {
+    // 150 kVA at 230 V: 652.2 A × 125 % = 815.2 A, 800 A at most. Seven 15 A mains add up
+    // to 105 A, within it, but Note 2 permits no more than six circuit breakers.
+    let mut source = root(None);
+    source["highest_unit_form"]["transformer_kva"] = json!(150);
+    let lines = supply_lines([vec![source.clone()], panels(6)].concat());
+    assert!(
+        lines.contains(&"Secondary OCPD ≤ 800 A".to_string()),
+        "{lines:?}"
+    );
+    let lines = supply_lines([vec![source], panels(7)].concat());
+    assert!(
+        lines.contains(&"Secondary OCPD ≤ 800 A, OVER".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// PEC 2017 2.10.1.11(C)(5) (PDF p.65): a dwelling unit of at most 50 m² may have a single
+/// 20-ampere 2-wire branch circuit, its total load not over 3680 VA. heda sizes that circuit
+/// at 20 A, on the 3.5 mm² copper 2.40.1.4(D)(5) protects at 20 A, and flags only the load.
+#[test]
+fn a_small_dwellings_single_circuit_is_20_a_up_to_3680_va_2_10_1_11_c_5() {
+    let mut dwelling = root(None);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
+    let circuit = |va: f64| {
+        json!({ "id": "a", "node_type": "load", "parent_id": "SP", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2, "conductor_insulation": "THHN-Cu",
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": va } })
+    };
+    let nodes = |va: f64| vec![dwelling.clone(), panel("SP", 1.0), circuit(va)];
+    // 400 VA is 1.7 A, a 15 A circuit anywhere else; here it is the 20 A one.
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes(400.0)).unwrap().rows["a"].clone();
+    assert_eq!((row.at, row.conductor_size), (20.0, 3.5));
+    assert!(!supply_lines(nodes(400.0))
+        .iter()
+        .any(|l| l.starts_with("Single circuit")));
+    // 3680 VA is the limit itself ("shall not exceed").
+    assert!(!supply_lines(nodes(3680.0))
+        .iter()
+        .any(|l| l.starts_with("Single circuit")));
+    assert!(supply_lines(nodes(3700.0)).contains(&"Single circuit: 3700 VA, over 3680".to_string()));
+    // Not a small dwelling: the same circuit is 15 A on 2.0 mm².
+    let mut session = Session::default();
+    let nodes = vec![root(None), panel("SP", 1.0), circuit(400.0)];
+    let row = session.open(json!({}), nodes).unwrap().rows["a"].clone();
+    assert_eq!((row.at, row.conductor_size), (15.0, 2.0));
+}
+
+/// The 2.10.1.11(C)(5) circuit follows the project: a second circuit or clearing
+/// `small_dwelling` takes it back to its own 15 A, and the circuit left alone is 20 A again.
+#[test]
+fn the_single_dwelling_circuit_follows_later_edits() {
+    let mut dwelling = root(None);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
+    let mut session = Session::default();
+    let nodes = vec![
+        dwelling.clone(),
+        panel("SP", 1.0),
+        load("a", "SP", 1.0, 2.0),
+    ];
+    assert_eq!(session.open(json!({}), nodes).unwrap().rows["a"].at, 20.0);
+    let at = |session: &mut Session| session.snapshot().computed.rows["a"].at;
+    session.put(vec![load("b", "SP", 2.0, 2.0)]).unwrap();
+    assert_eq!(at(&mut session), 15.0);
+    session.remove(&["b".into()]);
+    assert_eq!(at(&mut session), 20.0);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(false);
+    session.put(vec![dwelling]).unwrap();
+    assert_eq!(at(&mut session), 15.0);
+}

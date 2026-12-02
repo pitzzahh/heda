@@ -8,6 +8,9 @@ import type { Rect } from './viewport.js';
 export const LINE = 16;
 /** The circuit breaker symbol (Appendix A 1.11), from the top of its gap in the feeder. */
 export const BREAKER_HEIGHT = 22;
+/** The Appendix A 1.14-1.16 panelboard symbol, drawn before a box's title. */
+export const SYMBOL_WIDTH = 24;
+export const SYMBOL_HEIGHT = 11;
 /** Height of the transformer symbol (Appendix A 3.1), leads included. */
 export const TRANSFORMER_HEIGHT = 40;
 

@@ -12,5 +12,7 @@ export const VOLTAGE_DROP_RESULT_SCHEMA = v.object({
 	voltage_per_segment: v.number(),
 	voltage_at_end_circuit: v.number(),
 	voltage_at_receiving_end: v.number(),
-	percent_voltage_drop: v.number()
+	percent_voltage_drop: v.number(),
+	/** The 3 % / 5 % recommendations (FPNs) the drop passes. */
+	notes: v.optional(v.array(v.string()))
 });

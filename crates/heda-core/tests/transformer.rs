@@ -28,7 +28,16 @@ fn secondary_protection_is_125_percent_taken_down_to_a_standard_rating() {
     assert_eq!(transformer_secondary_ocpd(160.0), Some(200.0));
     // Under 9 A it is 167 %: 8.99 A × 1.67 = 15.0 A.
     assert_eq!(transformer_secondary_ocpd(8.99), Some(15.0));
-    assert_eq!(transformer_secondary_ocpd(5.0), None);
+}
+
+/// Under 15 A only fuses come that small: PEC 2017 2.40.1.6(A) adds fuse ratings of 1, 3,
+/// 6 and 10 A to Table 2.40.1.6(A), so a small secondary still has its limit.
+#[test]
+fn a_small_secondary_takes_the_fuse_only_ratings() {
+    // 5 A × 167 % = 8.35 A: a 6 A fuse. 1 A × 167 % = 1.67 A: 1 A. 0.5 A: none.
+    assert_eq!(transformer_secondary_ocpd(5.0), Some(6.0));
+    assert_eq!(transformer_secondary_ocpd(1.0), Some(1.0));
+    assert_eq!(transformer_secondary_ocpd(0.5), None);
 }
 
 #[test]
@@ -89,4 +98,33 @@ fn a_load_wired_on_the_supply_counts_toward_the_transformer() {
         layout.boxes[0].lines[2..4],
         ["Load: 30 kVA, OVER", "Secondary OCPD ≤ 125 A, OVER"]
     );
+}
+
+#[test]
+fn the_transformer_load_adds_25_percent_of_the_largest_motor_2_20_3_11() {
+    // Article 2.20 calculates motor loads by 4.30.2.4 (2.20.3.11): 125 % of the largest
+    // motor plus the rest. LP: a 20 A motor (230 × 20 = 4600 VA) and 3000 VA of lighting;
+    // on the supply, a 10 A motor (2300 VA). 9900 VA + 25 % × 4600 = 11 050 VA, over 10 kVA.
+    let motor = |id: &str, parent: &str, circuit: u32, amps: u32| {
+        json!({ "id": id, "node_type": "load", "parent_id": parent, "circuit_number": circuit,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "one_phase_motor_rated_current", "quantity": 1, "varies": amps } })
+    };
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root", "highest_unit_form":
+            { "distribution_unit": "Service", "phase": "one_phase", "transformer_kva": 10 } }),
+        json!({ "id": "LP", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "panel_data": { "name": "LP", "phase": "one_phase", "ambient_temperature": 30 } }),
+        motor("M1", "LP", 1, 20),
+        json!({ "id": "L", "node_type": "load", "parent_id": "LP", "circuit_number": 2,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 3000 } }),
+        motor("M2", "root", 2, 10),
+    ];
+    let mut session = Session::default();
+    let computed = session.open(json!({}), nodes).unwrap();
+    assert_eq!(computed.rows["LP"].va + computed.rows["M2"].va, 9900.0);
+    let layout = session.riser("root").unwrap();
+    assert_eq!(layout.boxes[0].lines[2], "Load: 11.05 kVA, OVER");
 }

@@ -55,6 +55,12 @@ fn draws_the_appendix_a_symbols_and_every_panel() {
     );
     assert!(texts.iter().any(|t| t == "MDP"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "M"), "no kWh meter: {texts:?}");
+    // Appendix A 1.14-1.16: the panel on the supply is marked as the main distribution
+    // panelboard; the power and lighting panelboard symbols are defined for the others.
+    assert!(out.contains("href=\"#riser-mdp\""));
+    for symbol in ["riser-pp", "riser-lp"] {
+        assert!(out.contains(&format!("id=\"{symbol}\"")), "no {symbol}");
+    }
 }
 
 #[test]
@@ -110,6 +116,7 @@ fn draws_every_panel_breaker_and_tick_across_the_whole_width() {
                 height: 80.0,
                 title: id.to_string(),
                 lines: vec![],
+                symbol: Some("LP"),
             })
             .collect(),
         labels: vec![RiserLabel {
@@ -141,7 +148,11 @@ fn draws_every_panel_breaker_and_tick_across_the_whole_width() {
     let uses = |symbol: &str| out.matches(&format!(" href=\"#{symbol}\"")).count();
     assert_eq!(uses("riser-breaker"), 3);
     assert_eq!(uses("riser-tick"), 7);
-    assert_eq!(out.matches("<rect").count(), 1 + 3, "page + panels");
+    assert_eq!(
+        out.matches("<rect").count(),
+        1 + 3 + 3,
+        "page + panels + the Appendix A 1.14-1.16 symbols"
+    );
     // The whole diagram at 100 %, not a panned or zoomed view.
     assert!(out.contains("viewBox=\"0 0 10000 400\""), "{out}");
     assert!(out.contains("width=\"10000\"") && out.contains("height=\"400\""));

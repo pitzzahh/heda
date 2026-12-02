@@ -94,7 +94,8 @@ describe('GenericPhaseMainLoadForm', () => {
 			element.textContent?.includes(DEFAULT_LOADS[0].description)
 		);
 		expect(selected_trigger?.textContent).toContain(DEFAULT_LOADS[0].description);
-		const continuous_box = document.querySelector('[role="checkbox"]');
+		// The continuous box is the last one, after the rooftop box (3.10.2.6(B)(3)(c)).
+		const continuous_box = [...document.querySelectorAll('[role="checkbox"]')].at(-1);
 		expect(continuous_box?.getAttribute('aria-checked')).toBe(String(DEFAULT_LOADS[0].continuous));
 		unmount(component);
 	});
@@ -114,7 +115,8 @@ describe('GenericPhaseMainLoadForm', () => {
 		flushSync();
 
 		expect(document.body.textContent).toContain('Bathroom, 2.10.1.11(C)(3)');
-		const continuous_box = document.querySelector('[role="checkbox"]');
+		// The continuous box is the last one, after the rooftop box (3.10.2.6(B)(3)(c)).
+		const continuous_box = [...document.querySelectorAll('[role="checkbox"]')].at(-1);
 		expect(continuous_box?.hasAttribute('disabled')).toBe(false);
 		unmount(component);
 	});
@@ -134,9 +136,26 @@ describe('GenericPhaseMainLoadForm', () => {
 
 	test('a load that stops being a motor drops its nameplate (PEC 2017 4.30.3.2(A)(1))', () => {
 		const nameplate = { nameplate_current: 31.6, nameplate_marked: true };
-		const lighting = withoutStaleNameplate({ load_type: 'lighting_load', ...nameplate });
+		const typed = { ...nameplate, motor_type: 'wound_rotor' };
+		const lighting = withoutStaleNameplate({ load_type: 'lighting_load', ...typed });
 		expect(JSON.parse(JSON.stringify(lighting))).toEqual({ load_type: 'lighting_load' });
-		const motor = { load_type: 'one_phase_motor_rated_current', ...nameplate };
+		const motor = { load_type: 'three_phase_motor_rated_current', ...typed };
 		expect(withoutStaleNameplate(motor)).toBe(motor);
+		// Wound-rotor and design letters are polyphase types (PEC 2017 Table 4.30.4.2).
+		const one_phase = withoutStaleNameplate({
+			load_type: 'one_phase_motor_rated_current',
+			...typed
+		});
+		expect(JSON.parse(JSON.stringify(one_phase))).toEqual({
+			load_type: 'one_phase_motor_rated_current',
+			...nameplate
+		});
+	});
+
+	test('only general lighting keeps its occupancy (PEC 2017 Table 2.20.2.3)', () => {
+		const office = { load_type: 'general_lighting', occupancy: 'offices' };
+		expect(withoutStaleNameplate(office)).toEqual(office);
+		const outlet = withoutStaleNameplate({ load_type: 'convenience_outlet', occupancy: 'offices' });
+		expect(JSON.parse(JSON.stringify(outlet))).toEqual({ load_type: 'convenience_outlet' });
 	});
 });

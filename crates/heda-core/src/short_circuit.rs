@@ -9,7 +9,7 @@ use crate::num;
 use crate::phases::is_three_phase_circuit;
 use crate::sizing::{MOTOR_LOAD_TYPES, WYE_LINE_VOLTAGE, WYE_PHASE_VOLTAGE};
 use crate::tables::{
-    lookup, CONDUCTOR_RESISTANCE_REACTANCE, MOTOR_IMPEDANCE_PU,
+    lookup, Conduit, CONDUCTOR_RESISTANCE_REACTANCE, MOTOR_IMPEDANCE_PU,
     UNMARKED_BREAKER_INTERRUPTING_RATING_KA,
 };
 use crate::voltage_drop::{from_node_name, to_node_name};
@@ -65,16 +65,11 @@ pub fn conductor_impedance_ohm(
     round_trip: bool,
 ) -> Option<f64> {
     let row = lookup(&CONDUCTOR_RESISTANCE_REACTANCE, size)?;
-    let conduit = conduit_type.unwrap_or("").to_lowercase();
-    let is_steel = conduit.contains("steel");
-    let r = if is_steel {
-        row.r_steel
-    } else if conduit.contains("alum") {
-        row.r_aluminum
-    } else {
-        row.r_pvc
+    let (r, x) = match Conduit::of(conduit_type) {
+        Conduit::Steel => (row.r_steel, row.xl_steel),
+        Conduit::Aluminum => (row.r_aluminum, row.xl),
+        Conduit::Pvc => (row.r_pvc, row.xl),
     };
-    let x = if is_steel { row.xl_steel } else { row.xl };
     let per_305_m = r.hypot(x);
     Some(((per_305_m * length) / 305.0 / sets.max(1.0)) * if round_trip { 2.0 } else { 1.0 })
 }

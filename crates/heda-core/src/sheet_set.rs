@@ -7,12 +7,18 @@
 //! final sheet count), then written with krilla, which embeds a subset of Liberation
 //! Sans (SIL Open Font License, `fonts/`).
 
+use crate::arc_flash::{self, Equipment};
+use crate::coordination::{Device, Pair, Status};
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
-use crate::riser::{phase_label, RiserLayout, BREAKER_HEIGHT, LINE, TRANSFORMER_HEIGHT};
+use crate::riser::{
+    phase_label, RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH,
+    TRANSFORMER_HEIGHT,
+};
+use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
 use crate::sizing::{Conduit, Egc};
 use crate::text::{Metrics, BOLD, REGULAR};
@@ -25,7 +31,6 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use serde::Deserialize;
 use serde_json::Value;
-use skrifa::MetadataProvider;
 use std::collections::HashMap;
 
 const PT_PER_MM: f64 = 72.0 / 25.4;
@@ -84,6 +89,10 @@ pub struct SheetSetInputs<'a> {
     pub rows: &'a mut HashMap<String, LoadRow>,
     pub voltage_drops: Vec<VoltageDropRow>,
     pub short_circuits: Vec<ShortCircuitRow>,
+    /// The selective coordination pairs (`coordination::coordination`).
+    pub coordination: Vec<Pair>,
+    /// The arc-flash hazard analysis (`arc_flash::arc_flash`); empty for dwelling units.
+    pub arc_flash: Vec<arc_flash::Row>,
     pub riser: RiserLayout,
     pub title_block: TitleBlock,
     pub project_name: String,
@@ -97,15 +106,12 @@ pub struct SheetSetInputs<'a> {
 impl Metrics {
     /// `text` as glyphs one per character, advanced by the font's own widths. These are
     /// short Latin labels, so a full shaper (krilla's `draw_text`) adds nothing but time.
-    fn glyphs(&self, text: &str, bold: bool) -> Vec<KrillaGlyph> {
-        let (font, metrics) = if bold { &self.bold } else { &self.regular };
-        let charmap = font.charmap();
-        text.char_indices()
-            .map(|(i, c)| {
-                let glyph = charmap.map(c).unwrap_or_default();
+    fn krilla_glyphs(&self, text: &str, bold: bool) -> Vec<KrillaGlyph> {
+        self.glyphs(text, bold)
+            .map(|(i, c, glyph, advance)| {
                 KrillaGlyph::new(
-                    GlyphId::new(glyph.to_u32()),
-                    metrics.advance_width(glyph).unwrap_or(0.0),
+                    GlyphId::new(glyph),
+                    advance,
                     0.0,
                     0.0,
                     0.0,
@@ -173,14 +179,15 @@ fn amperes(value: Option<f64>) -> String {
 
 /// Per-unit and ohm values to four decimals; a dash when absent.
 fn impedance(value: Option<f64>) -> String {
-    value.map_or("—".into(), |v| format!("{:.4}", v))
+    value.map_or_else(|| "—".into(), |v| format!("{v:.4}"))
 }
 
 /// The least interrupting rating a breaker needs (PEC 2017 1.10.1.9), kA rounded up to 0.1.
 fn required_ka(fault_current: Option<f64>) -> String {
-    fault_current.map_or("—".into(), |fc| {
-        format!("{:.1}", (fc / 100.0).ceil() / 10.0)
-    })
+    fault_current.map_or_else(
+        || "—".into(),
+        |fc| format!("{:.1}", (fc / 100.0).ceil() / 10.0),
+    )
 }
 
 fn status_label(status: InterruptingRatingStatus) -> &'static str {
@@ -217,6 +224,8 @@ enum Op {
     /// A cubic Bézier: start, then control, control, end per segment.
     Curve(Vec<[f64; 2]>, f64),
     Circle([f64; 3], bool),
+    /// A filled polygon.
+    Polygon(Vec<[f64; 2]>),
     Text {
         at: [f64; 2],
         size: f64,
@@ -736,6 +745,14 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
         if let (true, Some(unbalance)) = (is_three_phase(panel_phase), total.unbalance) {
             w.heading(&format!("UNBALANCE: {} %", num(unbalance)), false);
         }
+        // PEC 2017 1.3.2.1(E)(3)(e): "phase loading indicating full load line current".
+        if let Some(lines) = schedule::line_currents(&total).filter(|_| is_three_phase(panel_phase))
+        {
+            w.heading(
+                &format!("LINE CURRENT: {}", schedule::line_currents_text(lines)),
+                false,
+            );
+        }
         // A last column for the motors' overload relays (PEC 2017 4.30.3.2(A)(1)), only on
         // a schedule with a motor whose nameplate current is given.
         let overload = loads.iter().any(|(_, row)| row.overload.is_some());
@@ -746,25 +763,90 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
             }
             row
         };
+        // PEC 2017 1.3.2.1(E)(2)(c), (e): lighting and receptacle outlets per circuit, only
+        // on a schedule that has such a circuit.
+        let outlets = loads
+            .iter()
+            .any(|(child, _)| schedule::outlets(child) != (None, None));
+        let extra = |mut row: Row, overload_cell: String, counts: (Option<f64>, Option<f64>)| {
+            row = with_overload(row, overload_cell);
+            if outlets {
+                for count in [counts.0, counts.1] {
+                    row.cells.push(count.map(num).unwrap_or_default());
+                    row.marks.push(false);
+                }
+            }
+            row
+        };
         let mut rows: Vec<Row> = loads
             .iter()
             .map(|(child, row)| {
                 let cells = schedule_row(child, row, input.docs, panel_phase, false);
-                with_overload(cells, row.overload.map(num).unwrap_or_default())
+                extra(
+                    cells,
+                    row.overload.map(num).unwrap_or_default(),
+                    schedule::outlets(child),
+                )
             })
             .collect();
         // The root is the supply, not a panelboard: it has no main of its own to total
         // (the service disconnect is the panel it feeds; 2.30.6.10 sets its minimum rating).
         if node.node_type != "root" {
             let cells = schedule_row(node, &total, input.docs, panel_phase, true);
-            rows.push(with_overload(cells, "N/A".into()));
+            rows.push(extra(cells, "N/A".into(), (None, None)));
         }
         let mut headers = schedule_headers(panel_phase);
         if overload {
             headers.push(header("OVERLOAD (A)", &[]));
         }
+        if outlets {
+            headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
+        }
         table(w, &caption, &headers, &rows);
+        draw_motors(w, graph, &name, &loads);
     }
+}
+
+/// A panel's motors, PEC 2017 1.3.2.1(E)(1) and (G)(2): type, horsepower, phases,
+/// voltage, full-load and locked-rotor current, under the panel's schedule. "-" is a
+/// value Table 4.30.14.5 does not give.
+fn draw_motors(w: &mut Writer, graph: &Graph, name: &str, loads: &[(&Node, LoadRow)]) {
+    let rows: Vec<Row> = loads
+        .iter()
+        .filter_map(|(node, row)| {
+            let motor = schedule::motor_items(graph, node)?;
+            Some(Row {
+                cells: vec![
+                    node.circuit_number.map(num).unwrap_or_default(),
+                    row.load_description.clone(),
+                    motor.motor_type.into(),
+                    motor.horsepower.unwrap_or_else(|| "-".into()),
+                    motor.phases.to_string(),
+                    num(row.voltage),
+                    num(motor.flc),
+                    motor.lrc.map(num).unwrap_or_else(|| "-".into()),
+                ],
+                ..Row::default()
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let caption = format!("MOTOR LOADS: {name}");
+    w.heading(&caption, true);
+    let headers = [
+        "CKT NO.",
+        "LOAD DESCRIPTION",
+        "TYPE",
+        "RATING (HP)",
+        "PHASES",
+        "VOLTAGE (V)",
+        "FLC (A)",
+        "LRC (A)",
+    ]
+    .map(|text| header(text, &[]));
+    table(w, &caption, &headers, &rows);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -901,6 +983,171 @@ fn draw_short_circuits(w: &mut Writer, input: &mut SheetSetInputs) {
     );
 }
 
+/// PEC 2017 1.3.2.1(F)(5) "Protection coordination of overcurrent protective devices": the
+/// pairs the PEC requires to be selectively coordinated, as the app's study lists them,
+/// on a sheet of its own when the project has any.
+fn draw_coordination(w: &mut Writer, input: &SheetSetInputs) {
+    if input.coordination.is_empty() {
+        return;
+    }
+    let device = |d: &Device| format!("{} ({} AT / {} AF)", d.name, num(d.at), num(d.af));
+    let rows: Vec<Row> = input
+        .coordination
+        .iter()
+        .map(|pair| Row {
+            cells: vec![
+                pair.section.into(),
+                device(&pair.downstream),
+                device(&pair.upstream),
+                amperes(pair.available_fault_current),
+                match &pair.status {
+                    Status::Exempt => "Exempt: in series, nothing in parallel".into(),
+                    Status::NotSelective => "Not selective: rated at or above supply side".into(),
+                    Status::Documented { reference } => format!("Documented: {reference}"),
+                    Status::NeedsDocumentation => "Needs documented selection".into(),
+                },
+            ],
+            ..Row::default()
+        })
+        .collect();
+    w.start("PROTECTION COORDINATION");
+    w.heading("PROTECTION COORDINATION", true);
+    w.heading(
+        "Selective coordination required by PEC 2017 7.0.6.3, 7.1.4.3, 7.8.4.5, 6.45.1.27 and 7.0.2.1(B)(5)(b)(ii), selected and documented by the engineer; read each pair in the manufacturer's selectivity table at the available fault current.",
+        false,
+    );
+    table(
+        w,
+        "PROTECTION COORDINATION",
+        &[
+            header("PEC", &[]),
+            header("DEVICE", &[]),
+            header("SUPPLY-SIDE DEVICE", &[]),
+            header("AVAILABLE FAULT (A)", &[]),
+            header("STATUS", &[]),
+        ],
+        &rows,
+    );
+}
+
+/// PEC 2017 1.3.2.1(F)(6) arc-flash hazard analysis by IEEE Std 1584-2002 (its FPN No. 3),
+/// with the PPE of Appendix H, then the 1.10.1.17(B) label of service equipment rated
+/// 1200 A or more. No sheet without panels or for dwelling units (FPN No. 1).
+fn draw_arc_flash(w: &mut Writer, input: &SheetSetInputs) {
+    if input.arc_flash.is_empty() {
+        return;
+    }
+    let dash = || "—".to_string();
+    let rows: Vec<Row> = input
+        .arc_flash
+        .iter()
+        .map(|row| {
+            let class = match row.equipment {
+                Equipment::Panel => "Panelboard",
+                Equipment::Switchgear => "Switchboard",
+            };
+            let mut cells = vec![
+                row.name.clone(),
+                format!("{class}, {} mm gap", num(row.equipment.gap_mm())),
+                num(row.voltage),
+                amperes(row.bolted_fault_current),
+                amperes(row.arcing_current),
+                row.clearing_time.map_or_else(dash, num),
+                num(row.working_distance_mm),
+            ];
+            cells.extend(match row.status {
+                arc_flash::Status::Computed {
+                    incident_energy,
+                    boundary_mm,
+                    category,
+                } => {
+                    vec![
+                        format!("{:.2}", incident_energy),
+                        num(boundary_mm.round()),
+                        category.map_or_else(|| "Above 100 cal/cm²".into(), |c| c.to_string()),
+                        arc_flash::ppe(category),
+                    ]
+                }
+                other => vec![arc_flash_status_label(other).into(), dash(), dash(), dash()],
+            });
+            Row {
+                cells,
+                ..Row::default()
+            }
+        })
+        .collect();
+    w.start("ARC-FLASH HAZARD ANALYSIS");
+    w.heading("ARC-FLASH HAZARD ANALYSIS", true);
+    w.heading(
+        "PEC 2017 1.3.2.1(F)(6), by the IEEE Std 1584-2002 empirical model (FPN No. 3): arc in a box, three-phase, 400Y/230 V solidly grounded, 230 V delta ungrounded; energy at the working distance, boundary at 1.2 cal/cm² (5.0 J/cm²); PPE by Appendix H. Clearing times are the engineer's, read from each device's trip curve at the arcing current and at 85 % of it, the longer of the two.",
+        false,
+    );
+    table(
+        w,
+        "ARC-FLASH HAZARD ANALYSIS",
+        &[
+            header("EQUIPMENT", &[]),
+            header("CLASS", &[]),
+            header("VOLTAGE (V)", &[]),
+            header("FAULT CURRENT", &["Bolted (A)", "Arcing (A)"]),
+            header("CLEARING TIME (s)", &[]),
+            header("WORKING DISTANCE (mm)", &[]),
+            header("INCIDENT ENERGY (cal/cm²)", &[]),
+            header("ARC-FLASH BOUNDARY (mm)", &[]),
+            header("CATEGORY", &[]),
+            header("MINIMUM PPE RATING AND CLOTHING", &[]),
+        ],
+        &rows,
+    );
+    let labels: Vec<Row> = input
+        .arc_flash
+        .iter()
+        .filter(|row| row.service_label)
+        .map(|row| Row {
+            cells: vec![
+                row.name.clone(),
+                format!("{} V", num(row.voltage)),
+                amperes(row.service_fault_current),
+                row.clearing_time.map_or_else(dash, num),
+                "____________".into(),
+            ],
+            ..Row::default()
+        })
+        .collect();
+    if labels.is_empty() {
+        return;
+    }
+    w.heading(
+        "SERVICE EQUIPMENT LABEL, PEC 2017 1.10.1.17(B): service equipment rated 1200 A or more, permanent label per 1.10.1.21(B).",
+        false,
+    );
+    table(
+        w,
+        "SERVICE EQUIPMENT LABEL",
+        &[
+            header("SERVICE EQUIPMENT", &[]),
+            header("NOMINAL SYSTEM VOLTAGE", &[]),
+            header("AVAILABLE FAULT CURRENT (A)", &[]),
+            header("CLEARING TIME (s)", &[]),
+            header("DATE LABEL APPLIED", &[]),
+        ],
+        &labels,
+    );
+}
+
+fn arc_flash_status_label(status: arc_flash::Status) -> &'static str {
+    match status {
+        arc_flash::Status::Computed { .. } => "",
+        arc_flash::Status::ClearingTimeNotSet => "Clearing time not set",
+        arc_flash::Status::NoFaultCurrent => "No fault current: enter the source",
+        arc_flash::Status::SinglePhase => "Single-phase: outside IEEE 1584-2002 (three-phase)",
+        arc_flash::Status::Below240VUnder125Kva => {
+            "Below 240 V, under 125 kVA: not required by IEEE 1584-2002"
+        }
+        arc_flash::Status::OutsideRange => "Fault outside IEEE 1584-2002's 0.7-106 kA",
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Riser diagram
 
@@ -923,6 +1170,34 @@ fn half_circle(from: [f64; 2], normal: [f64; 2], radius: f64, along: [f64; 2]) -
         at(2.0 * radius, k),
         at(2.0 * radius, 0.0),
     ]
+}
+
+/// PEC 2017 Appendix A (PDF p. 971) panelboards with the top left at `at`, in layout px:
+/// 1.14 main distribution, an empty rectangle marked "MDP"; 1.15 power, its lower right
+/// half filled; 1.16 lighting, filled.
+fn panel_symbol_ops(symbol: &str, [x, y]: [f64; 2], metrics: &Metrics) -> Vec<Op> {
+    let (w, h) = (SYMBOL_WIDTH, SYMBOL_HEIGHT);
+    match symbol {
+        "LP" => vec![Op::Polygon(vec![
+            [x, y],
+            [x + w, y],
+            [x + w, y + h],
+            [x, y + h],
+        ])],
+        "PP" => vec![
+            Op::Rect([x, y, w, h], 1.0),
+            Op::Polygon(vec![[x, y + h], [x + w, y], [x + w, y + h]]),
+        ],
+        _ => vec![
+            Op::Rect([x, y, w, h], 1.0),
+            Op::Text {
+                at: [x + (w - metrics.width("MDP", 7.0, true)) / 2.0, y + 8.5],
+                size: 7.0,
+                bold: true,
+                text: "MDP".into(),
+            },
+        ],
+    }
 }
 
 /// The riser in layout px: wires, Appendix A symbols and text, culled to `rect`.
@@ -980,11 +1255,16 @@ fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op>
         if !within(b.x, b.y, b.x + b.width, b.y + b.height) {
             continue;
         }
-        // Appendix A 1.14: a panelboard is a plain rectangle.
+        // The box holds the panelboard's data; its Appendix A symbol leads the title.
         ops.push(Op::Rect([b.x, b.y, b.width, b.height], 1.5));
+        let mut indent = 0.0;
+        if let Some(symbol) = b.symbol {
+            ops.extend(panel_symbol_ops(symbol, [b.x + 12.0, b.y + 14.0], metrics));
+            indent = SYMBOL_WIDTH + 6.0;
+        }
         text(
             &mut ops,
-            [b.x + 12.0, b.y + 12.0 + LINE - 4.0],
+            [b.x + 12.0 + indent, b.y + 12.0 + LINE - 4.0],
             12.0,
             true,
             &b.title,
@@ -1112,6 +1392,210 @@ fn draw_riser(w: &mut Writer, layout: &RiserLayout) {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Legend and general notes, PEC 2017 1.3.2.1(B) and (C)
+
+/// Legend scale, mm per layout px.
+const LEGEND_SCALE: f64 = 0.3;
+
+/// The Appendix A symbols the riser draws, each by its item name (rendered PDF pp. 971-973),
+/// then the general notes heda has the data for.
+fn draw_legend_and_notes(w: &mut Writer, input: &SheetSetInputs, riser: &RiserLayout) {
+    if riser.boxes.is_empty() {
+        return;
+    }
+    w.start("LEGEND AND GENERAL NOTES");
+    w.heading("LEGEND", true);
+    let symbol = |used: bool, name: &str, ops: Vec<Op>| used.then(|| (name.to_string(), ops));
+    let wire = |layout: RiserLayout| riser_ops(&layout, &w.metrics, [-1e9, -1e9, 1e9, 1e9]);
+    let panel = |kind: &str| riser.boxes.iter().any(|b| b.symbol == Some(kind));
+    let items: Vec<(String, Vec<Op>)> = [
+        symbol(
+            riser.ground.is_some(),
+            "1.3 Ground (Earth)",
+            wire(RiserLayout {
+                ground: Some([18.0, 6.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            riser.meter.is_some(),
+            "1.7 Kilowatt-Hour Meter",
+            wire(RiserLayout {
+                wires: vec![vec![[30.0, 2.0], [30.0, 38.0]]],
+                meter: Some([30.0, 20.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            true,
+            "1.11 Circuit Breaker",
+            wire(RiserLayout {
+                wires: vec![
+                    vec![[30.0, 0.0], [30.0, 9.0]],
+                    vec![[30.0, 31.0], [30.0, 40.0]],
+                ],
+                breakers: vec![[30.0, 9.0]],
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            panel("MDP"),
+            "1.14 Main Distribution Panelboard (MDP)",
+            panel_symbol_ops("MDP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            panel("PP"),
+            "1.15 Power Panelboard (PP)",
+            panel_symbol_ops("PP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            panel("LP"),
+            "1.16 Lighting Panelboard (LP)",
+            panel_symbol_ops("LP", [18.0, 14.0], &w.metrics),
+        ),
+        symbol(
+            !riser.ticks.is_empty(),
+            "1.37 Wiring Symbols (cross-lines indicate number of wires)",
+            wire(RiserLayout {
+                wires: vec![vec![[30.0, 0.0], [30.0, 40.0]]],
+                ticks: vec![Tick {
+                    x: 30.0,
+                    y: 15.0,
+                    count: 3.0,
+                }],
+                ..RiserLayout::default()
+            }),
+        ),
+        symbol(
+            riser.transformer.is_some(),
+            "3.1 Transformer with Two Separate Windings",
+            wire(RiserLayout {
+                transformer: Some([30.0, 0.0]),
+                ..RiserLayout::default()
+            }),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let row = 44.0 * LEGEND_SCALE;
+    for (name, ops) in items {
+        w.fit(row);
+        let (left, top) = (w.left(), w.y + w.font);
+        w.ops().push(Op::Group {
+            clip: [left, top, 60.0 * LEGEND_SCALE, row],
+            transform: [LEGEND_SCALE, 0.0, 0.0, LEGEND_SCALE, left, top],
+            ops,
+        });
+        let font = w.font;
+        w.text(
+            left + 25.0,
+            top + row / 2.0 + font * 0.35,
+            &name,
+            font,
+            false,
+            Align::Left,
+        );
+        w.y = top + row;
+    }
+    w.y += w.font;
+    w.heading("GENERAL NOTES", true);
+    for line in general_notes(input) {
+        w.heading(&line, false);
+    }
+}
+
+/// PEC 2017 1.3.2.1(C) general notes, the items heda has the data for: (1) the service,
+/// (2) the wiring, (4) grounding and (5) the main disconnecting means. (2)(c)-(d) fire
+/// alarm and signaling, (3) special equipment and (6) clearances and mounting heights are
+/// the engineer's to add.
+fn general_notes(input: &SheetSetInputs) -> Vec<String> {
+    let graph = input.graph;
+    let Some(root) = graph.root() else {
+        return vec![];
+    };
+    let form = root.highest_unit_form.as_ref();
+    let phase = form.and_then(|f| f.phase.as_deref());
+    let service = match phase {
+        Some(phases::THREE_PHASE_WYE) => {
+            "three-phase, 4-wire plus equipment grounding conductor, 400Y/230 V"
+        }
+        Some(phases::THREE_PHASE_DELTA) => {
+            "three-phase, 3-wire plus equipment grounding conductor, 230 V"
+        }
+        _ => "single-phase, 2-wire plus equipment grounding conductor, 230 V",
+    };
+    let source = form
+        .and_then(|f| f.distribution_unit.clone())
+        .unwrap_or_else(|| "supply".into());
+    let mains: Vec<&Node> = graph
+        .children(&root.id)
+        .filter(|n| n.node_type == "panel")
+        .collect();
+    let all = graph.preorder(root);
+    let wiring = |nodes: &[&Node]| {
+        let mut kinds: Vec<String> = vec![];
+        for node in nodes {
+            let kind = match (
+                node.conductor_insulation.as_deref(),
+                node.conduit_type.as_deref(),
+            ) {
+                (Some(wire), Some(conduit)) => format!("{wire} in {conduit} conduit"),
+                (Some(wire), None) => wire.to_string(),
+                (None, Some(conduit)) => format!("{conduit} conduit"),
+                (None, None) => continue,
+            };
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        if kinds.is_empty() {
+            "not specified".to_string()
+        } else {
+            kinds.join("; ")
+        }
+    };
+    let feeders: Vec<&Node> = all
+        .iter()
+        .copied()
+        .filter(|n| n.node_type == "panel" && !mains.iter().any(|m| m.id == n.id))
+        .collect();
+    let branches: Vec<&Node> = all
+        .iter()
+        .copied()
+        .filter(|n| n.node_type == "load")
+        .collect();
+    let mut rows = HashMap::new();
+    let disconnects: Vec<String> = mains
+        .iter()
+        .map(|main| {
+            let row = load_row(graph, main, &mut rows);
+            let name = main.schedule_name().unwrap_or_else(|| "Main".into());
+            let pole = doc_value(input.docs, &main.id, "pole")
+                .map(|p| format!(", {p}P"))
+                .unwrap_or_default();
+            format!(
+                "{name}, circuit breaker {} AT / {} AF{pole}",
+                num(row.at),
+                num(row.ampere_frames)
+            )
+        })
+        .collect();
+    vec![
+        format!("(1) Nature of electrical service: {service}, 60 Hz, from the {source}."),
+        "(2) Type of wiring:".into(),
+        format!("a. Service entrance: {}.", wiring(&mains)),
+        format!("b. Feeders and sub-feeders: {}.", wiring(&feeders)),
+        format!("c. Branch circuits: {}.", wiring(&branches)),
+        "(4) System grounding: grounding electrode conductor by Table 2.50.3.17 at the service, and an equipment grounding conductor in every circuit by Table 2.50.6.13, as on the riser diagram and the schedules.".into(),
+        format!(
+            "(5) Main disconnecting means: {}. Overcurrent protection and branch circuit wiring as on the schedules of loads.",
+            if disconnects.is_empty() { "none".into() } else { disconnects.join("; ") }
+        ),
+    ]
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1295,6 +1779,19 @@ fn render(surface: &mut krilla::surface::Surface, ops: &[Op], fonts: &Fonts) {
                     surface.draw_path(&path);
                 }
             }
+            Op::Polygon(points) => {
+                let mut path = PathBuilder::new();
+                path.move_to(points[0][0] as f32, points[0][1] as f32);
+                for [x, y] in &points[1..] {
+                    path.line_to(*x as f32, *y as f32);
+                }
+                path.close();
+                if let Some(path) = path.finish() {
+                    surface.set_stroke(None);
+                    surface.set_fill(Some(Fill::default()));
+                    surface.draw_path(&path);
+                }
+            }
             Op::Circle([cx, cy, r], filled) => {
                 let k = r * 0.5523;
                 let p = |x: f64, y: f64| ((cx + x) as f32, (cy + y) as f32);
@@ -1332,7 +1829,7 @@ fn render(surface: &mut krilla::surface::Surface, ops: &[Op], fonts: &Fonts) {
                 let font = if *bold { &fonts.bold } else { &fonts.regular };
                 surface.draw_glyphs(
                     Point::from_xy(at[0] as f32, at[1] as f32),
-                    &fonts.metrics.glyphs(text, *bold),
+                    &fonts.metrics.krilla_glyphs(text, *bold),
                     font.clone(),
                     text,
                     *size as f32,
@@ -1375,10 +1872,13 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
         metrics: Metrics::new(),
     };
     let riser = std::mem::take(&mut input.riser);
+    draw_legend_and_notes(&mut w, &input, &riser);
     draw_riser(&mut w, &riser);
     draw_schedules(&mut w, &mut input);
     draw_voltage_drops(&mut w, &mut input);
     draw_short_circuits(&mut w, &mut input);
+    draw_coordination(&mut w, &input);
+    draw_arc_flash(&mut w, &input);
 
     let count = w.sheets.len();
     let frames: Vec<Vec<Op>> = w

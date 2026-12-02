@@ -8,7 +8,8 @@
 		{ value: 'voltage-drop', label: 'Voltage Drop' },
 		{ value: 'short-circuit', label: 'Short Circuit' },
 		{ value: 'riser', label: 'Riser' },
-		{ value: 'coordination', label: 'Coordination' }
+		{ value: 'coordination', label: 'Coordination' },
+		{ value: 'arc-flash', label: 'Arc Flash' }
 	] as const;
 	type TabValue = (typeof TABS)[number]['value'];
 </script>
@@ -37,6 +38,7 @@
 	import { ShortCircuitSourceForm } from '#lib/components/custom/short-circuit/index.js';
 	import { RiserDiagram } from '#lib/components/custom/riser/index.js';
 	import { CoordinationStudy } from '#lib/components/custom/coordination/index.js';
+	import { ArcFlashStudy } from '#lib/components/custom/arc-flash/index.js';
 	import { ArrowSquareOutIcon, LightningAIcon } from '#lib/assets/icons.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Poppable } from '#lib/components/custom/popout/index.js';
@@ -57,7 +59,8 @@
 		'voltage-drop': false,
 		'short-circuit': false,
 		riser: false,
-		coordination: false
+		coordination: false,
+		'arc-flash': false
 	});
 	let voltage_activated = $state(false);
 	// Any tab's content can move into its own window; see Poppable.
@@ -67,14 +70,16 @@
 		'voltage-drop': false,
 		'short-circuit': false,
 		riser: false,
-		coordination: false
+		coordination: false,
+		'arc-flash': false
 	});
 	const panels = {
 		'load-sched': loadSchedulePanel,
 		'voltage-drop': voltageDropPanel,
 		'short-circuit': shortCircuitPanel,
 		riser: riserPanel,
-		coordination: coordinationPanel
+		coordination: coordinationPanel,
+		'arc-flash': arcFlashPanel
 	} satisfies Record<TabValue, unknown>;
 
 	// A fresh page starts on its first tab; tell the workspace header, which outlives the page.
@@ -354,5 +359,11 @@
 {#snippet coordinationPanel()}
 	{#if visited_tabs['coordination'] || popped_tabs['coordination']}
 		<CoordinationStudy />
+	{/if}
+{/snippet}
+
+{#snippet arcFlashPanel()}
+	{#if visited_tabs['arc-flash'] || popped_tabs['arc-flash']}
+		<ArcFlashStudy />
 	{/if}
 {/snippet}

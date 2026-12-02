@@ -112,13 +112,18 @@
 				<Label class={cn(field.errors && 'text-destructive')}>{varies_label}</Label>
 				<Input
 					{...field.props}
-					inputmode="numeric"
+					inputmode="decimal"
 					readonly={load_type === 'DEFAULT'}
-					min={1}
 					class={cn('text-muted-foreground', { 'cursor-not-allowed': load_type === 'DEFAULT' })}
 					value={(field.input ?? '') as string}
 					placeholder="Enter {varies_label.toLowerCase()}"
 				/>
+				{#if varies_label === 'Unit VA'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Volt-amperes, not lamp watts: a luminaire at its maximum VA rating (PEC 2017
+						2.20.2.5(D)), ballasts and LED drivers by their ampere ratings (2.20.2.9(B)).
+					</p>
+				{/if}
 			{/if}
 			<FieldErrors errors={field.errors} />
 		</div>

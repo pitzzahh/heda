@@ -74,6 +74,30 @@ fn a_generator_too_small_for_its_panels_is_flagged() {
 }
 
 #[test]
+fn the_standby_load_adds_25_percent_of_the_largest_motor_2_20_3_11() {
+    // 7.2.1.4(B): the load by Article 2.20, whose 2.20.3.11 takes motors by 4.30.2.4.
+    // EP carries 3000 VA of lighting and a 20 A motor (4600 VA): 7600 + 25 % × 4600 =
+    // 8750 VA, over an 8 kVA generator.
+    let mut form = json!({ "distribution_unit": "Service", "phase": "one_phase",
+        "standby_panels": ["EP"], "generator_kva": 8 });
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root", "highest_unit_form": form.take() }),
+        panel("EP", "root", 1.0),
+        lighting("L", "EP", 3000.0),
+        json!({ "id": "M", "node_type": "load", "parent_id": "EP", "circuit_number": 2,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "one_phase_motor_rated_current", "quantity": 1, "varies": 20 } }),
+    ];
+    let mut session = Session::default();
+    session.open(json!({}), nodes).unwrap();
+    let lines = session.riser("root").unwrap().boxes[0].lines.clone();
+    assert!(
+        lines.contains(&"Standby load: 8.75 kVA, OVER".to_string()),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn the_chosen_panels_are_marked() {
     let mut session = Session::default();
     let nodes = vec![

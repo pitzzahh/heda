@@ -13,6 +13,7 @@ import {
 	createProject,
 	loadCurrentProject,
 	overrideField,
+	overrideFields,
 	removeNode,
 	redoEdit,
 	removeNodesById,
@@ -44,6 +45,7 @@ import {
 	getParentNodes,
 	getRiserAsync,
 	getCoordinationAsync,
+	getArcFlashAsync,
 	getSnapshotRevision
 } from './queries/index.js';
 import { patchNode } from './mutations/nodes.js';
@@ -101,7 +103,7 @@ describe('db', () => {
 			phase: default_phases.ONE_PHASE
 		});
 		const root = getNode(single!.root_node_id)!;
-		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 2 });
+		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 4 });
 		expect(root.highest_unit_form?.wye_circuit_defaults).toBeUndefined();
 		// The engine completes a root with the defaults every inserted node gets.
 		expect(root).toMatchObject({
@@ -354,7 +356,7 @@ describe('db', () => {
 					length: 5,
 					conductor_sets: 2,
 					conductor_qty: 2,
-					overrided_at: 200,
+					overrided_at: 250,
 					panel_data: {
 						name: 'LP-F',
 						ambient_temperature: 30,
@@ -365,9 +367,10 @@ describe('db', () => {
 			]
 		});
 		await settled();
-		// 200 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 100 A a set;
-		// 30 mm² THHN is 115 A × 0.8 = 92 A, 38 mm² 104 A (and 115 A at its 75 °C terminations).
-		expect(getNodeById('f')?.conductor_size).toBe(38);
+		// 250 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 125 A a set (sets
+		// in parallel are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A,
+		// 60 mm² 136 A (and 155 A at its 75 °C terminations).
+		expect(getNodeById('f')?.conductor_size).toBe(60);
 	});
 
 	it('rates branch breakers by duty and dwelling circuit (PEC 2017 2.10.2.3(A), 2.10.1.11(C))', async () => {
@@ -908,6 +911,16 @@ describe('incremental writes and reads', () => {
 		return { root, a, a1, deep, b, b_load };
 	}
 
+	it('refuses an ampere frame below the trip rating and writes nothing', async () => {
+		const { a1, deep } = await buildTree();
+		const row = () => getComputedLoads(a1.id)[0]!;
+		expect(await overrideFields(deep.id, { at: 100, ampere_frames: 50 })).toMatch(/AF.*AT/);
+		expect(getNode(deep.id)?.overrided_at).toBeUndefined();
+		expect(await overrideFields(deep.id, { at: 100, ampere_frames: 100 })).toBeUndefined();
+		await settled();
+		expect(row()).toMatchObject({ at: 100, ampere_frames: 100 });
+	});
+
 	it('recomputes only the edited branch and its ancestors', async () => {
 		const { root, a, deep, b } = await buildTree();
 		const [before_a, before_b] = getComputedLoads(root);
@@ -1036,7 +1049,7 @@ describe('incremental writes and reads', () => {
 			distribution_unit: 'Transformer',
 			phase: default_phases.ONE_PHASE,
 			pec_2017_sizing: true,
-			pec_2017_revision: 2,
+			pec_2017_revision: 4,
 			...source
 		});
 		expect(await updateShortCircuitSource(a.id, source)).toBeUndefined();
@@ -1542,9 +1555,10 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		})!;
 		expect([back.pole, back.conductor_qty]).toEqual(['1', 2]);
 
+		// The user's 1 pole would be too few on three phases (PEC 2017 2.40.1.15): it takes 3.
 		await patchNode(b.id, { conductor_qty: 3 });
-		const kept = await to3p(b.id, 3);
-		expect([kept.pole, kept.conductor_qty]).toEqual(['1', 3]);
+		const raised = await to3p(b.id, 3);
+		expect([raised.pole, raised.conductor_qty]).toEqual(['3', 3]);
 	});
 
 	it('drag and drop refuses moves that break the tree or the supply', async () => {
@@ -1724,7 +1738,9 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 			['EP', 'Light 1', '7.0.6.3'],
 			['MDP', 'Light 1', '7.0.6.3'],
 			['EP', 'Light 2', '7.0.6.3'],
-			['MDP', 'Light 2', '7.0.6.3']
+			['MDP', 'Light 2', '7.0.6.3'],
+			// MDP is common to EP and the normal LP: 7.0.2.1(B)(5)(b)(ii).
+			['MDP', 'LP', '7.0.2.1(B)(5)(b)(ii)']
 		]);
 		expect(study.every((p) => p.status.kind === 'needs_documentation')).toBe(true);
 
@@ -1742,5 +1758,48 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 		// A normal panel again: nothing left to coordinate.
 		await updateNode({ id: ep.id, parent_id: mdp.id, panel_data: panel('EP', 1, null) });
 		expect(await getCoordinationAsync()).toEqual([]);
+	});
+});
+
+describe('arc-flash hazard analysis, PEC 2017 1.3.2.1(F)(6)', () => {
+	it('waits for the clearing time, then gives the energy and the Appendix H PPE', async () => {
+		resetData();
+		const created = await createProject('Arc flash', {
+			distribution_unit: 'Transformer',
+			phase: default_phases.THREE_PHASE_WYE
+		});
+		const root = created!.root_node_id;
+		await updateShortCircuitSource(root, {
+			utility_sc_kva: 1_000_000,
+			transformer_kva: 500,
+			transformer_z_percent: 5
+		});
+		const mdp = await add({
+			parent_id: root,
+			panel_data: {
+				name: 'MDP',
+				circuit_number: 1,
+				ambient_temperature: 30,
+				length: 10,
+				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
+				phase: default_phases.THREE_PHASE_WYE
+			}
+		});
+		const [unset] = await getArcFlashAsync();
+		expect(unset.voltage).toBe(400);
+		expect(unset.arcing_current).toBeGreaterThan(0);
+		expect(unset.status).toEqual({ kind: 'clearing_time_not_set' });
+
+		await patchNode(mdp.id, { arc_flash_equipment: 'switchgear', arc_flash_clearing_time: 0.05 });
+		const [set] = await getArcFlashAsync();
+		expect(set.equipment).toBe('switchgear');
+		expect(set.working_distance_mm).toBe(610);
+		expect(set.status).toMatchObject({ kind: 'computed', category: 0 });
+		// Appendix H category 0: no arc rating, untreated cotton.
+		expect(set.ppe).toBe('4.5 - 14.0 oz/yd² untreated cotton');
+
+		// Blank clears it again.
+		await patchNode(mdp.id, { arc_flash_clearing_time: undefined });
+		expect((await getArcFlashAsync())[0].status).toEqual({ kind: 'clearing_time_not_set' });
 	});
 });

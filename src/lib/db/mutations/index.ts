@@ -17,6 +17,7 @@ export {
 	changePhaseAssignments,
 	changePole,
 	overrideField,
+	overrideFields,
 	setGeneratorKva,
 	setServiceEntrance,
 	setSmallDwelling,

@@ -234,3 +234,79 @@ fn adds_an_overload_column_only_where_a_motor_has_its_nameplate_current() {
     assert_eq!(cell(lp1, 8, col).0, &Cell::Number(9.0));
     assert_eq!(cell(lp1, 9, col), (&text("N/A"), Style::Total));
 }
+
+/// The wye fixture with a 10 HP Design B motor (18 A at 400 V) on MDP.
+fn with_motor() -> Layout {
+    let mut nodes = nodes("three_phase_wye");
+    nodes.push(json!({
+        "id": "M1", "node_type": "load", "parent_id": "MDP", "circuit_number": 2,
+        "conductor_sets": 1, "conductor_qty": 3, "pole": "3",
+        "load_data": { "load_description": "1 - Compressor", "load_type": "three_phase_motor_horse_power",
+            "quantity": 1, "varies": "18", "horsepower": "10", "motor_type": "design_b" }
+    }));
+    let mut session = Session::default();
+    session.open(project(), nodes).unwrap();
+    session
+        .workbook_layout(Kind::LoadSchedule, "root", "Test".into())
+        .unwrap()
+}
+
+/// The row whose first cell is `text`.
+fn row_of(sheet: &Sheet, text: &str) -> u32 {
+    sheet
+        .cells
+        .iter()
+        .find(|c| c.1 == 0 && c.2 == Cell::Text(text.into()))
+        .unwrap_or_else(|| panic!("no row {text:?}"))
+        .0
+}
+
+#[test]
+fn lists_each_motor_s_items_under_its_panel_1_3_2_1_e_1_g_2() {
+    let book = with_motor();
+    let mdp = &book.sheets[1];
+    let at = row_of(mdp, "MOTOR LOADS");
+    assert_eq!(cell(mdp, at + 2, 3).0, &text("RATING (HP)"));
+    // 10 HP at 400 V: FLC 18 A (Table 4.30.14.4), LRC 107 A (Table 4.30.14.5(B), Design B).
+    let row: Vec<Cell> = (0..8).map(|c| cell(mdp, at + 3, c).0.clone()).collect();
+    assert_eq!(
+        row,
+        [
+            Cell::Number(2.0),
+            text("1 - Compressor"),
+            text("Design B"),
+            text("10"),
+            Cell::Number(3.0),
+            Cell::Number(400.0),
+            Cell::Number(18.0),
+            Cell::Number(107.0),
+        ]
+    );
+}
+
+#[test]
+fn gives_a_three_phase_panel_its_line_currents_1_3_2_1_e_3_e() {
+    // LP-1 puts 800 VA on phase A, the motor 1.732 × 400 × 18 / 3 = 4156.8 VA on each:
+    // A (800 + 4156.8) / 230 = 21.55 A, B and C 4156.8 / 230 = 18.07 A.
+    let book = with_motor();
+    let mdp = &book.sheets[1];
+    let at = row_of(mdp, "LINE CURRENT (A)");
+    assert_eq!(
+        cell(mdp, at, 1).0,
+        &text(": A 21.55 A, B 18.07 A, C 18.07 A")
+    );
+    assert_eq!(cell(mdp, at - 1, 0).0, &text("TOTAL"));
+}
+
+#[test]
+fn counts_lighting_and_receptacle_outlets_1_3_2_1_e_2() {
+    let book = layout("one_phase", Kind::LoadSchedule, "root");
+    let lp1 = &book.sheets[2];
+    // Single-phase columns A–Q, then OUTLETS (Lighting, Receptacle) at R–S.
+    assert_eq!(cell(lp1, 4, 17).0, &text("OUTLETS"));
+    assert_eq!(cell(lp1, 5, 17).0, &text("Lighting"));
+    assert_eq!(cell(lp1, 5, 18).0, &text("Receptacle"));
+    // Lights: a lighting load of 1 outlet.
+    assert_eq!(cell(lp1, 6, 17).0, &Cell::Number(1.0));
+    assert_eq!(cell(lp1, 6, 18).0, &text(""));
+}

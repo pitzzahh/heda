@@ -1,9 +1,10 @@
 <script lang="ts" module>
-	import { type ColumnDef } from '@tanstack/table-core';
+	import type { RowData } from '@tanstack/svelte-table';
+	import type { ColumnDef } from '#lib/types/table.js';
 	import type { Node } from '#lib/types/db.js';
 
-	type DataTableProps<TData, TValue> = {
-		columns: ColumnDef<TData, TValue>[];
+	type DataTableProps<TData extends RowData> = {
+		columns: ColumnDef<TData>[];
 		data: TData[];
 		is_footer_shown: boolean;
 		highest_unit?: NonNullable<Node['highest_unit_form']>;
@@ -20,10 +21,10 @@
 	const PINNED = 'max-lg:sticky max-lg:left-0';
 </script>
 
-<script lang="ts" generics="TData extends { id?: string }, TValue">
-	import { getCoreRowModel } from '@tanstack/table-core';
+<script lang="ts" generics="TData extends RowData & { id?: string }">
+	import { createTable, FlexRender } from '@tanstack/svelte-table';
 	import { VirtualWindow } from '#lib/hooks/virtual-window.svelte.js';
-	import { createSvelteTable, FlexRender } from '#lib/components/ui/data-table/index.js';
+	import { TABLE_FEATURES } from './features.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { getTableStyle } from '#lib/components/ui/table/context.js';
@@ -33,13 +34,8 @@
 	import TableActionDialogs from './table-action-dialogs.svelte';
 	import { TableActionsState, setTableActions } from './table-actions.svelte.js';
 
-	let {
-		data,
-		columns,
-		is_footer_shown,
-		highest_unit,
-		is_in_vd_table
-	}: DataTableProps<TData, TValue> = $props();
+	let { data, columns, is_footer_shown, highest_unit, is_in_vd_table }: DataTableProps<TData> =
+		$props();
 
 	setTableActions(new TableActionsState());
 	const pin_first = $derived(!is_in_vd_table);
@@ -72,20 +68,18 @@
 		});
 	});
 
-	const table = createSvelteTable({
+	const table = createTable({
+		features: TABLE_FEATURES,
 		get data() {
 			return table_data;
 		},
 		get columns() {
 			return columns;
-		},
-		getCoreRowModel: getCoreRowModel()
+		}
 	});
 
 	const rows = $derived(table.getRowModel().rows);
-	const leafColumnCount = $derived(
-		Math.max(table.getVisibleLeafColumns().length, table.getAllLeafColumns().length)
-	);
+	const leafColumnCount = $derived(table.getAllLeafColumns().length);
 	const rowClasses = $derived(tableVariants(getTableStyle()()).row());
 	const cellClasses = $derived(tableVariants(getTableStyle()()).cell());
 
@@ -137,10 +131,7 @@
 								})}
 							>
 								{#if !header.isPlaceholder}
-									<FlexRender
-										content={header.column.columnDef.header}
-										context={header.getContext()}
-									/>
+									<FlexRender {header} />
 								{/if}
 							</Table.Head>
 						{/each}
@@ -174,15 +165,12 @@
 
 					{#each visibleRows as visibleRow (visibleRow.key)}
 						{@const row = visibleRow.row}
-						{@const cells = row.getVisibleCells()}
+						{@const cells = row.getAllCells()}
 						<tr
 							{@attach measureRow}
 							data-slot="table-row"
 							data-index={visibleRow.index}
-							data-state={row.getIsSelected() && 'selected'}
-							class={cn(rowClasses, 'even:bg-muted/30', {
-								'bg-primary/5': row.getIsSelected()
-							})}
+							class={cn(rowClasses, 'even:bg-muted/30')}
 						>
 							{#each cells as cell, cellIdx (cell.id)}
 								<td
@@ -194,7 +182,7 @@
 										[PINNED + ' bg-card']: pin_first && cellIdx === 0
 									})}
 								>
-									<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />
+									<FlexRender {cell} />
 								</td>
 							{/each}
 						</tr>
@@ -228,10 +216,7 @@
 										})}
 									>
 										{#if !header.isPlaceholder}
-											<FlexRender
-												content={header.column.columnDef.footer}
-												context={header.getContext()}
-											/>
+											<FlexRender footer={header} />
 										{/if}
 									</Table.Head>
 								{/each}

@@ -92,27 +92,47 @@ fn parallel_sets_count_by_their_equivalent_area() {
 }
 
 #[test]
-fn the_sets_of_each_service_disconnect_add_up_note_3() {
-    // Two service panels of 100 mm² each: 200 mm² → GEC 50 mm², jumper 50 mm².
+fn the_sets_of_each_service_disconnect_add_up_note_3_for_the_gec() {
+    // Two service panels of 100 mm² each: 200 mm² → GEC 50 mm² (Table 2.50.3.17).
+    // 2.50.2.9(D)(2): the main bonding jumper of each enclosure is sized on the largest
+    // ungrounded service conductor serving it, 100 mm² → 30 mm² (Table 2.50.5.13(C)(1)).
     let lines = supply_lines(
         json!({ "phase": "one_phase" }),
         vec![panel("MDP-1", 1.0, 100.0), panel("MDP-2", 1.0, 100.0)],
     );
     assert_eq!(
-        lines[1..3],
-        ["GEC ≥ 50 mm² Cu", "Main bonding jumper ≥ 50 mm² Cu"]
+        lines[1..5],
+        [
+            "GEC ≥ 50 mm² Cu",
+            "Main bonding jumpers:",
+            "MDP-1 ≥ 30 mm² Cu",
+            "MDP-2 ≥ 30 mm² Cu"
+        ]
     );
 }
 
 #[test]
-fn a_transformer_is_a_separately_derived_system_with_a_system_bonding_jumper() {
-    // 2.50.2.11(A)(1) and (A)(5): sized the same way, from the derived conductors.
+fn a_service_transformer_still_takes_a_main_bonding_jumper_2_50_2_9_d_1() {
+    // The utility's transformer supplies a service (2.50.2.5), not a separately derived
+    // system (2.50.2.11): 60 mm² → GEC 22 mm², main bonding jumper 22 mm².
     let lines = supply_lines(
         json!({ "phase": "one_phase", "transformer_kva": 50 }),
         vec![panel("MDP", 1.0, 60.0)],
     );
     assert!(lines.contains(&"GEC ≥ 22 mm² Cu".to_string()), "{lines:?}");
-    assert!(lines.contains(&"System bonding jumper ≥ 22 mm² Cu".to_string()));
+    assert!(lines.contains(&"Main bonding jumper ≥ 22 mm² Cu".to_string()));
+    assert!(!lines.iter().any(|line| line.starts_with("System")));
+}
+
+#[test]
+fn a_feeder_supplied_building_has_no_main_bonding_jumper_2_50_2_13_b_1() {
+    // Its grounded conductor is not connected to the EGC or the electrode; it still has a
+    // GEC (2.50.2.13(E), Table 2.50.3.17): 38 mm² → 14 mm².
+    let lines = supply_lines(
+        json!({ "phase": "one_phase", "is_service": false }),
+        vec![panel("MDP", 1.0, 38.0)],
+    );
+    assert_eq!(lines[1..], ["GEC ≥ 14 mm² Cu"]);
 }
 
 #[test]
@@ -179,13 +199,20 @@ fn single_phase_sets_add_up_per_line_note_3() {
             on_line(panel("C", 1.0, 30.0), "C"),
         ],
     );
+    // Each enclosure's main bonding jumper is sized on its own 30 mm² (2.50.2.9(D)(2)).
     assert_eq!(
-        lines[1..3],
-        ["GEC ≥ 8 mm² Cu", "Main bonding jumper ≥ 8 mm² Cu"]
+        lines[1..6],
+        [
+            "GEC ≥ 8 mm² Cu",
+            "Main bonding jumpers:",
+            "A ≥ 8 mm² Cu",
+            "B ≥ 8 mm² Cu",
+            "C ≥ 8 mm² Cu"
+        ]
     );
     // Delta, one 60 mm² set on each pair: every line carries two, 120 mm². Table
-    // 2.50.3.17 and Table 2.50.5.13(C)(1) give 30 mm² for it (180 mm² in all would be
-    // the GEC's 50 mm²).
+    // 2.50.3.17 gives 30 mm² for it (180 mm² in all would be 50 mm²); each enclosure's
+    // jumper is sized on its 60 mm², 22 mm² by Table 2.50.5.13(C)(1).
     let lines = supply_lines(
         json!({ "phase": "three_phase_delta" }),
         vec![
@@ -195,15 +222,21 @@ fn single_phase_sets_add_up_per_line_note_3() {
         ],
     );
     assert_eq!(
-        lines[1..3],
-        ["GEC ≥ 30 mm² Cu", "Main bonding jumper ≥ 30 mm² Cu"]
+        lines[1..6],
+        [
+            "GEC ≥ 30 mm² Cu",
+            "Main bonding jumpers:",
+            "AB ≥ 22 mm² Cu",
+            "BC ≥ 22 mm² Cu",
+            "CA ≥ 22 mm² Cu"
+        ]
     );
 }
 
 #[test]
 fn an_unsized_supply_conductor_gives_no_gec_size() {
     // 500 kVA at 230 V is 2 174 A: no conductor in Table 3.10.2.6(B)(16) carries it, so
-    // the supply's equivalent area, and the GEC and jumper sized on it, are unknown.
+    // the supply's equivalent area, the GEC sized on it and BIG's jumper are unknown.
     let mut big = panel("BIG", 1.0, 0.0);
     big.as_object_mut()
         .unwrap()
@@ -230,10 +263,12 @@ fn an_unsized_supply_conductor_gives_no_gec_size() {
     assert_eq!(session.snapshot().computed.rows["BIG"].conductor_size, -1.0);
     let lines = session.riser("root").unwrap().boxes[0].lines.clone();
     assert_eq!(
-        lines[1..3],
+        lines[1..5],
         [
             "GEC: supply conductors unsized",
-            "Main bonding jumper: unsized"
+            "Main bonding jumpers:",
+            "MDP ≥ 14 mm² Cu",
+            "BIG: unsized"
         ]
     );
 }

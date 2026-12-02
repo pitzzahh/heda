@@ -139,6 +139,28 @@ fn keeps_poles_a_user_changed_and_single_phase_files_as_they_are() {
     assert_eq!(migrate(single)[2]["pole"], "2");
 }
 
+/// PEC 2017 2.40.1.15(A), (B) (PDF p.109): a pole on each ungrounded conductor. Revision 3
+/// gives a breaker saved with fewer the circuit's count, once; enough poles stay as they are.
+#[test]
+fn gives_too_few_poles_one_on_each_ungrounded_conductor() {
+    let mut delta = legacy_nodes();
+    delta[0]["highest_unit_form"]["phase"] = json!("three_phase_delta");
+    delta[1]["panel_data"]["phase"] = json!("three_phase_delta");
+    delta[1]["pole"] = json!("2");
+    delta[1]["conductor_qty"] = json!(3);
+    delta[2]["pole"] = json!("1");
+    let migrated = migrate(delta);
+    // The delta panel is three-phase: 3; the lighting load is line to line: 2.
+    assert_eq!(migrated[1]["pole"], "3");
+    assert_eq!(migrated[1]["conductor_qty"], 3);
+    assert_eq!(migrated[2]["pole"], "2");
+
+    // A single-phase 230 V circuit has two ungrounded wires: a 1-pole breaker gets 2.
+    let mut single = legacy_nodes();
+    single[2]["pole"] = json!("1");
+    assert_eq!(migrate(single)[2]["pole"], "2");
+}
+
 #[test]
 fn flags_a_pre_pec_file_for_the_notice_then_marks_it_once() {
     let migrated = migrate_file(project(), legacy_nodes()).unwrap();
@@ -287,4 +309,50 @@ fn open_file_answers_the_migrated_session_and_a_rejected_file_empties_it() {
     let snapshot = dispatch(&mut session, "snapshot", json!({})).unwrap();
     assert_eq!(snapshot["nodes"], json!([]));
     assert_eq!(snapshot["project"], Value::Null);
+}
+
+#[test]
+fn revision_4_gives_general_lighting_presets_their_table_2_20_2_3_occupancy() {
+    let lighting = |id: &str, description: &str| {
+        json!({
+            "id": id, "node_type": "load", "parent_id": "root",
+            "load_data": { "load_description": description, "load_type": "general_lighting",
+                "quantity": 100, "varies": "24", "config_preference": "DEFAULT" }
+        })
+    };
+    let nodes = migrate(vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "one_phase", "pec_2017_revision": 3 } }),
+        lighting("dwelling", "100 - Dwelling Unit"),
+        lighting("office", "100 - Office Buildings"),
+        lighting("other", "100 - Lobby"),
+    ]);
+    assert_eq!(
+        by_id(&nodes, "dwelling")["load_data"]["occupancy"],
+        "dwelling"
+    );
+    assert_eq!(by_id(&nodes, "office")["load_data"]["occupancy"], "offices");
+    assert_eq!(by_id(&nodes, "other")["load_data"].get("occupancy"), None);
+}
+
+#[test]
+fn revision_4_names_default_lighting_presets_in_va() {
+    // PEC 2017 2.20.2.5(D): a luminaire is calculated at its maximum VA rating.
+    let outlet = |id: &str, preference: &str| {
+        json!({
+            "id": id, "node_type": "load", "parent_id": "root",
+            "load_data": { "load_description": "4 - Lighting Outlet (100W)",
+                "load_type": "lighting_load", "quantity": 4, "varies": "100",
+                "config_preference": preference }
+        })
+    };
+    let nodes = migrate(vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "one_phase", "pec_2017_revision": 3 } }),
+        outlet("default", "DEFAULT"),
+        outlet("custom", "CUSTOM"),
+    ]);
+    let description = |id| by_id(&nodes, id)["load_data"]["load_description"].clone();
+    assert_eq!(description("default"), "4 - Lighting Outlet (100 VA)");
+    assert_eq!(description("custom"), "4 - Lighting Outlet (100W)");
 }

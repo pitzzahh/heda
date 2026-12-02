@@ -30,6 +30,18 @@ function blur(input: HTMLInputElement) {
 describe('KaicCell', () => {
 	const props = { kaic: 5, node: { id: 'n' } as never };
 
+	test('asks the rating at the circuit voltage (PEC 2017 1.10.1.9)', () => {
+		const component = mount(KaicCell, {
+			target: document.body,
+			props: { kaic: 5, node: { id: 'n', voltage: 400 } as never }
+		});
+		const input = document.querySelector('input')!;
+		expect(input.title).toBe(
+			"Interrupting rating (kA) at the circuit's nominal voltage, 400 V (PEC 2017 1.10.1.9)"
+		);
+		unmount(component);
+	});
+
 	test('saves a new rating on blur', async () => {
 		const component = mount(KaicCell, { target: document.body, props });
 		const input = document.querySelector('input')!;

@@ -124,8 +124,7 @@ impl<'a> Tree<'a> {
                 continue;
             }
             subtree.push(node);
-            let children: Vec<&Node> = self.graph.children(&node.id).collect();
-            stack.extend(children.into_iter().rev());
+            stack.extend(self.graph.children(&node.id).rev());
         }
         subtree
     }
@@ -185,6 +184,23 @@ fn move_error(tree: Tree, node: &Node, parent_id: &str) -> Option<&'static str> 
     phases::supply_error(node, Some(parent), &[])
 }
 
+/// A motor row's quantity counts motors (PEC 2017 4.30.2.4, 4.30.4.3): a whole number, 1 or more.
+fn motor_quantity_error(node: &Node) -> Option<&'static str> {
+    let data = node.load_data.as_ref()?;
+    let quantity = data.quantity.unwrap_or(1.0);
+    (crate::sizing::is_motor(node.load_type()) && (quantity < 1.0 || quantity.fract() != 0.0))
+        .then_some("A motor quantity is a whole number of motors, 1 or more.")
+}
+
+/// Why `doc`'s breaker has too few poles for its circuit (PEC 2017 2.40.1.15), else `None`.
+fn pole_error(doc: &Value, system_phase: Option<&str>) -> Option<String> {
+    let poles: u8 = doc["pole"].as_str()?.parse().ok()?;
+    let least = phases::min_poles(&parse(doc).ok()?, system_phase);
+    (poles < least).then(|| {
+        format!("This circuit has {least} ungrounded conductors: its breaker needs a pole on each, {least} poles at least (PEC 2017 2.40.1.15).")
+    })
+}
+
 /// Sets `node[name]`, or removes it for `None`.
 fn set_or_remove(node: &mut Value, name: &str, value: Option<Value>) {
     let Some(fields) = node.as_object_mut() else {
@@ -210,8 +226,9 @@ fn has_pole_and_qty(node: &Value, (pole, qty): (&str, u32)) -> bool {
 }
 
 /// Applies `patches`, later ones for the same node on top of earlier ones. Unknown ids
-/// are skipped. Nothing is written for a patch that changes nothing.
-pub fn patch_nodes(tree: Tree, patches: Vec<Patch>) -> Plan {
+/// are skipped. Nothing is written for a patch that changes nothing. A new pole count
+/// fewer than the circuit's ungrounded conductors is refused (`pole_error`).
+pub fn patch_nodes(tree: Tree, patches: Vec<Patch>) -> Result<Plan, String> {
     let mut order = Vec::new();
     let mut patched: HashMap<String, Value> = HashMap::new();
     for patch in patches {
@@ -250,13 +267,20 @@ pub fn patch_nodes(tree: Tree, patches: Vec<Patch>) -> Plan {
         }
         patched.insert(patch.id, doc);
     }
-    Plan {
+    for (id, doc) in &patched {
+        if tree.doc(id).map(|old| &old["pole"]) != Some(&doc["pole"]) {
+            if let Some(error) = pole_error(doc, tree.system_phase(id)) {
+                return Err(error);
+            }
+        }
+    }
+    Ok(Plan {
         put: order
             .into_iter()
             .filter_map(|id| patched.remove(&id).filter(|doc| tree.doc(&id) != Some(doc)))
             .collect(),
         ..Plan::default()
-    }
+    })
 }
 
 /// A new circuit under `parent_id`: a panel, or a load when `input` has load data. It
@@ -290,7 +314,10 @@ pub fn add_node(
     node["circuit_number"] = circuit_number;
     set_or_remove(&mut node, "panel_data", input.panel_data);
     set_or_remove(&mut node, "load_data", input.load_data);
-    if let Some(error) = phases::supply_error(&parse(&node)?, Some(&parse(parent)?), &[]) {
+    let (parsed, parent_node) = (parse(&node)?, parse(parent)?);
+    if let Some(error) = motor_quantity_error(&parsed)
+        .or_else(|| phases::supply_error(&parsed, Some(&parent_node), &[]))
+    {
         return Err(error.into());
     }
     if let Some((pole, qty)) = defaults::circuit_defaults(&node, tree.system_phase(parent_id)) {
@@ -335,13 +362,17 @@ pub fn update_node(
         .flatten()
         .or_else(|| {
             let next_node = parse(&next).ok()?;
-            phases::supply_error(&next_node, tree.node(parent_id), &children)
+            motor_quantity_error(&next_node)
+                .or_else(|| phases::supply_error(&next_node, tree.node(parent_id), &children))
         });
     if let Some(error) = error {
         return Err(error.into());
     }
     let system_phase = tree.system_phase(id);
-    if has_pole_and_qty(existing, pole_and_qty(existing, system_phase)) {
+    // Untouched poles follow the circuit; the user's are kept unless now too few (2.40.1.15).
+    if has_pole_and_qty(existing, pole_and_qty(existing, system_phase))
+        || pole_error(&next, system_phase).is_some()
+    {
         let (pole, qty) = pole_and_qty(&next, system_phase);
         next["pole"] = json!(pole);
         next["conductor_qty"] = json!(qty);

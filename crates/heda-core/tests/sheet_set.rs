@@ -67,10 +67,13 @@ fn every_sheet_carries_the_1_3_2_2_title_block() {
     assert_eq!(
         titles,
         [
+            "LEGEND AND GENERAL NOTES",
             "RISER DIAGRAM",
             "SCHEDULE OF LOADS",
             "VOLTAGE DROP CALCULATION",
-            "SHORT CIRCUIT CALCULATION"
+            "SHORT CIRCUIT CALCULATION",
+            // Its panels are single-phase, which the sheet says IEEE 1584-2002 leaves out.
+            "ARC-FLASH HAZARD ANALYSIS"
         ]
     );
     let count = sheets.len();
@@ -99,7 +102,7 @@ fn every_sheet_carries_the_1_3_2_2_title_block() {
 #[test]
 fn prints_each_schedule_and_marks_overrides() {
     let sheets = sheets("760x1000", true);
-    let schedule = &sheets[1].1;
+    let schedule = &sheets[2].1;
     let has = |text: &str| schedule.iter().any(|t| t == text);
     for heading in [
         "PANELBOARD SCHEDULE: Utility Service",
@@ -120,13 +123,13 @@ fn prints_each_schedule_and_marks_overrides() {
     // Panels total their circuits; the root (the supply) does not.
     assert_eq!(schedule.iter().filter(|t| *t == "TOTAL").count(), 2);
     // Nothing on the other sheets is overridden.
-    assert!(!sheets[2].1.iter().any(|t| t.starts_with("* Set by")));
+    assert!(!sheets[3].1.iter().any(|t| t.starts_with("* Set by")));
 }
 
 #[test]
 fn draws_the_riser_with_its_feeder_labels() {
     let sheets = sheets("760x1000", true);
-    let riser = &sheets[0].1;
+    let riser = &sheets[1].1;
     assert!(riser.iter().any(|t| t == "Utility Service"));
     assert!(riser
         .iter()
@@ -238,6 +241,34 @@ fn refuses_a3_above_3680_va_1_3_1_1_c() {
 }
 
 #[test]
+fn refuses_a3_while_a_load_is_unsized_1_3_1_1_c() {
+    // 1.3.1.1(C) caps A3 at a total load of 3680 VA; a load with no rating counts as
+    // 0 VA, so the total can't be checked until every load is sized.
+    let mut unrated = small_dwelling(nodes(false));
+    unrated[3]["load_data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("varies");
+    let mut session = Session::default();
+    session.open(project("A3"), unrated).unwrap();
+    let error = session
+        .sheet_set("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap_err();
+    assert!(
+        error.contains("Lights") && error.contains("1.3.1.1(C)"),
+        "{error}"
+    );
+    // The same project with every load sized (2 × 400 VA) may use A3.
+    let mut session = Session::default();
+    session
+        .open(project("A3"), small_dwelling(nodes(false)))
+        .unwrap();
+    session
+        .sheet_set("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+}
+
+#[test]
 fn dispatch_file_writes_the_sheet_set() {
     let mut session = Session::default();
     session.open(project("760x1000"), nodes(true)).unwrap();
@@ -253,7 +284,7 @@ fn dispatch_file_writes_the_sheet_set() {
 
 #[test]
 fn prints_the_overload_column_only_with_a_nameplate_motor() {
-    assert!(!sheets("760x1000", true)[1]
+    assert!(!sheets("760x1000", true)[2]
         .1
         .iter()
         .any(|t| t == "OVERLOAD (A)"));
@@ -270,7 +301,7 @@ fn prints_the_overload_column_only_with_a_nameplate_motor() {
         .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
         .unwrap();
     // PEC 2017 4.30.3.2(A)(1): 7.2 A × 1.25 = 9 A.
-    let schedule = &sheets[1].1;
+    let schedule = &sheets[2].1;
     let at = schedule
         .iter()
         .position(|t| t == "OVERLOAD (A)")
@@ -297,4 +328,272 @@ fn a_long_owner_name_prints_in_full_in_the_title_block() {
     for word in owner.split(' ') {
         assert!(printed.contains(word), "owner word {word:?} is missing");
     }
+}
+
+/// The schedule sheet after `extra` loads join LP-1, on a `phase` supply and MDP.
+fn schedule_with(phase: &str, extra: Vec<Value>) -> Vec<String> {
+    let mut nodes = nodes(true);
+    nodes[0]["highest_unit_form"]["phase"] = json!(phase);
+    nodes[1]["panel_data"]["phase"] = json!(phase);
+    nodes.extend(extra);
+    let mut session = Session::default();
+    session.open(project("760x1000"), nodes).unwrap();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+    sheets
+        .into_iter()
+        .find(|(title, _)| title == "SCHEDULE OF LOADS")
+        .unwrap()
+        .1
+}
+
+fn motor(id: &str, parent: &str, circuit: f64, load_data: Value) -> Value {
+    json!({
+        "id": id, "node_type": "load", "parent_id": parent, "circuit_number": circuit,
+        "conductor_sets": 1, "conductor_qty": 2, "pole": "2", "load_data": load_data
+    })
+}
+
+/// The cells of the table row that starts at `description`.
+fn row_after<'a>(texts: &'a [String], description: &str) -> &'a [String] {
+    let at = texts
+        .iter()
+        .rposition(|t| t == description)
+        .unwrap_or_else(|| panic!("no row {description:?}"));
+    &texts[at..]
+}
+
+#[test]
+fn lists_motor_type_horsepower_flc_lrc_and_phases_1_3_2_1_e_1_g_2() {
+    let schedule = schedule_with(
+        "one_phase",
+        vec![
+            motor(
+                "Pump",
+                "LP-1",
+                3.0,
+                json!({ "load_description": "1 - Pump",
+                "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": "8",
+                "horsepower": "1" }),
+            ),
+            // An older file kept only the full-load current: Table 4.30.14.2 maps 4.9 A back to 1/2 HP.
+            motor(
+                "Fan",
+                "LP-1",
+                4.0,
+                json!({ "load_description": "1 - Fan",
+                "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": "4.9" }),
+            ),
+        ],
+    );
+    assert!(schedule.iter().any(|t| t == "MOTOR LOADS: LP-1"));
+    for header in ["TYPE", "RATING (HP)", "PHASES", "FLC (A)", "LRC (A)"] {
+        assert!(schedule.iter().any(|t| t == header), "no {header:?}");
+    }
+    // 1 HP: FLC 8 A (Table 4.30.14.2, 230 V), LRC 48 A (Table 4.30.14.5(A), 230 V).
+    assert_eq!(
+        row_after(&schedule, "1 - Pump")[..7],
+        ["1 - Pump", "Single-phase AC", "1", "1", "230", "8", "48"]
+    );
+    // 1/2 HP: FLC 4.9 A, LRC 29.4 A.
+    assert_eq!(
+        row_after(&schedule, "1 - Fan")[..7],
+        [
+            "1 - Fan",
+            "Single-phase AC",
+            "1/2",
+            "1",
+            "230",
+            "4.9",
+            "29.4"
+        ]
+    );
+    // No motor on MDP: no motor table for it.
+    assert!(!schedule.iter().any(|t| t == "MOTOR LOADS: MDP"));
+}
+
+#[test]
+fn gives_a_polyphase_lrc_only_for_design_b_c_d_table_4_30_14_5_b() {
+    let schedule = schedule_with(
+        "three_phase_wye",
+        vec![
+            motor(
+                "M1",
+                "MDP",
+                2.0,
+                json!({ "load_description": "1 - Compressor",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18",
+                "horsepower": "10", "motor_type": "design_b" }),
+            ),
+            // No design letter: Table 4.30.14.5(B) covers Design B, C and D only.
+            motor(
+                "M2",
+                "MDP",
+                3.0,
+                json!({ "load_description": "1 - Blower",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18",
+                "horsepower": "10" }),
+            ),
+        ],
+    );
+    // 10 HP at 400 V: FLC 18 A (Table 4.30.14.4), LRC 107 A (Table 4.30.14.5(B)).
+    assert_eq!(
+        row_after(&schedule, "1 - Compressor")[..7],
+        ["1 - Compressor", "Design B", "10", "3", "400", "18", "107"]
+    );
+    assert_eq!(
+        row_after(&schedule, "1 - Blower")[..7],
+        ["1 - Blower", "Squirrel cage", "10", "3", "400", "18", "-"]
+    );
+}
+
+#[test]
+fn prints_a_three_phase_panel_s_line_currents_1_3_2_1_e_3_e() {
+    // MDP (3P-Y) feeds LP-1 (800 VA on phase A) and a 10 HP motor of 18 A at 400 V:
+    // 1.732 × 400 × 18 = 12 470.4 VA, a third (4156.8 VA) on each phase.
+    // Line A: (800 + 4156.8) / 230 = 21.55 A; B and C: 4156.8 / 230 = 18.07 A.
+    let schedule = schedule_with(
+        "three_phase_wye",
+        vec![motor(
+            "M1",
+            "MDP",
+            2.0,
+            json!({ "load_description": "1 - Compressor",
+                "load_type": "three_phase_motor_horse_power", "quantity": 1, "varies": "18" }),
+        )],
+    );
+    assert!(
+        schedule
+            .iter()
+            .any(|t| t == "LINE CURRENT: A 21.55 A, B 18.07 A, C 18.07 A"),
+        "{schedule:?}"
+    );
+}
+
+#[test]
+fn counts_lighting_and_receptacle_outlets_per_circuit_1_3_2_1_e_2() {
+    let schedule = schedule_with(
+        "one_phase",
+        vec![
+            json!({
+                "id": "CO", "node_type": "load", "parent_id": "LP-1", "circuit_number": 3,
+                "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "conduit_type": "PVC",
+                "load_data": { "load_description": "4 - Outlets", "load_type": "convenience_outlet",
+                    "quantity": 4, "varies": 180 }
+            }),
+            json!({
+                "id": "LA", "node_type": "load", "parent_id": "LP-1", "circuit_number": 4,
+                "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "conduit_type": "PVC",
+                "load_data": { "load_description": "6 - Lamps", "load_type": "lighting_load",
+                    "quantity": 6, "varies": 50 }
+            }),
+        ],
+    );
+    assert!(schedule.iter().any(|t| t == "OUTLETS"));
+    assert!(schedule.iter().any(|t| t == "Lighting"));
+    assert!(schedule.iter().any(|t| t == "Receptacle"));
+    // The row ends with its conduit type, then its outlet counts (no lighting outlets,
+    // so that cell prints nothing): 4 receptacle outlets.
+    let row = row_after(&schedule, "4 - Outlets");
+    let pvc = row.iter().position(|t| t == "PVC").unwrap();
+    assert_eq!(row[pvc + 1], "4");
+    // A lighting load of 6 outlets: 6 lighting outlets, no receptacle outlets.
+    let row = row_after(&schedule, "6 - Lamps");
+    let pvc = row.iter().position(|t| t == "PVC").unwrap();
+    assert_eq!(row[pvc + 1], "6");
+}
+
+#[test]
+fn draws_the_appendix_a_legend_of_the_symbols_used_1_3_2_1_b() {
+    let sheets = sheets("760x1000", true);
+    let (title, legend) = &sheets[0];
+    assert_eq!(title, "LEGEND AND GENERAL NOTES");
+    // Appendix A (rendered PDF pp. 971-973) item names, for what the riser draws: the
+    // fixture has a transformer, a meter, MDP and LP-1 (lighting), no power panelboard.
+    for item in [
+        "LEGEND",
+        "1.3 Ground (Earth)",
+        "1.7 Kilowatt-Hour Meter",
+        "1.11 Circuit Breaker",
+        "1.14 Main Distribution Panelboard (MDP)",
+        "1.16 Lighting Panelboard (LP)",
+        "1.37 Wiring Symbols (cross-lines indicate number of wires)",
+        "3.1 Transformer with Two Separate Windings",
+    ] {
+        assert!(legend.iter().any(|t| t == item), "no {item:?}: {legend:?}");
+    }
+    assert!(!legend.iter().any(|t| t.starts_with("1.15")));
+    // Without a fault source the project has no transformer to show.
+    let sheets = self::sheets("760x1000", false);
+    assert!(!sheets[0].1.iter().any(|t| t.starts_with("3.1")));
+}
+
+#[test]
+fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
+    let sheets = sheets("760x1000", true);
+    let notes = &sheets[0].1;
+    let has = |text: &str| notes.iter().any(|t| t == text);
+    assert!(has("GENERAL NOTES"));
+    // (1) nature of service: phases, wires, voltage and frequency.
+    assert!(
+        has("(1) Nature of electrical service: single-phase, 2-wire plus equipment grounding conductor, 230 V, 60 Hz, from the Utility Service."),
+        "{notes:?}"
+    );
+    // (2)(a), (b): MDP (on the supply) and LP-1 are THHN-Cu in PVC; the loads name no wire.
+    assert!(has("(2) Type of wiring:"));
+    assert!(has("a. Service entrance: THHN-Cu in PVC conduit."));
+    assert!(has("b. Feeders and sub-feeders: THHN-Cu in PVC conduit."));
+    assert!(has("c. Branch circuits: not specified."));
+    // (4) grounding, (5) the main disconnecting means: MDP's breaker.
+    assert!(notes
+        .iter()
+        .any(|t| t.starts_with("(4) System grounding: ")));
+    assert!(
+        notes.iter().any(
+            |t| t.starts_with("(5) Main disconnecting means: MDP, circuit breaker ")
+                && t.contains(" AF, 2P.")
+        ),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
+    // Without a panel of a 7.0.6.3-type system there is nothing to coordinate: no sheet.
+    assert!(sheets("760x1000", true)
+        .iter()
+        .all(|(title, _)| title != "PROTECTION COORDINATION"));
+    // LP-1 marked as an emergency system: its main and its circuits pair with every
+    // supply-side device (7.0.6.3). LP-1 alone on MDP is the series Exception; Lights'
+    // 15 A breaker is not selective with LP-1's 15 A main, and with MDP's 30 A prints the
+    // engineer's documented selection.
+    let mut nodes = nodes(true);
+    nodes[2]["panel_data"]["system"] = json!("emergency");
+    nodes[3]["coordination_reference"] = json!("Maker selectivity table T-1");
+    let mut session = Session::default();
+    session.open(project("760x1000"), nodes).unwrap();
+    let pairs = session.coordination();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-11-19".into())
+        .unwrap();
+    let (_, texts) = sheets
+        .iter()
+        .find(|(title, _)| title == "PROTECTION COORDINATION")
+        .expect("a coordination sheet");
+    let has = |text: &str| texts.iter().any(|t| t == text);
+    assert!(has("7.0.6.3"));
+    assert!(has("Exempt: in series, nothing in parallel"));
+    let lights = pairs
+        .iter()
+        .find(|p| p.downstream.id == "Lights" && p.upstream.id == "MDP")
+        .unwrap();
+    assert_eq!((lights.downstream.at, lights.upstream.at), (15.0, 30.0));
+    assert!(has("Not selective: rated at or above supply side"));
+    assert!(has("Documented: Maker selectivity table T-1"), "{texts:?}");
+    // One row per pair.
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "7.0.6.3").count(),
+        pairs.len()
+    );
 }

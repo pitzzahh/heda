@@ -1,6 +1,7 @@
 //! Hand-worked sizing cases, ported from `src/lib/utils/computations/sizing.test.ts`.
 
 use heda_core::model::load_types::*;
+use heda_core::model::motor_types::*;
 use heda_core::sizing::*;
 
 /// A panel ("Main") sizes its conductor from the breaker rating, so `at` is the ampacity
@@ -14,6 +15,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         at,
         current: 0.0,
         rating: Rating::C90,
+        design_letter: false,
     }
 }
 
@@ -31,22 +33,132 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
 
     #[test]
     fn a_continuous_load_takes_125_percent() {
-        // 2.10.2.3(A): 20 A × 1.25 = 25 A; 17 A × 1.25 = 21.25 A, next rating 25 A, not 30 A.
-        assert_eq!(ampere_trip(20.0, Some(LIGHTING_LOAD), true, false), 25.0);
+        // 2.10.2.3(A): 20 A × 1.25 = 25 A; 17 A × 1.25 = 21.25 A. On one outlet (an
+        // individual branch circuit) any Table 2.40.1.6(A) rating: 25 A, not 30 A.
         assert_eq!(
-            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false),
+            ampere_trip(20.0, Some(LIGHTING_LOAD), true, false, 1.0),
             25.0
         );
+        assert_eq!(
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false, 1.0),
+            25.0
+        );
+    }
+
+    /// PEC 2017 2.10.2.1: "The rating for other than individual branch circuits shall be
+    /// 15, 20, 30, 40, and 50 amperes."
+    #[test]
+    fn two_or_more_outlets_take_the_2_10_2_1_ratings() {
+        // 21.25 A and 25 A both go up to 30 A; 25 A is no multioutlet rating.
+        assert_eq!(
+            ampere_trip(20.0, Some(LIGHTING_LOAD), true, false, 8.0),
+            30.0
+        );
+        assert_eq!(
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), true, false, 25.0),
+            30.0
+        );
+        // 32 A × 1.25 = 40 A; 33 A × 1.25 = 41.25 A → 50 A, not 45 A.
+        assert_eq!(
+            ampere_trip(32.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            40.0
+        );
+        assert_eq!(
+            ampere_trip(33.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            50.0
+        );
+    }
+
+    /// 2.10.2.6(D): over 50 A only nonlighting outlet loads, and 2.10.2.1 ends the
+    /// multioutlet ratings at 50 A: 41 A × 1.25 = 51.25 A has none (0, as past the table).
+    #[test]
+    fn no_multioutlet_circuit_is_over_50_a() {
+        assert_eq!(
+            ampere_trip(41.0, Some(LIGHTING_LOAD), true, false, 2.0),
+            0.0
+        );
+        assert_eq!(
+            ampere_trip(41.0, Some(CONVENIENCE_OUTLET), true, false, 2.0),
+            0.0
+        );
+    }
+
+    /// 2.10.1.11(B): a load calculated in VA/m² is evenly proportioned among multioutlet
+    /// branch circuits, so a general lighting row takes their ratings whatever its area.
+    #[test]
+    fn a_general_lighting_load_is_on_multioutlet_circuits() {
+        // 500 m² office at 28 VA/m²: 14 000 VA ÷ 230 V = 60.87 A, × 1.25 = 76.09 A: not one
+        // 80 A circuit.
+        let current = 14_000.0 / 230.0;
+        assert_eq!(
+            ampere_trip(current, Some(GENERAL_LIGHTING), true, false, 500.0),
+            0.0
+        );
+        // 6 240 VA: 27.13 A × 1.25 = 33.91 A → 40 A, not 35 A.
+        assert_eq!(
+            ampere_trip(6_240.0 / 230.0, Some(GENERAL_LIGHTING), true, false, 260.0),
+            40.0
+        );
+    }
+
+    /// 4.24.1.3(A): branch circuits supplying two or more outlets for fixed electric
+    /// space-heating equipment are rated not over 30 A.
+    #[test]
+    fn heating_on_two_or_more_outlets_is_30_a_at_most() {
+        // 24 A × 1.25 = 30 A fits; 25 A × 1.25 = 31.25 A does not (0). One heater may.
+        assert_eq!(
+            ampere_trip(24.0, Some(HEATING_EQUIPMENT), true, false, 2.0),
+            30.0
+        );
+        assert_eq!(
+            ampere_trip(25.0, Some(HEATING_EQUIPMENT), true, false, 2.0),
+            0.0
+        );
+        assert_eq!(
+            ampere_trip(25.0, Some(HEATING_EQUIPMENT), true, false, 1.0),
+            35.0
+        );
+    }
+
+    /// What the row says when the load needs more circuits, or a 30–50 A lighting circuit.
+    #[test]
+    fn the_row_says_how_many_20_a_circuits_a_lighting_load_needs() {
+        // 76.09 A ÷ 20 A → 4 circuits (2.10.1.11(B)).
+        let office =
+            multioutlet_warning(Some(GENERAL_LIGHTING), 500.0, 14_000.0 / 230.0, true, 0.0);
+        assert!(
+            office.is_some_and(|w| w.contains("4 circuits of 20 A") && w.contains("2.10.1.11(B)"))
+        );
+        // 40 A lighting: heavy-duty lampholders, not in a dwelling unit (2.10.2.6(B), (C)); 2 × 20 A.
+        let dock = multioutlet_warning(Some(GENERAL_LIGHTING), 260.0, 6_240.0 / 230.0, true, 40.0);
+        assert!(dock.is_some_and(
+            |w| w.contains("heavy-duty lampholders") && w.contains("2 circuits of 20 A")
+        ));
+        // 20 A and below, or a single outlet: nothing to say.
+        assert_eq!(
+            multioutlet_warning(Some(LIGHTING_LOAD), 8.0, 16.0, true, 20.0),
+            None
+        );
+        assert_eq!(
+            multioutlet_warning(Some(LIGHTING_LOAD), 1.0, 20.0, true, 25.0),
+            None
+        );
+        // Heating past 30 A: 25 A × 1.25 = 31.25 A → 2 circuits of 30 A (4.24.1.3(A)).
+        let heat = multioutlet_warning(Some(HEATING_EQUIPMENT), 2.0, 25.0, true, 0.0);
+        assert!(heat.is_some_and(|w| w.contains("2 circuits of 30 A") && w.contains("4.24.1.3(A)")));
     }
 
     #[test]
     fn a_noncontinuous_load_takes_100_percent() {
         // 2.10.2.3(A) adds 25 % to the continuous load only: 17 A → 20 A, 20 A → 20 A.
         assert_eq!(
-            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), false, false),
+            ampere_trip(17.0, Some(CONVENIENCE_OUTLET), false, false, 1.0),
             20.0
         );
-        assert_eq!(ampere_trip(20.0, Some(LIGHTING_LOAD), false, false), 20.0);
+        assert_eq!(
+            ampere_trip(20.0, Some(LIGHTING_LOAD), false, false, 1.0),
+            20.0
+        );
     }
 
     #[test]
@@ -54,11 +166,11 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // Table 4.30.14.2: 3 hp at 230 V is 17 A; Table 4.30.4.2: inverse time breaker 250 %,
         // whether or not the load is marked continuous.
         assert_eq!(
-            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), true, false),
+            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), true, false, 1.0),
             45.0
         );
         assert_eq!(
-            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), false, false),
+            ampere_trip(17.0, Some(ONE_P_MOTOR_HORSE_POWER), false, false, 1.0),
             45.0
         );
     }
@@ -66,7 +178,7 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn heating_is_continuous_per_4_24_1_3_b() {
         assert_eq!(
-            ampere_trip(20.0, Some(HEATING_EQUIPMENT), false, false),
+            ampere_trip(20.0, Some(HEATING_EQUIPMENT), false, false, 1.0),
             25.0
         );
     }
@@ -75,12 +187,15 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     fn a_small_load_takes_the_smallest_rating_15_a() {
         // Table 2.40.1.6(A) starts at 15 A, which also protects 2.0 mm² (2.40.1.4(D)(3)).
         assert_eq!(
-            ampere_trip(5.0, Some(CONVENIENCE_OUTLET), true, false),
+            ampere_trip(5.0, Some(CONVENIENCE_OUTLET), true, false, 1.0),
             15.0
         );
-        assert_eq!(ampere_trip(5.0, Some(LIGHTING_LOAD), true, false), 15.0);
         assert_eq!(
-            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, false),
+            ampere_trip(5.0, Some(LIGHTING_LOAD), true, false, 1.0),
+            15.0
+        );
+        assert_eq!(
+            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, false, 1.0),
             15.0
         );
     }
@@ -90,11 +205,11 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // A 1500 VA small-appliance circuit (2.20.3.13) is 6.52 A × 1.25 = 8.15 A, yet
         // 2.10.1.11(C)(1)–(4) make it, and the laundry, bathroom and garage ones, 20 A.
         assert_eq!(
-            ampere_trip(1500.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(1500.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
         assert_eq!(
-            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, true),
+            ampere_trip(0.0, Some(CONVENIENCE_OUTLET), false, true, 1.0),
             20.0
         );
     }
@@ -104,12 +219,12 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
         // 2.10.1.11(C) fixes these circuits at 20 A: 4000 VA continuous is 17.39 A × 1.25 =
         // 21.7 A, which no 20 A circuit carries, so the load must be split, not given 25 A.
         assert_eq!(
-            ampere_trip(4000.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(4000.0 / 230.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             0.0
         );
         // Exactly 20 A still fits: 16 A × 1.25.
         assert_eq!(
-            ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true),
+            ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
     }
@@ -117,17 +232,95 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn a_feeder_without_motors_takes_the_next_rating_up() {
         // 2.15.1.3: 72 A continuous × 1.25 = 90 A; 437.5 A → 450 A; 5 A → 15 A.
-        assert_eq!(feeder_trip(90.0, 90.0), 90.0);
-        assert_eq!(feeder_trip(437.5, 437.5), 450.0);
-        assert_eq!(feeder_trip(5.0, 5.0), 15.0);
+        assert_eq!(feeder_trip(90.0, 90.0, false), 90.0);
+        assert_eq!(feeder_trip(437.5, 437.5, false), 450.0);
+        assert_eq!(feeder_trip(5.0, 5.0, false), 15.0);
     }
 
     #[test]
     fn a_motor_feeder_takes_the_largest_rating_within_its_4_30_5_2_ceiling() {
         // App. D Ex. D10: 83.5 A load, 131 A ceiling → 125 A.
-        assert_eq!(feeder_trip(83.5, 131.0), 125.0);
-        // No rating between 81 and 84 A: the next one up from the load.
-        assert_eq!(feeder_trip(81.0, 84.0), 90.0);
+        assert_eq!(feeder_trip(83.5, 131.0, true), 125.0);
+        // No rating between 81 and 84 A: 4.30.5.2(A) "not greater than" the ceiling, and
+        // it has no next-higher exception, so 80 A, never 90 A.
+        assert_eq!(feeder_trip(81.0, 84.0, true), 80.0);
+        // A ceiling under the smallest standard rating has none (0, "no valid AT").
+        assert_eq!(feeder_trip(9.0, 12.0, true), 0.0);
+        // Motors with other loads (4.30.5.3) keep the next rating up from the load.
+        assert_eq!(feeder_trip(81.0, 84.0, false), 90.0);
+    }
+
+    /// PEC 2017 4.30.4.2(C)(1): the Table 4.30.4.2 250 %, or the next standard rating up
+    /// (Exception No. 1); an inverse time breaker increased past that for starting
+    /// (Exception No. 2(c)) may not exceed 400 % of a full-load current of 100 A or less,
+    /// 300 % above 100 A.
+    #[test]
+    fn an_overridden_motor_breaker_is_capped_by_4_30_4_2_c_1_exception_2_c() {
+        // 28 A: 400 % = 112 A; 110 A is fine, 125 A is not.
+        assert_eq!(motor_breaker_error(110.0, 28.0, 1.0, None), None);
+        assert!(motor_breaker_error(125.0, 28.0, 1.0, None).is_some_and(|w| w.contains("400 %")));
+        // 120 A: 300 % = 360 A; 350 A is fine, 400 A is not.
+        assert_eq!(motor_breaker_error(350.0, 120.0, 1.0, None), None);
+        assert!(motor_breaker_error(400.0, 120.0, 1.0, None).is_some_and(|w| w.contains("300 %")));
+        // 2 A: 400 % is 8 A, but Exception No. 1 allows the next rating up from 250 %, 15 A.
+        assert_eq!(motor_breaker_error(15.0, 2.0, 1.0, None), None);
+        assert!(motor_breaker_error(20.0, 2.0, 1.0, None).is_some());
+    }
+
+    /// PEC 2017 Table 4.30.4.2 (PDF p.379), inverse time breaker column: 250 % for
+    /// single-phase, polyphase other than wound-rotor, squirrel cage, design B
+    /// energy-efficient and synchronous motors; 150 % for wound-rotor.
+    #[test]
+    fn a_wound_rotor_motor_takes_150_percent_table_4_30_4_2() {
+        // 34 A: 250 % = 85 A → 90 A; 150 % = 51 A → 60 A (4.30.4.2(C)(1) Exception No. 1),
+        // both above the 4.30.2.4 load of 34 × 1.25 = 42.5 A.
+        assert_eq!(inverse_time_factor(None), 2.5);
+        assert_eq!(inverse_time_factor(Some(DESIGN_B_ENERGY_EFFICIENT)), 2.5);
+        assert_eq!(inverse_time_factor(Some(WOUND_ROTOR)), 1.5);
+        assert_eq!(motor_trip(34.0, 1.0, None), 90.0);
+        assert_eq!(motor_trip(34.0, 1.0, Some(DESIGN_D)), 90.0);
+        assert_eq!(motor_trip(34.0, 1.0, Some(WOUND_ROTOR)), 60.0);
+        // Two 34 A wound-rotor motors: 60 A + 34 A = 94 A ceiling (4.30.4.3(C)(4)), load
+        // 34 × 2.25 = 76.5 A: 90 A.
+        assert_eq!(motor_trip(34.0, 2.0, Some(WOUND_ROTOR)), 90.0);
+    }
+
+    #[test]
+    fn a_wound_rotor_motor_gets_no_exception_1_room_from_250_percent() {
+        // 490 A: Exception No. 2(c) caps at 300 % = 1470 A. Exception No. 1 lifts a squirrel
+        // cage motor to the rating next above 250 % (1225 A → 1600 A); a wound-rotor one
+        // only above 150 % (735 A → 800 A), so 1600 A is past its limit.
+        assert_eq!(motor_breaker_error(1600.0, 490.0, 1.0, None), None);
+        assert!(motor_breaker_error(1600.0, 490.0, 1.0, Some(WOUND_ROTOR))
+            .is_some_and(|w| w.contains("1470 A")));
+    }
+
+    /// PEC 2017 2.40.1.4: a breaker protects its conductors at their ampacity; (B) allows
+    /// the next standard rating up to 800 A, not on a multioutlet receptacle circuit
+    /// ((B)(1)); (C) over 800 A the ampacity must reach the rating; (D) caps 2.0, 3.5 and
+    /// 5.5 mm² copper at 15, 20 and 30 A.
+    #[test]
+    fn an_overridden_breaker_must_protect_its_conductors_per_2_40_1_4() {
+        // 3.5 mm² at 60 °C is 20 A: a 60 A breaker on it is flagged by (D).
+        assert!(protection_error(60.0, 3.5, Some(20.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(D)")));
+        assert_eq!(protection_error(20.0, 3.5, Some(20.0), true), None);
+        assert!(protection_error(20.0, 2.0, Some(25.0), true).is_some_and(|w| w.contains("15 A")));
+        // (B): 92 A ampacity is no standard rating; the next one up, 100 A, is allowed,
+        // 110 A is not, and none on a multioutlet receptacle circuit.
+        assert_eq!(protection_error(100.0, 30.0, Some(92.0), true), None);
+        assert!(protection_error(110.0, 30.0, Some(92.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(B)")));
+        assert!(protection_error(100.0, 30.0, Some(92.0), false).is_some());
+        // An ampacity that is a standard rating has no next size up: 100 A on 90 A? 90 A is
+        // standard, so 100 A is flagged.
+        assert!(protection_error(100.0, 30.0, Some(90.0), true).is_some());
+        // (C): 1000 A on 960 A of conductors is flagged; on 1000 A it is not.
+        assert!(protection_error(1000.0, 500.0, Some(960.0), true)
+            .is_some_and(|w| w.contains("2.40.1.4(C)")));
+        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), true), None);
+        // No ampacity to check against: nothing said.
+        assert_eq!(protection_error(60.0, 30.0, None, true), None);
     }
 }
 
@@ -187,11 +380,46 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         let motor = ConductorInput {
             sizing: Sizing::Load(THREE_P_MOTOR_RATED_CURRENT),
             current: 17.0,
-            at: ampere_trip(17.0, Some(THREE_P_MOTOR_RATED_CURRENT), true, false),
+            at: ampere_trip(17.0, Some(THREE_P_MOTOR_RATED_CURRENT), true, false, 1.0),
             ..at_ambient(0.0, Rating::C90, 20.0)
         };
         assert_eq!(motor.at, 45.0);
         assert_eq!(conductor_size(motor), 5.5);
+    }
+
+    /// PEC 2017 1.10.1.14(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
+    /// marked design B, C or D may use conductors rated 75 °C or more at their 75 °C ampacity.
+    #[test]
+    fn a_design_b_c_or_d_motor_terminates_at_75_c_1_10_1_14_c_1_a_4() {
+        // 34 A on a 90 A breaker needs 42.5 A (4.30.2.2). At 60 °C 8.0 mm² is 40 A, so 14 mm²
+        // (55 A); at 75 °C 8.0 mm² is 50 A.
+        let motor = ConductorInput {
+            sizing: Sizing::MotorFeeder,
+            current: 42.5,
+            ..panel(90.0)
+        };
+        assert_eq!(conductor_size(motor), 14.0);
+        let design = ConductorInput {
+            design_letter: true,
+            ..motor
+        };
+        assert_eq!(conductor_size(design), 8.0);
+        assert_eq!(allowable_ampacity(8.0, design), Some(50.0));
+        assert_eq!(
+            conductor_size(ConductorInput {
+                rating: Rating::C75,
+                ..design
+            }),
+            8.0
+        );
+        // TW is rated 60 °C, so (a)(4) does not apply: still 14 mm².
+        assert_eq!(
+            conductor_size(ConductorInput {
+                rating: Rating::C60,
+                ..design
+            }),
+            14.0
+        );
     }
 
     #[test]
@@ -272,12 +500,13 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn parallel_sets_in_one_raceway_are_adjusted() {
-        // 2 sets × 2 wires = 4 conductors, 80 %: 100 A a set; 30 mm² is 115 A × 0.8 = 92 A.
+        // 2 sets × 2 wires = 4 conductors, 80 %: 100 A a set; 30 mm² is 115 A × 0.8 = 92 A,
+        // 38 mm² would carry it, but 3.10.2.1(H)(1) parallels only 50 mm² and larger.
         let two_wire = ConductorInput {
             sets: 2.0,
             ..panel(200.0)
         };
-        assert_eq!(conductor_size(two_wire), 38.0);
+        assert_eq!(conductor_size(two_wire), 50.0);
         // 2 sets of a wye feeder = 6 conductors, 80 %: 125 A a set; 50 mm² is 120 A.
         let wye = ConductorInput {
             sets: 2.0,
@@ -292,6 +521,19 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
             ..panel(450.0)
         };
         assert_eq!(conductor_size(three_wire), 100.0);
+    }
+
+    /// PEC 2017 3.10.2.1(H)(1): conductors in parallel only in sizes 50 mm² and larger.
+    #[test]
+    fn parallel_sets_are_50_mm2_or_larger_per_3_10_2_1_h_1() {
+        // 2 sets for 20 A: 2.0 mm² would carry 10 A a set; parallel, 50 mm² at the least.
+        let small = ConductorInput {
+            sets: 2.0,
+            ..panel(20.0)
+        };
+        assert_eq!(conductor_size(small), 50.0);
+        // One set has no such floor: 3.5 mm² terminates at 20 A (60 °C).
+        assert_eq!(conductor_size(panel(20.0)), 3.5);
     }
 
     #[test]
@@ -481,6 +723,15 @@ mod egc_increased_pec_2017_2_50_6_13_b {
         assert_eq!(egc_increased(5.5, 38.0, -1.0), 5.5);
     }
 
+    /// 2.50.6.13(A): "in no case shall they be required to be larger than the circuit
+    /// conductors", which (D)(1) applies to motor circuits too.
+    #[test]
+    fn a_motor_egc_is_never_larger_than_its_conductors() {
+        // ¾ hp, 230 V: 6.9 A (Table 4.30.14.2). Breaker 250 % = 17.25 A → 20 A, so Table
+        // 2.50.6.13 gives 3.5 mm²; the conductor carries 125 % = 8.63 A on 2.0 mm².
+        assert_eq!(egc_increased(3.5, 2.0, 2.0), 2.0);
+    }
+
     #[test]
     fn need_not_be_larger_than_the_circuit_conductors() {
         // 14 × 100 / 22 = 63.6 mm², so 80 mm², under the 100 mm² circuit conductors.
@@ -488,5 +739,95 @@ mod egc_increased_pec_2017_2_50_6_13_b {
         // EGC larger than the circuit conductors: 60 mm².
         assert_eq!(egc_increased(14.0, 100.0, 22.0), 80.0);
         assert_eq!(egc_increased(30.0, 60.0, 22.0), 60.0);
+    }
+}
+
+/// PEC 2017 3.10.2.1(H)(1): an engineer's conductor below 50 mm² on more than one set is
+/// not permitted in parallel, so the row says so (the size stays as set).
+mod parallel_override_pec_2017_3_10_2_1_h_1 {
+    use heda_core::session::Session;
+    use serde_json::{json, Value};
+
+    fn warning(sets: u32, overridden: f64) -> Option<String> {
+        let tree: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": sets, "conductor_qty": 2,
+                "overrided_conductor_size": overridden,
+                "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } }),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), tree).unwrap();
+        let row = &all.rows["L"];
+        assert_eq!(row.conductor_size, overridden);
+        row.conductor_warning.clone()
+    }
+
+    #[test]
+    fn two_sets_of_38_mm2_are_flagged() {
+        assert!(warning(2, 38.0).is_some_and(|w| w.contains("3.10.2.1(H)(1)")));
+    }
+
+    #[test]
+    fn two_sets_of_50_mm2_or_one_set_of_38_mm2_are_not() {
+        assert_eq!(warning(2, 50.0), None);
+        assert_eq!(warning(1, 38.0), None);
+    }
+}
+
+/// The overrides the engineer sets are checked on the row: PEC 2017 2.40.1.4 for the
+/// breaker against its conductors, 4.30.4.2(C)(1) Exception No. 2(c) for a motor's breaker.
+mod override_checks {
+    use heda_core::load_schedule::LoadRow;
+    use heda_core::session::Session;
+    use serde_json::{json, Value};
+
+    fn row(load: Value) -> LoadRow {
+        let tree: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 2 }),
+        ];
+        let mut tree = tree;
+        tree[1]
+            .as_object_mut()
+            .unwrap()
+            .extend(load.as_object().unwrap().clone());
+        let mut session = Session::default();
+        let all = session.open(json!({}), tree).unwrap();
+        all.rows["L"].clone()
+    }
+
+    #[test]
+    fn a_60_a_breaker_on_3_5_mm2_is_flagged_by_2_40_1_4_d() {
+        let lights = json!({ "overrided_at": 60, "overrided_conductor_size": 3.5,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } });
+        let row = row(lights);
+        assert_eq!(row.at, 60.0);
+        assert!(row
+            .conductor_warning
+            .is_some_and(|w| w.contains("2.40.1.4(D)")));
+    }
+
+    #[test]
+    fn computed_sizes_are_not_flagged() {
+        let lights =
+            json!({ "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 2000 } });
+        assert_eq!(row(lights).conductor_warning, None);
+    }
+
+    #[test]
+    fn an_overridden_motor_breaker_past_400_percent_is_flagged() {
+        // Table 4.30.14.2: 3 hp, 230 V, 17 A; 400 % = 68 A, so 70 A is past it, 60 A is not.
+        let motor = |at: u32| {
+            json!({ "overrided_at": at,
+                "load_data": { "load_type": "one_phase_motor_horse_power", "quantity": 1, "varies": 17 } })
+        };
+        assert!(row(motor(70))
+            .breaker_warning
+            .is_some_and(|w| w.contains("4.30.4.2(C)(1)")));
+        assert_eq!(row(motor(60)).breaker_warning, None);
     }
 }

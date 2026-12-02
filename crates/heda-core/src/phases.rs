@@ -101,6 +101,24 @@ pub fn is_three_phase_circuit(node: &Node) -> bool {
     ) || is_three_phase_load_type(node.load_type())
 }
 
+/// The fewest breaker poles a circuit takes on `system_phase`: a trip unit on each
+/// ungrounded conductor, all opened together (PEC 2017 2.40.1.15(A), (B)). Three on a
+/// three-phase circuit; two on a single-phase one of a 230 V delta system, line to line,
+/// or of a single-phase 230 V system, whose two wires are both ungrounded; else one, line
+/// to neutral on 400Y/230 V.
+pub fn min_poles(node: &Node, system_phase: Option<&str>) -> u8 {
+    if is_three_phase_circuit(node) {
+        3
+    } else if matches!(
+        system_phase,
+        Some(phases::THREE_PHASE_DELTA | phases::ONE_PHASE)
+    ) {
+        2
+    } else {
+        1
+    }
+}
+
 /// What a circuit draws from on its supply: all three phases, else its phase or pair.
 pub fn circuit_phase(node: &Node, supply: Supply) -> &str {
     if is_three_phase_circuit(node) {
@@ -279,6 +297,7 @@ pub fn unbalance_percent(loads: [f64; 3]) -> f64 {
 }
 
 /// A computed circuit as a panel total sees it.
+#[derive(Clone, Copy)]
 pub struct CircuitTotal<'a> {
     pub va: f64,
     pub current: f64,

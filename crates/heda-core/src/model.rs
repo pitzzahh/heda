@@ -20,6 +20,27 @@ pub mod load_types {
     pub const THREE_P_EQUIPMENT: &str = "three_phase_equipment";
 }
 
+/// A three-phase motor's type (`LoadData::motor_type`), where it sizes differently from a
+/// squirrel-cage motor without a design letter (`SQUIRREL_CAGE`, also what an absent type
+/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.14(C)(1)(a)(4).
+pub mod motor_types {
+    pub const SQUIRREL_CAGE: &str = "squirrel_cage";
+    pub const DESIGN_B: &str = "design_b";
+    pub const DESIGN_B_ENERGY_EFFICIENT: &str = "design_b_energy_efficient";
+    pub const DESIGN_C: &str = "design_c";
+    pub const DESIGN_D: &str = "design_d";
+    pub const WOUND_ROTOR: &str = "wound_rotor";
+}
+
+/// The occupancies of PEC 2017 Table 2.20.2.3 (`tables::GENERAL_LIGHTING_UNIT_LOADS`)
+/// that other rules name.
+pub mod occupancies {
+    pub const DWELLING: &str = "dwelling";
+    pub const HOTELS: &str = "hotels";
+    pub const BANKS: &str = "banks";
+    pub const OFFICES: &str = "offices";
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -78,6 +99,14 @@ pub struct Node {
     /// on, e.g. a manufacturer's selectivity table.
     #[serde(default)]
     pub coordination_reference: Option<String>,
+    /// A panel's IEEE 1584-2002 equipment class for the arc-flash analysis (PEC 2017
+    /// 1.3.2.1(F)(6)): `switchgear`, else MCCs and panels (`arc_flash::Equipment`).
+    #[serde(default)]
+    pub arc_flash_equipment: Option<String>,
+    /// The clearing time, s, of the device protecting a panel, which the engineer reads from
+    /// the manufacturer's trip curve at the arcing current (PEC 2017 1.3.2.1(F)(6)).
+    #[serde(default, deserialize_with = "number")]
+    pub arc_flash_clearing_time: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -92,6 +121,9 @@ pub struct PanelData {
     /// where the PEC requires selective coordination; none for a normal panel.
     #[serde(default)]
     pub system: Option<String>,
+    /// Whether the feeder runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
+    #[serde(default, deserialize_with = "boolean")]
+    pub near_roof: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -123,6 +155,21 @@ pub struct LoadData {
     /// rise of 40 °C or less (4.30.3.2(A)(1): 125 % instead of 115 %).
     #[serde(default, deserialize_with = "boolean")]
     pub nameplate_marked: Option<bool>,
+    /// A motor's horsepower as picked (PEC 2017 1.3.2.1(E)(1)(c)); `varies` holds its
+    /// Table 4.30.14.2 / 4.30.14.4 full-load current, which sizes it.
+    #[serde(default)]
+    pub horsepower: Option<String>,
+    /// A three-phase motor's type (`motor_types`), as its nameplate marks it (4.30.1.7);
+    /// absent is a squirrel-cage motor without a design letter.
+    #[serde(default)]
+    pub motor_type: Option<String>,
+    /// A general lighting load's occupancy, a row of Table 2.20.2.3
+    /// (`tables::GENERAL_LIGHTING_UNIT_LOADS`).
+    #[serde(default)]
+    pub occupancy: Option<String>,
+    /// Whether the circuit runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
+    #[serde(default, deserialize_with = "boolean")]
+    pub near_roof: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -1,4 +1,4 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { describe, expect, test } from 'vitest';
 import {
 	formatAmperes,
@@ -8,7 +8,7 @@ import {
 } from './short-circuit-cols.js';
 import type { ShortCircuit } from '#lib/types/short-circuit.js';
 
-function leafKeys(columns: ColumnDef<ShortCircuit>[]): unknown[] {
+function leafKeys(columns: readonly ColumnDef<ShortCircuit>[]): unknown[] {
 	return columns.flatMap((column) =>
 		'columns' in column && column.columns
 			? leafKeys(column.columns)

@@ -66,8 +66,55 @@ fn every_emergency_device_pairs_with_all_supply_side_devices_7_0_6_3() {
             pair("MDP", "e1", Needs),
             pair("EP", "e2", Needs),
             pair("MDP", "e2", Needs),
-        ],
-        "the normal panel LP is not part of the requirement"
+            // MDP's device is common to EP and the normal panel LP: 7.0.2.1(B)(5)(b)(ii).
+            pair("MDP", "LP", Needs),
+        ]
+    );
+}
+
+/// PEC 2017 7.0.2.1(B)(5)(b)(ii) (PDF p.724): where feeders with overcurrent protection
+/// supply emergency and other loads, "the over-current protection that is common to an
+/// emergency system and any non-emergency system(s) is selectively coordinated with the
+/// next downstream overcurrent protective device in the nonemergency system(s)". Only the
+/// next device: LP's branch l1 is not paired with MDP; a panel that itself feeds an
+/// emergency panel is common, not the non-emergency device, and pairs with its own.
+#[test]
+fn a_device_common_to_emergency_and_other_loads_coordinates_with_the_next_normal_one() {
+    use Status::NeedsDocumentation as Needs;
+    let pairs = |nodes| {
+        study(nodes)
+            .into_iter()
+            .filter(|(_, down, _)| !down.starts_with('e') && down != "EP" && down != "EP2")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pairs(emergency_project(vec![load("m1", "MDP", 30.0)])),
+        [pair("MDP", "LP", Needs), pair("MDP", "m1", Needs)]
+    );
+    // LP also feeds an emergency panel EP2: LP is common, and its normal branch l1 pairs
+    // with LP; MDP's next normal device is then only m1.
+    let nodes = emergency_project(vec![
+        panel("EP2", "LP", 30.0, Some("emergency")),
+        load("m1", "MDP", 30.0),
+    ]);
+    assert_eq!(
+        pairs(nodes),
+        [pair("LP", "l1", Needs), pair("MDP", "m1", Needs)]
+    );
+    // Rated at or above the common device, the normal one cannot localize an overload.
+    let pairs = study(emergency_project(vec![load("m1", "MDP", 200.0)]));
+    assert!(pairs.contains(&pair("MDP", "m1", Status::NotSelective)));
+    // The section the pair cites.
+    let mut session = Session::default();
+    session.open(json!({}), emergency_project(vec![])).unwrap();
+    let lp = session
+        .coordination()
+        .into_iter()
+        .find(|p| p.downstream.id == "LP")
+        .unwrap();
+    assert_eq!(
+        (lp.system, lp.section),
+        (System::Emergency, "7.0.2.1(B)(5)(b)(ii)")
     );
 }
 

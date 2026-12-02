@@ -175,9 +175,9 @@ fn draws_the_service_supply_transformer_meter_and_ground() {
             "Transformer: 150 kVA",
             "Load: 0 kVA",
             "Secondary OCPD ≤ 250 A",
-            // A separately derived system's grounding (tests/grounding.rs).
+            // The service's grounding (tests/grounding.rs).
             "GEC ≥ 8 mm² Cu",
-            "System bonding jumper ≥ 8 mm² Cu",
+            "Main bonding jumper ≥ 8 mm² Cu",
         ]
     );
     assert!(layout.transformer.is_some() && layout.meter.is_some() && layout.ground.is_some());
@@ -226,4 +226,35 @@ fn breaks_every_feeder_at_its_breaker_and_counts_its_wires() {
 #[test]
 fn has_no_diagram_for_a_missing_node() {
     assert!(tree().riser("nope").is_none());
+}
+
+#[test]
+fn marks_each_panelboard_with_its_appendix_a_1_14_to_1_16_symbol() {
+    // PEC 2017 Appendix A (rendered PDF p. 971): 1.14 Main Distribution Panelboard (MDP),
+    // 1.15 Power Panelboard (PP), 1.16 Lighting Panelboard (LP). MDP is on the supply;
+    // LP-1 has lighting circuits; PP-1 and LP-2 have none.
+    let mut session = tree();
+    let layout = session.riser("MDP").unwrap();
+    let symbol = |id: &str| {
+        layout
+            .boxes
+            .iter()
+            .find(|b| b.id == id)
+            .unwrap()
+            .symbol
+            .unwrap()
+    };
+    assert_eq!(symbol("MDP"), "MDP");
+    assert_eq!(symbol("LP-1"), "LP");
+    assert_eq!(symbol("PP-1"), "PP");
+    assert_eq!(symbol("LP-2"), "PP");
+    // The supply is no panelboard.
+    let layout = session.riser("root").unwrap();
+    assert!(layout
+        .boxes
+        .iter()
+        .all(|b| b.id != "root" || b.symbol.is_none()));
+    // Drawn from a sub-panel, the panel is still what it is, not the main.
+    let layout = session.riser("LP-1").unwrap();
+    assert_eq!(layout.boxes[0].symbol, Some("LP"));
 }

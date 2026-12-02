@@ -44,7 +44,8 @@ pub mod building {
 
 /// 6.90.2.1: PV dc circuits on or in one- and two-family dwellings may reach 600 V, on or in
 /// other buildings 1000 V; away from buildings, listed dc PV equipment rated 1500 V or less
-/// is exempt from Parts 4.90.2 and 4.90.3 (over 1000 V), so 1500 V. None for no building.
+/// is exempt from Parts 4.90.2 and 4.90.3 (over 1000 V), so 1500 V, past which Article
+/// 4.90 applies rather than a limit. None when the building is not set.
 pub fn voltage_limit(building: &str) -> Option<f64> {
     match building {
         building::ONE_TWO_FAMILY => Some(600.0),
@@ -141,7 +142,7 @@ pub fn busbar_method(panel: BackFed) -> Busbar {
     } else if within_120 && !panel.center_fed && !exceeds(panel.load_current, busbar) {
         // A center-fed busbar has no end opposite its main.
         Busbar::OppositeEnd
-    } else if within_120 && panel.dwelling {
+    } else if within_120 && panel.center_fed && panel.dwelling {
         Busbar::EitherEnd
     } else if inverter_ocpd(panel.inverter_current) > 0.0
         && !exceeds(devices, busbar)
@@ -210,7 +211,7 @@ pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
         .iter()
         .map(|(size, _)| *size)
         .find(|size| {
-            let termination = termination_ampacity(*size, Rating::C90, rating);
+            let termination = termination_ampacity(*size, Rating::C90, rating, false);
             let corrected = corrected_ampacity(*size, Rating::C90, circuit.ambient, adjustment);
             round9(termination) >= round9(least)
                 && round9(corrected) >= round9(carried)
@@ -264,16 +265,11 @@ pub fn source_protection(
     }
 }
 
-/// The ambient the dc wiring is corrected for: the outdoor temperature, plus 33 °C for a
-/// raceway or cable in sunlight less than 23 mm above the roof (3.10.2.6(B)(3)(c)). Its
-/// exception exempts XHHW-2, so the near-roof box is left off for XHHW-2 wiring.
+/// The ambient the dc wiring is corrected for: the outdoor temperature, plus the rooftop
+/// adder (`sizing::rooftop_ambient`, 3.10.2.6(B)(3)(c)).
 pub fn dc_ambient(pv: &SolarPv) -> Option<f64> {
-    let adder = if pv.near_roof == Some(true) {
-        33.0
-    } else {
-        0.0
-    };
-    pv.dc_ambient.map(|ambient| ambient + adder)
+    pv.dc_ambient
+        .map(|ambient| crate::sizing::rooftop_ambient(ambient, pv.near_roof))
 }
 
 /// The panel the inverter output connects to: none on the supply side (7.5.1.12(A)),
@@ -319,6 +315,12 @@ pub fn service_lines(pv: &SolarPv, panel_ambient: Option<f64>) -> Vec<String> {
     if let Some(voltage) = voltage {
         let limit = pv.building.as_deref().and_then(voltage_limit);
         let over = match limit {
+            // Off buildings 1500 V only ends the exemption from Parts 4.90.2 and 4.90.3.
+            Some(limit)
+                if exceeds(voltage, limit) && pv.building.as_deref() == Some(building::NONE) =>
+            {
+                ", Art. 4.90".into()
+            }
             Some(limit) if exceeds(voltage, limit) => format!(", OVER {} V", show(limit)),
             _ => String::new(),
         };
@@ -399,7 +401,10 @@ pub fn supply_side_lines(pv: &SolarPv, service_rating: Option<f64>) -> Vec<Strin
 /// the primary source's breaker plus 125 % of the inverter current, or (2) a breaker on the
 /// load side of the connection rated no more than that ampacity, which heda leaves to the
 /// designer. (b): taps on that feeder are sized on the same sum in place of the feeder
-/// breaker's rating, by the feeder tap rules (`tap_ampacities`).
+/// breaker's rating, by the feeder tap rules (`tap_ampacities`). The panel at the end is
+/// then fed by both sources, so (c) rates its busbar: by (1), the same sum, with the feeder
+/// breaker protecting the busbar, within the busbar's ampacity; (2)–(4) place the inverter
+/// breaker on the busbar, which a feeder connection does not.
 pub fn feeder_lines(pv: &SolarPv, feeder_at: f64, ampacity: Option<f64>) -> Vec<String> {
     let Some(current) = num::positive(pv.inverter_current) else {
         return vec!["PV on feeder".into(), MARKING.into()];
@@ -422,6 +427,15 @@ pub fn feeder_lines(pv: &SolarPv, feeder_at: f64, ampacity: Option<f64>) -> Vec<
         up(three_m),
         up(seven_m)
     ));
+    lines.push(match num::positive(pv.busbar_rating) {
+        Some(busbar) => format!(
+            "PV on busbar: {} A of {} A{}",
+            up(need),
+            show(busbar),
+            if exceeds(need, busbar) { ", OVER" } else { "" }
+        ),
+        None => "Busbar rating not set".into(),
+    });
     lines.push(MARKING.into());
     lines
 }
@@ -551,9 +565,10 @@ fn output_lines(max_current: f64, backfeed: f64, ambient: Option<f64>) -> Vec<St
 }
 
 fn size_text(size: Option<f64>) -> String {
-    size.map_or("no listed size".into(), |size| {
-        format!("{} mm² Cu", show(size))
-    })
+    size.map_or_else(
+        || "no listed size".into(),
+        |size| format!("{} mm² Cu", show(size)),
+    )
 }
 
 /// Whether `value` is over `limit`, past float noise (1.25 × 80 is 100, not 100.000…1).

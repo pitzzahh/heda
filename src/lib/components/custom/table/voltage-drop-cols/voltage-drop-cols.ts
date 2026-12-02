@@ -1,6 +1,6 @@
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';
-import type { ColumnDef } from '@tanstack/table-core';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import type { ColumnDef } from '#lib/types/table.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import VdCurrentCell from '../(components)/vd-current-cell.svelte';
 import { ActionsColumnDropdown } from '../(components)/index.js';
 import { dashIfNone } from '#lib/utils/format.js';
@@ -62,7 +62,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 			{
 				accessorKey: 'current',
 				cell: (info) => {
-					const current = info.getValue();
+					const current = info.getValue<number>();
 					const node = info.row.original;
 
 					return renderComponent(VdCurrentCell, {
@@ -109,6 +109,12 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 		header: 'PERCENT VOLTAGE DROP (%)',
 		accessorKey: 'percent_voltage_drop',
 		cell: (info) => dashIfNone(info.getValue())
+	},
+	{
+		// 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2: recommendations, shown as notes.
+		header: 'NOTES',
+		accessorKey: 'notes',
+		cell: (info) => info.getValue<string[] | undefined>()?.join('; ') ?? ''
 	},
 
 	{

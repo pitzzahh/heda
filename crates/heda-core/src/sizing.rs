@@ -2,6 +2,7 @@
 //! `src/lib/utils/computations/index.ts`.
 
 use crate::model::load_types::*;
+use crate::model::motor_types::*;
 use crate::num;
 use crate::tables::*;
 use serde::Serialize;
@@ -41,8 +42,9 @@ pub const THREE_PHASE_LOAD_TYPES: [&str; 3] = [
 ];
 
 /// What a circuit's conductor is sized for: a load of some type, a panel's main
-/// (`'Main'` in the app), or a main that feeds motors (sized on its 4.30.2.4 load, which
-/// `current` then holds). `Unspecified` is a node without a load type.
+/// (`'Main'` in the app), or motors on one circuit, a motor branch circuit or a main that
+/// feeds motors (sized on their 4.30.2.4 load, which `current` then holds). `Unspecified`
+/// is a node without a load type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Sizing<'a> {
     Load(&'a str),
@@ -63,7 +65,7 @@ impl<'a> Sizing<'a> {
     /// Whether the conductor is sized on the breaker rating rather than on its load: every
     /// circuit but a motor's or a motor feeder's (Table 2.40.1.4(G) lets Article 4.30
     /// breakers exceed the conductor).
-    fn sizes_on_trip(self) -> bool {
+    pub fn sizes_on_trip(self) -> bool {
         !self.is_motor() && self != Sizing::MotorFeeder
     }
 }
@@ -89,6 +91,17 @@ impl Serialize for Egc {
             Egc::Size(size) => serializer.serialize_f64(*size),
             Egc::Error => serializer.serialize_str("error"),
         }
+    }
+}
+
+/// The ambient a raceway or cable is corrected for: PEC 2017 3.10.2.6(B)(3)(c) adds 33 °C
+/// in direct sunlight less than 23 mm above a roof. Its exception exempts XHHW-2, which
+/// heda's conductor insulations do not include; the solar dc wiring leaves the box off for it.
+pub fn rooftop_ambient(ambient: f64, near_roof: Option<bool>) -> f64 {
+    if near_roof == Some(true) {
+        ambient + 33.0
+    } else {
+        ambient
     }
 }
 
@@ -145,20 +158,22 @@ pub fn generator_conductor_ampacity(rated_current: f64) -> f64 {
 /// secondary current from 9 A up, else 167 %, taken down to a standard rating. Note 1's
 /// next higher rating is attached to the primary-only 125 %; the secondary cell cites
 /// Note 3, the thermal-overload note, which allows no next-higher rating. By Note 2 it
-/// caps the total of up to six service disconnects. None below the smallest standard rating.
+/// caps the total of up to six service disconnects. Under 15 A the device can only be a
+/// fuse of 2.40.1.6(A)'s fuse-only ratings (1, 3, 6, 10 A). None below 1 A.
 pub fn transformer_secondary_ocpd(current: f64) -> Option<f64> {
     let percent = if current >= 9.0 { 125.0 } else { 167.0 };
     let limit = (current * percent / 100.0 * 1e9).round() / 1e9;
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .rev()
+        .chain(FUSE_ONLY_RATINGS.into_iter().filter(|r| *r < 15.0).rev())
         .find(|rating| *rating <= limit)
 }
 
 /// Breaker multiplier on a branch circuit's load current; None for an unknown load type.
-/// Motors: Table 4.30.4.2, inverse time breaker 250 %. Heating is continuous whatever the
-/// load says (4.24.1.3(B)), and its 125 % stays under the 150 % of 4.22.2.2(E)(3). Any
-/// other load: 125 % when continuous, 100 % when not (2.10.2.3(A)).
+/// Motors: Table 4.30.4.2, inverse time breaker 250 %. Fixed space heating is a continuous
+/// load whatever the load says (4.24.1.3(B)), so 125 % (2.10.2.3(A)). Any other load:
+/// 125 % when continuous, 100 % when not (2.10.2.3(A)).
 pub fn load_factor(load_type: Option<&str>, continuous: bool) -> Option<f64> {
     let by_duty = if continuous { 1.25 } else { 1.0 };
     match load_type.filter(|t| !t.is_empty()) {
@@ -172,20 +187,81 @@ pub fn load_factor(load_type: Option<&str>, continuous: bool) -> Option<f64> {
     }
 }
 
+/// PEC 2017 2.10.2.1: "The rating for other than individual branch circuits shall be 15,
+/// 20, 30, 40, and 50 amperes."
+pub const MULTIOUTLET_RATINGS: [f64; 5] = [15.0, 20.0, 30.0, 40.0, 50.0];
+
+/// The largest rating of a branch circuit supplying `outlets` outlets of `load_type`, when
+/// it is a multioutlet one: 50 A (2.10.2.1; over 50 A no lighting, 2.10.2.6(D)), or 30 A
+/// for fixed space heating (4.24.1.3(A); heda takes no infrared heating's 50 A). A load in
+/// VA/m² is always on multioutlet circuits (2.10.1.11(B)). None for an individual circuit.
+// shortcut: the 2.10.2.1 Exception (over 50 A nonlighting on industrial premises) and
+// three-phase equipment rows of several units are not limited; add an input if needed.
+fn multioutlet_limit(load_type: Option<&str>, outlets: f64) -> Option<f64> {
+    match load_type? {
+        GENERAL_LIGHTING => Some(50.0),
+        LIGHTING_LOAD | CONVENIENCE_OUTLET if outlets >= 2.0 => Some(50.0),
+        HEATING_EQUIPMENT if outlets >= 2.0 => Some(30.0),
+        _ => None,
+    }
+}
+
 /// A branch circuit's breaker: its current times `load_factor`, up to the next standard
-/// rating of PEC 2017 Table 2.40.1.6(A) (15 A at the least). A dwelling circuit of
-/// 2.10.1.11(C) is 20 A: 0 when its load needs more, as when the current is past the table.
+/// rating of PEC 2017 Table 2.40.1.6(A) (15 A at the least), or of 2.10.2.1's multioutlet
+/// ratings when `outlets` make it one, up to its `multioutlet_limit`. A dwelling circuit of
+/// 2.10.1.11(C) is 20 A. 0 when the load needs more, as when the current is past the table.
 pub fn ampere_trip(
     current: f64,
     load_type: Option<&str>,
     continuous: bool,
     dwelling_circuit: bool,
+    outlets: f64,
 ) -> f64 {
     let calculated_at = current * load_factor(load_type, continuous).unwrap_or(f64::NAN);
     if dwelling_circuit {
         return if calculated_at <= 20.0 { 20.0 } else { 0.0 };
     }
-    next_rating(calculated_at)
+    match multioutlet_limit(load_type, outlets) {
+        Some(limit) => MULTIOUTLET_RATINGS
+            .into_iter()
+            .find(|rating| calculated_at <= *rating && *rating <= limit)
+            .unwrap_or(0.0),
+        None => next_rating(calculated_at),
+    }
+}
+
+/// What a multioutlet branch circuit rated `at` (0: none fits) needs said: past its
+/// `multioutlet_limit`, the load is split over circuits of 20 A (30 A for heating); a
+/// lighting circuit over 20 A needs heavy-duty lampholders and may not be in a dwelling
+/// unit (2.10.2.6(B), (C); 2.10.2.4(A)), else the same 20 A split. None otherwise.
+pub fn multioutlet_warning(
+    load_type: Option<&str>,
+    outlets: f64,
+    current: f64,
+    continuous: bool,
+    at: f64,
+) -> Option<String> {
+    let limit = multioutlet_limit(load_type, outlets)?;
+    let heating = load_type == Some(HEATING_EQUIPMENT);
+    let lighting = matches!(load_type, Some(LIGHTING_LOAD | GENERAL_LIGHTING));
+    let split_at = if heating { 30.0 } else { 20.0 };
+    let calculated_at = current * load_factor(load_type, continuous)?;
+    let circuits = (calculated_at / split_at - 1e-9).ceil();
+    let split = format!("{circuits} circuits of {split_at} A");
+    let rule = if heating {
+        "4.24.1.3(A)"
+    } else if load_type == Some(GENERAL_LIGHTING) {
+        "2.10.1.11(B), 2.10.2.1"
+    } else {
+        "2.10.2.1, 2.10.2.6(D)"
+    };
+    if at <= 0.0 || at > limit {
+        Some(format!("A branch circuit with two or more outlets is {limit} A at most (PEC 2017 {rule}): split this load over at least {split}"))
+    } else if lighting && at > 20.0 {
+        Some(format!("A {at} A lighting circuit needs heavy-duty lampholders and is not permitted in a dwelling unit (PEC 2017 2.10.2.6(B), (C)); else split this load over {split} (2.10.1.11(B))"))
+    } else {
+        None
+    }
 }
 
 /// Whether a load type is a motor's.
@@ -194,17 +270,125 @@ pub fn is_motor(load_type: Option<&str>) -> bool {
 }
 
 /// A panel main's breaker from its feeder `load` (2.15.1.3: the noncontinuous load plus
-/// 125 % of the continuous, with 4.30.2.4's motor load) and the `ceiling` a motor
-/// feeder may not exceed (4.30.5.2(A), 4.30.5.3: the other loads, plus the largest motor
-/// branch breaker and the other motors' full-load currents); without motors the two are
-/// equal. The largest standard rating between them (App. D Ex. D10: 131 A gives 125 A),
-/// else the next one up from the load. 0 past the table.
-pub fn feeder_trip(load: f64, ceiling: f64) -> f64 {
-    STANDARD_AMPERE_RATINGS
-        .into_iter()
-        .rev()
-        .find(|rating| *rating <= ceiling && *rating >= load)
-        .unwrap_or_else(|| next_rating(load))
+/// 125 % of the continuous, with 4.30.2.4's motor load) and the `ceiling` a motor feeder
+/// may not exceed (4.30.5.2(A), 4.30.5.3: the other loads, plus the largest motor branch
+/// breaker and the other motors' full-load currents); without motors the two are equal.
+/// The largest standard rating between them (App. D Ex. D10: 131 A gives 125 A), else the
+/// next one up from the load; a feeder of motors only (`motor_only`) instead takes the
+/// largest at or below its ceiling, 4.30.5.2(A) being "not greater than" with no
+/// next-higher exception. 0 past the table.
+pub fn feeder_trip(load: f64, ceiling: f64, motor_only: bool) -> f64 {
+    let largest = |above: f64| {
+        STANDARD_AMPERE_RATINGS
+            .into_iter()
+            .rev()
+            .find(|rating| *rating <= ceiling && *rating >= above)
+    };
+    match largest(load) {
+        Some(rating) => rating,
+        None if motor_only => largest(0.0).unwrap_or(0.0),
+        None => next_rating(load),
+    }
+}
+
+/// The load of `motors` motors of full-load current `current` each on one circuit, PEC
+/// 2017 4.30.2.4: 125 % of one plus 100 % of the others.
+pub fn motor_group_load(current: f64, motors: f64) -> f64 {
+    current * (motors + 0.25)
+}
+
+/// PEC 2017 Table 4.30.4.2 (PDF p.379), inverse time breaker column: 150 % of full-load
+/// current for a wound-rotor motor, 250 % for every other AC motor.
+pub fn inverse_time_factor(motor_type: Option<&str>) -> f64 {
+    if motor_type == Some(WOUND_ROTOR) {
+        1.5
+    } else {
+        2.5
+    }
+}
+
+/// Whether a motor of `motor_type` is marked design B, C or D, whose conductors rated 75 °C
+/// or more may terminate at their 75 °C ampacity (PEC 2017 1.10.1.14(C)(1)(a)(4)).
+pub fn has_design_letter(motor_type: Option<&str>) -> bool {
+    matches!(
+        motor_type,
+        Some(DESIGN_B | DESIGN_B_ENERGY_EFFICIENT | DESIGN_C | DESIGN_D)
+    )
+}
+
+/// The inverse time breaker of `motors` motors of full-load current `current` each on one
+/// branch circuit (one motor alike): at most the Table 4.30.4.2 rating of one (by
+/// `inverse_time_factor`) or the next standard rating up (4.30.4.2(C)(1) Exception No. 1),
+/// plus the others' full-load currents (4.30.4.3(C)(4)); the largest standard rating within
+/// that and not below their 4.30.2.4 load, as a motor feeder's. 0 past the table.
+pub fn motor_trip(current: f64, motors: f64, motor_type: Option<&str>) -> f64 {
+    let one = next_rating(current * inverse_time_factor(motor_type));
+    if one == 0.0 {
+        return 0.0;
+    }
+    let ceiling = one + current * (motors - 1.0);
+    feeder_trip(motor_group_load(current, motors), ceiling, true)
+}
+
+/// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows
+/// `motors` motors of full-load current `current` each, else `None`: for one of them
+/// Table 4.30.4.2's rating (`inverse_time_factor`) or the next standard rating up
+/// (Exception No. 1), or, increased for starting, 400 % of a full-load current of 100 A or
+/// less and 300 % above (Exception No. 2(c)); plus the others' full-load currents
+/// (4.30.4.3(C)(4)).
+pub fn motor_breaker_error(
+    at: f64,
+    current: f64,
+    motors: f64,
+    motor_type: Option<&str>,
+) -> Option<String> {
+    let percent = if current <= 100.0 { 400.0 } else { 300.0 };
+    let others = current * (motors - 1.0);
+    let table = next_rating(current * inverse_time_factor(motor_type));
+    let limit = (current * percent / 100.0).max(table) + others;
+    let group = if motors > 1.0 {
+        ", plus the other motors' full-load currents (4.30.4.3(C)(4))"
+    } else {
+        ""
+    };
+    (at > limit + 1e-9).then(|| {
+        format!("An inverse time breaker on a {} A motor may not exceed {percent} % of its full-load current (PEC 2017 4.30.4.2(C)(1) Exception No. 2(c)){group}: {} A at most", num::round(current, 2), num::round(limit, 2))
+    })
+}
+
+/// Why a breaker of `at` does not protect conductors of `size` mm² whose allowable
+/// ampacity is `ampacity` (all sets), else `None`. PEC 2017 2.40.1.4: at their ampacity;
+/// (B) the next standard rating up, to 800 A, where `next_up` (not on a multioutlet circuit
+/// supplying receptacles, (B)(1)); (C) over 800 A no less ampacity than the rating; (D)
+/// small copper conductors at most `SMALL_CONDUCTOR_PROTECTION`. Motor circuits are not
+/// checked here: Table 2.40.1.4(G) sends them to Article 4.30.
+pub fn protection_error(
+    at: f64,
+    size: f64,
+    ampacity: Option<f64>,
+    next_up: bool,
+) -> Option<String> {
+    if let Some(limit) = lookup(&SMALL_CONDUCTOR_PROTECTION, size).filter(|limit| at > **limit) {
+        return Some(format!("A {size} mm² copper conductor is protected at {limit} A at most (PEC 2017 2.40.1.4(D))"));
+    }
+    let ampacity = ampacity?;
+    if at <= ampacity {
+        return None;
+    }
+    if at > 800.0 {
+        return Some(format!("Over 800 A the conductors' ampacity, {ampacity} A, must be at least the {at} A rating (PEC 2017 2.40.1.4(C))"));
+    }
+    if next_up && at <= next_rating(ampacity) {
+        return None;
+    }
+    let rule = if next_up {
+        "2.40.1.4(B): only the next standard rating above it"
+    } else {
+        "2.40.1.4(B)(1): no next size up on a circuit of several receptacles"
+    };
+    Some(format!(
+        "The {at} A breaker does not protect conductors of {ampacity} A ampacity (PEC 2017 {rule})"
+    ))
 }
 
 /// The smallest standard rating of Table 2.40.1.6(A) at or above `at`; 0 past the table.
@@ -250,21 +434,35 @@ pub struct ConductorInput<'a> {
     pub at: f64,
     pub current: f64,
     pub rating: Rating,
+    /// A motor branch circuit of a design B, C or D motor (`has_design_letter`).
+    pub design_letter: bool,
+}
+
+/// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
+/// (Exception No. 1, control and instrument circuits, is not a circuit heda sizes).
+pub const MIN_PARALLEL_SIZE: f64 = 50.0;
+
+/// Why `size` cannot be the conductor of `sets` sets in parallel (3.10.2.1(H)(1)), else `None`.
+pub fn parallel_error(sets: f64, size: f64) -> Option<String> {
+    (sets > 1.0 && size > 0.0 && size < MIN_PARALLEL_SIZE).then(|| {
+        format!("Conductors in parallel must be {MIN_PARALLEL_SIZE} mm² or larger (PEC 2017 3.10.2.1(H)(1)): use one set or a larger size")
+    })
 }
 
 /// The smallest conductor (mm²) of PEC 2017 Table 3.10.2.6(B)(16) that meets both checks
 /// of App. D Ex. D21, the terminations and the conditions of use, for the current each set
 /// carries; -1 when none does (more sets are needed, or the insulation cannot take the
 /// ambient). The table starts at 2.0 mm², the smallest conductor PEC 2017 Table 3.10.3.3(A)
-/// allows, which 4.30.2.2(G) also sets for motors.
+/// allows, which 4.30.2.2(G) also sets for motors; sets in parallel start at 50 mm².
 pub fn conductor_size(input: ConductorInput) -> f64 {
     let required = required_ampacity(input) / input.sets;
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
     let size = COPPER_AMPACITIES
         .iter()
         .map(|(size, _)| *size)
+        .filter(|size| parallel_error(input.sets, *size).is_none())
         .find(|size| {
-            termination_ampacity(*size, input.rating, input.at) >= required
+            termination_ampacity(*size, input.rating, input.at, input.design_letter) >= required
                 && corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment)
                     >= required
         });
@@ -278,7 +476,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
 pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
-    let termination = termination_ampacity(size, input.rating, input.at);
+    let termination = termination_ampacity(size, input.rating, input.at, input.design_letter);
     let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment);
     let total = termination.min(corrected) * input.sets;
     (termination.is_finite() && corrected.is_finite() && total > 0.0).then(|| num::round(total, 2))
@@ -309,9 +507,10 @@ pub fn corrected_ampacity(size: f64, rating: Rating, ambient_temp: f64, adjustme
 /// PEC 2017 1.10.1.14(C)(1): what the terminations allow, uncorrected, which 3.10.2.6(B)
 /// caps the corrected ampacity at. Circuits of 100 A or less take the 60 °C column, (a);
 /// over 100 A the 75 °C one, (b), which admits only conductors rated 75 °C or more, so a
-/// TW conductor fits no size there (NaN).
-pub fn termination_ampacity(size: f64, rating: Rating, at: f64) -> f64 {
-    if at <= 100.0 {
+/// TW conductor fits no size there (NaN). A `design_letter` motor's conductors rated 75 °C
+/// or more take the 75 °C column at 100 A or less too, (a)(4).
+pub fn termination_ampacity(size: f64, rating: Rating, at: f64, design_letter: bool) -> f64 {
+    if at <= 100.0 && !(design_letter && rating >= Rating::C75) {
         ampacity(size, Rating::C60)
     } else if rating >= Rating::C75 {
         ampacity(size, Rating::C75)
@@ -410,11 +609,15 @@ pub fn bonding_jumper_size(area: f64) -> Option<f64> {
 /// PEC 2017 2.50.6.13(B): where the ungrounded conductors are increased from the minimum
 /// size that carries the load (`minimum`) to `conductor`, a wire-type EGC grows by the same
 /// ratio of area from its Table 2.50.6.13 size (`table`), to the next standard size of
-/// Table 3.10.2.6(B)(16). 2.50.6.13(A) never requires it larger than the circuit
-/// conductors. Otherwise, the table size.
+/// Table 3.10.2.6(B)(16). Otherwise, the table size. 2.50.6.13(A) never requires it
+/// larger than the circuit conductors, motor circuits included ((D)(1)).
 pub fn egc_increased(table: f64, conductor: f64, minimum: f64) -> f64 {
     if !(table > 0.0 && minimum > 0.0 && conductor > minimum) {
-        return table;
+        return if table > 0.0 && conductor > 0.0 {
+            table.min(conductor)
+        } else {
+            table
+        };
     }
     let area = table * conductor / minimum;
     COPPER_AMPACITIES

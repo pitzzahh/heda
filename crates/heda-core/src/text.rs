@@ -9,10 +9,54 @@ use skrifa::{FontRef, MetadataProvider};
 pub(crate) const REGULAR: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
 pub(crate) const BOLD: &[u8] = include_bytes!("../fonts/LiberationSans-Bold.ttf");
 
+/// Characters below this (Latin, Greek, and the ×, ≤, —, ² the sheets print) are looked
+/// up in a table: the font's cmap and hmtx cost about 50 ns a character, and a large
+/// sheet set measures and draws over 400 000 labels.
+const TABLE_END: u32 = 0x2500;
+
 /// Advance widths of the embedded fonts, to centre, fit and wrap text.
 pub struct Metrics {
-    pub(crate) regular: (FontRef<'static>, GlyphMetrics<'static>),
-    pub(crate) bold: (FontRef<'static>, GlyphMetrics<'static>),
+    regular: Face,
+    bold: Face,
+}
+
+/// One font's glyph ids and advances (in ems).
+struct Face {
+    font: FontRef<'static>,
+    metrics: GlyphMetrics<'static>,
+    table: Vec<(u32, f32)>,
+}
+
+impl Face {
+    fn load(data: &'static [u8]) -> Self {
+        let font = FontRef::new(data).expect("bundled font");
+        let metrics = font.glyph_metrics(Size::new(1.0), LocationRef::default());
+        let mut face = Face {
+            font,
+            metrics,
+            table: Vec::new(),
+        };
+        face.table = (0..TABLE_END)
+            .map(|code| char::from_u32(code).map_or((0, 0.0), |c| face.lookup(c)))
+            .collect();
+        face
+    }
+
+    /// The glyph `c` draws as (.notdef, glyph 0, when unmapped) and its advance.
+    fn glyph(&self, c: char) -> (u32, f32) {
+        self.table
+            .get(c as usize)
+            .copied()
+            .unwrap_or_else(|| self.lookup(c))
+    }
+
+    fn lookup(&self, c: char) -> (u32, f32) {
+        let glyph = self.font.charmap().map(c).unwrap_or_default();
+        (
+            glyph.to_u32(),
+            self.metrics.advance_width(glyph).unwrap_or(0.0),
+        )
+    }
 }
 
 impl Default for Metrics {
@@ -23,26 +67,28 @@ impl Default for Metrics {
 
 impl Metrics {
     pub fn new() -> Self {
-        let load = |data: &'static [u8]| {
-            let font = FontRef::new(data).expect("bundled font");
-            let metrics = font.glyph_metrics(Size::new(1.0), LocationRef::default());
-            (font, metrics)
-        };
         Metrics {
-            regular: load(REGULAR),
-            bold: load(BOLD),
+            regular: Face::load(REGULAR),
+            bold: Face::load(BOLD),
         }
+    }
+
+    /// Each character's glyph id and advance in ems, as the PDF draws them.
+    pub(crate) fn glyphs<'a>(
+        &'a self,
+        text: &'a str,
+        bold: bool,
+    ) -> impl Iterator<Item = (usize, char, u32, f32)> + 'a {
+        let face = if bold { &self.bold } else { &self.regular };
+        text.char_indices().map(move |(i, c)| {
+            let (glyph, advance) = face.glyph(c);
+            (i, c, glyph, advance)
+        })
     }
 
     /// Width of `text` at `size`, in the size's unit.
     pub fn width(&self, text: &str, size: f64, bold: bool) -> f64 {
-        let (font, metrics) = if bold { &self.bold } else { &self.regular };
-        let charmap = font.charmap();
-        let em: f32 = text
-            .chars()
-            // Same glyphs as the PDF draws: an unmapped character is .notdef (glyph 0).
-            .filter_map(|c| metrics.advance_width(charmap.map(c).unwrap_or_default()))
-            .sum();
+        let em: f32 = self.glyphs(text, bold).map(|(.., advance)| advance).sum();
         f64::from(em) * size
     }
 

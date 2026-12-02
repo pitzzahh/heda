@@ -19,11 +19,28 @@
 		default_load_types.THREE_P_MOTOR__RATED_CURRENT
 	];
 
-	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)): another load type would
-	 * carry it along unseen and size a stale overload relay if it became a motor again. */
+	// Wound-rotor and design letters B, C, D are polyphase motor types (PEC 2017 Table 4.30.4.2).
+	const THREE_PHASE_MOTOR_LOAD_TYPES: readonly string[] = [
+		default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER,
+		default_load_types.THREE_P_MOTOR__RATED_CURRENT
+	];
+
+	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
+	 * its type: another load type would carry them along unseen and size a stale overload
+	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
+	 * its Table 2.20.2.3 occupancy. */
 	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
-		if (MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
-		return { ...load_data, nameplate_current: undefined, nameplate_marked: undefined };
+		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
+			load_data = { ...load_data, occupancy: undefined };
+		if (THREE_PHASE_MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
+		if (MOTOR_LOAD_TYPES.includes(load_data.load_type))
+			return { ...load_data, motor_type: undefined };
+		return {
+			...load_data,
+			nameplate_current: undefined,
+			nameplate_marked: undefined,
+			motor_type: undefined
+		};
 	}
 </script>
 
@@ -51,6 +68,7 @@
 	} from '#lib/utils/computations/index.js';
 	import {
 		AmbientTempField,
+		NearRoofField,
 		NumberField,
 		TerminalTempField
 	} from '#lib/components/custom/fields/index.js';
@@ -61,6 +79,8 @@
 		VariesField
 	} from './(components)/index.js';
 	import { GENERIC_PHASE_MAIN_LOAD_SCHEMA } from '#lib/validators/load.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { getCatalog } from '#lib/core/catalog.js';
 	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 	import { page } from '$app/state';
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
@@ -98,21 +118,27 @@
 			});
 			return {};
 		}
+		const load_data = node_to_edit.load_data;
+		const parent_phase = supplyPhaseOf(
+			node_to_edit.parent_id ? getNode(node_to_edit.parent_id) : undefined
+		);
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			load_description: node_to_edit.load_data.load_description.split(' - ')[1],
 			terminal_temperature: node_to_edit.load_data.terminal_temperature as TerminalTemperature,
 			load_type: node_to_edit.load_data.load_type as LoadType,
 			quantity: node_to_edit.load_data.quantity,
-			varies: horsepowerOfCurrent(
-				node_to_edit.load_data.load_type,
-				node_to_edit.load_data.varies,
-				supplyPhaseOf(node_to_edit.parent_id ? getNode(node_to_edit.parent_id) : undefined)
-			),
+			// The horsepower as picked; older files kept only its full-load current.
+			varies:
+				(horsepowerTable(load_data.load_type, parent_phase) && load_data.horsepower) ||
+				horsepowerOfCurrent(load_data.load_type, load_data.varies, parent_phase),
 			continuous: node_to_edit.load_data.continuous,
 			dwelling_circuit: node_to_edit.load_data.dwelling_circuit as DwellingCircuit | undefined,
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
+			motor_type: node_to_edit.load_data.motor_type,
+			near_roof: node_to_edit.load_data.near_roof,
+			occupancy: node_to_edit.load_data.occupancy,
 			length: node_to_edit.length
 		};
 	}
@@ -161,10 +187,12 @@
 					load_description,
 					config_preference: load_type,
 
-					// Motors picked by horsepower are stored as their full-load current: PEC 2017
+					// Motors picked by horsepower are sized by their full-load current: PEC 2017
 					// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
+					// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
 					...(horsepowerTable(data.load_type, supply_phase) && {
-						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase)
+						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
+						horsepower: data.varies
 					})
 				}) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
 				// The engine refuses a load its panel cannot supply (heda's supply rules).
@@ -204,6 +232,12 @@
 	const is_motor = $derived(
 		MOTOR_LOAD_TYPES.includes(getInput(form, { path: ['load_type'] }) ?? '')
 	);
+	const is_three_phase_motor = $derived(
+		THREE_PHASE_MOTOR_LOAD_TYPES.includes(getInput(form, { path: ['load_type'] }) ?? '')
+	);
+	const is_general_lighting = $derived(
+		getInput(form, { path: ['load_type'] }) === default_load_types.GENERAL_LIGHTING
+	);
 	const hp_currents = $derived(
 		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase) ?? []
 	);
@@ -225,6 +259,8 @@
 	}
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
+
+	const { motor_types, occupancies } = getCatalog();
 </script>
 
 <form
@@ -264,6 +300,7 @@
 			hint="Standard (PEC 2017 1.10.1.14(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
+		<NearRoofField {form} />
 	</div>
 
 	{#if !load_type}
@@ -339,6 +376,39 @@
 				{/snippet}
 			</Field>
 		</div>
+		{#if is_general_lighting}
+			<Field of={form} path={['occupancy']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Occupancy</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+							disabled={load_type === 'DEFAULT'}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{occupancies.find((option) => option.value === field.input)?.label ??
+										'Not listed'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">Not listed</Select.Item>
+								{#each occupancies as option (option.value)}
+									<Select.Item value={option.value}
+										>{option.label}: {option.unit_load} VA/m²</Select.Item
+									>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Its PEC 2017 Table 2.20.2.3 unit load is the least this load may be (2.20.2.3).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
 		{#if is_motor}
 			<!-- PEC 2017 4.30.3.2(A)(1): the overload relay is sized on the nameplate, not the tables. -->
 			<div class="grid gap-4 *:min-w-0 sm:grid-cols-2">
@@ -382,6 +452,36 @@
 						</div>
 					{/snippet}
 				</Field>
+				{#if is_three_phase_motor}
+					<Field of={form} path={['motor_type']}>
+						{#snippet children(field)}
+							<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+								<Label>Motor type</Label>
+								<Select.Root
+									type="single"
+									value={field.input ?? motor_types[0].value}
+									onValueChange={(value) => field.onInput(value)}
+								>
+									<Select.Trigger class="w-full">
+										{motor_types.find(
+											(option) => option.value === (field.input ?? motor_types[0].value)
+										)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each motor_types as option (option.value)}
+											<Select.Item value={option.value}>{option.label}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<p class="text-[0.8rem] text-muted-foreground">
+									As marked on the nameplate: the inverse time breaker takes PEC 2017 Table
+									4.30.4.2's percentage; design B, C and D may terminate at 75 °C
+									(1.10.1.14(C)(1)(a)(4)).
+								</p>
+							</div>
+						{/snippet}
+					</Field>
+				{/if}
 			</div>
 		{/if}
 	</div>

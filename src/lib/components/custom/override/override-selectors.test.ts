@@ -2,14 +2,15 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-const { overrideField } = vi.hoisted(() => ({
-	overrideField: vi.fn(() => ({}))
+const { overrideField, overrideFields } = vi.hoisted(() => ({
+	overrideField: vi.fn(() => ({})),
+	overrideFields: vi.fn(async () => undefined)
 }));
-vi.mock('#lib/db/mutations/index.js', () => ({ overrideField }));
+vi.mock('#lib/db/mutations/index.js', () => ({ overrideField, overrideFields }));
 vi.mock('#lib/hooks/undo-redo.svelte.js', () => ({
 	getUndoRedoState: () => ({ setActionToUndo: vi.fn() })
 }));
-vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { valueAt, stepUp, stepDown, isPicked } = await import('./override-selectors.svelte');
 const { default: OverrideSelectorsFixture } = await import('./override-selectors.fixture.svelte');

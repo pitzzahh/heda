@@ -1,4 +1,4 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { describe, expect, test } from 'vitest';
 import { threePhaseCols } from './three-phase-cols.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
@@ -13,7 +13,9 @@ describe('threePhaseCols', () => {
 		const keys = columns.map(keyOf);
 		const current = keys.indexOf('current');
 		expect(keys.slice(current, current + 3)).toEqual(['current', 'phase', 'VA PER PHASE']);
-		const per_phase = columns[current + 2] as { columns: ColumnDef<PhaseLoadSchedule>[] };
+		const per_phase = columns[current + 2] as unknown as {
+			columns: ColumnDef<PhaseLoadSchedule>[];
+		};
 		expect(per_phase.columns.map(keyOf)).toEqual(['phase_va_A', 'phase_va_B', 'phase_va_C']);
 		expect(columns.at(-1)).toMatchObject({ header: 'Actions' });
 		expect(columns.some((column) => column.header === 'CONDUCTOR')).toBe(true);

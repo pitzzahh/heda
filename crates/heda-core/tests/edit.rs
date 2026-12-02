@@ -151,6 +151,9 @@ fn a_new_load_type_takes_its_poles_unless_the_user_changed_them() {
     run(&mut session, "update_node", update("three_phase_equipment")).unwrap();
     assert_eq!(doc(&mut session, &id)["pole"], "3");
 
+    run(&mut session, "update_node", update("lighting_load")).unwrap();
+    assert_eq!(doc(&mut session, &id)["pole"], "1");
+
     // The user picks 2 poles; a later edit keeps them.
     run(
         &mut session,
@@ -158,8 +161,71 @@ fn a_new_load_type_takes_its_poles_unless_the_user_changed_them() {
         json!({ "patches": [{ "id": id, "set": { "pole": "2" } }] }),
     )
     .unwrap();
-    run(&mut session, "update_node", update("lighting_load")).unwrap();
+    run(&mut session, "update_node", update("convenience_outlet")).unwrap();
     assert_eq!(doc(&mut session, &id)["pole"], "2");
+}
+
+/// PEC 2017 2.40.1.15(A), (B) (PDF p.109): a trip unit in series with each ungrounded
+/// conductor, and the breaker opens all of them: three on a three-phase circuit, two on a
+/// single-phase circuit of a 230 V delta system (line to line) or of a single-phase 230 V
+/// system (both wires ungrounded), one line to neutral on 400Y/230 V.
+#[test]
+fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
+    let pole = |id: &str, pole: &str| json!({ "patches": [{ "id": id, "set": { "pole": pole } }] });
+    let mut wye = session("three_phase_wye");
+    let motor = add_load(&mut wye, "P", "three_phase_equipment", 1.0);
+    let lighting = add_load(&mut wye, "P", "lighting_load", 2.0);
+    for refused in ["1", "2"] {
+        assert!(run(&mut wye, "patch_nodes", pole(&motor, refused))
+            .is_err_and(|error| error.contains("2.40.1.15")));
+    }
+    assert_eq!(doc(&mut wye, &motor)["pole"], "3");
+    run(&mut wye, "patch_nodes", pole(&lighting, "2")).unwrap();
+
+    let mut delta = session("three_phase_delta");
+    let line_to_line = add_load(&mut delta, "P", "lighting_load", 1.0);
+    assert!(run(&mut delta, "patch_nodes", pole(&line_to_line, "1")).is_err());
+    run(&mut delta, "patch_nodes", pole(&line_to_line, "3")).unwrap();
+
+    let mut one_phase = session("one_phase");
+    let load = add_load(&mut one_phase, "P", "lighting_load", 1.0);
+    assert!(run(&mut one_phase, "patch_nodes", pole(&load, "1"))
+        .is_err_and(|error| error.contains("2.40.1.15")));
+    assert_eq!(doc(&mut one_phase, &load)["pole"], "2");
+
+    // The schedule rows give the fewest poles, which the pole picker starts from.
+    let rows = run(&mut wye, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&motor]["min_poles"], 3);
+    assert_eq!(rows[&lighting]["min_poles"], 1);
+    let rows = run(&mut delta, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&line_to_line]["min_poles"], 2);
+    let rows = run(&mut one_phase, "snapshot", json!({})).unwrap()["rows"].clone();
+    assert_eq!(rows[&load]["min_poles"], 2);
+}
+
+#[test]
+fn a_load_that_becomes_three_phase_takes_three_poles() {
+    // The user's 2 poles on a single-phase load are too few once it is three-phase
+    // (2.40.1.15): the edit gives it the three-phase poles and wires.
+    let mut session = session("three_phase_wye");
+    let id = add_load(&mut session, "P", "lighting_load", 1.0);
+    run(
+        &mut session,
+        "patch_nodes",
+        json!({ "patches": [{ "id": id, "set": { "pole": "2" } }] }),
+    )
+    .unwrap();
+    run(
+        &mut session,
+        "update_node",
+        json!({ "id": id, "parent_id": "P", "node": { "load_data": load_data("three_phase_equipment", 1.0) } }),
+    )
+    .unwrap();
+    let node = doc(&mut session, &id);
+    assert_eq!(
+        (node["pole"].clone(), node["conductor_qty"].clone()),
+        (json!("3"), json!(3))
+    );
 }
 
 #[test]
@@ -438,7 +504,7 @@ fn a_new_edit_clears_redo_but_a_no_op_does_not() {
     // P already has 2 poles: nothing changes, nothing is recorded.
     let same = run(&mut session, "patch_nodes", pole("2")).unwrap();
     assert_eq!(same["history"], json!({ "undo": 0, "redo": 1 }));
-    let changed = run(&mut session, "patch_nodes", pole("1")).unwrap();
+    let changed = run(&mut session, "patch_nodes", pole("3")).unwrap();
     assert_eq!(changed["history"], json!({ "undo": 1, "redo": 0 }));
     // Nothing left to redo, nothing written.
     let nothing = run(&mut session, "redo", json!({})).unwrap();
@@ -626,4 +692,71 @@ fn removing_the_pv_panel_drops_the_pv_connection_in_one_step() {
     run(&mut session, "undo", json!({})).unwrap();
     let root = doc(&mut session, "root");
     assert_eq!(root["highest_unit_form"]["solar_pv"]["panel"], "P");
+}
+
+/// A motor row's quantity is a count of motors (PEC 2017 4.30.2.4, 4.30.4.3): a whole
+/// number, at least 1.
+#[test]
+fn refuses_a_motor_quantity_that_is_not_a_whole_number() {
+    let mut session = session("one_phase");
+    let motor = |quantity: f64| {
+        let mut data = load_data("one_phase_motor_rated_current", 1.0);
+        data["quantity"] = json!(quantity);
+        json!({ "parent_id": "P", "node": { "load_data": data } })
+    };
+    let refused = Some("A motor quantity is a whole number of motors, 1 or more.".to_owned());
+    assert_eq!(run(&mut session, "add_node", motor(1.5)).err(), refused);
+    assert_eq!(run(&mut session, "add_node", motor(0.5)).err(), refused);
+    assert!(run(&mut session, "add_node", motor(2.0)).is_ok());
+    // Other loads keep any positive quantity (a floor area in m²).
+    let mut area = load_data("general_lighting", 2.0);
+    area["quantity"] = json!(12.5);
+    assert!(run(
+        &mut session,
+        "add_node",
+        json!({ "parent_id": "P", "node": { "load_data": area } })
+    )
+    .is_ok());
+}
+
+/// A breaker's frame carries its trip rating, so an overridden ampere frame below the
+/// trip (AF < AT) is refused, alone or with the AT it sits with; the refusal writes nothing.
+/// No PEC clause sets the frame: it is manufacturer data, checked for consistency only.
+#[test]
+fn an_overridden_frame_is_never_below_the_trip() {
+    let set = |id: &str, fields: Value| json!({ "patches": [{ "id": id, "set": fields }] });
+    let mut session = session("one_phase");
+    let load = add_load(&mut session, "P", "lighting_load", 1.0);
+    let depth = session.history_depth().undo;
+    assert!(run(
+        &mut session,
+        "patch_nodes",
+        set(
+            &load,
+            json!({ "overrided_at": 100, "overrided_ampere_frames": 50 })
+        )
+    )
+    .is_err());
+    assert_eq!(session.history_depth().undo, depth);
+    assert!(doc(&mut session, &load).get("overrided_at").is_none());
+
+    run(
+        &mut session,
+        "patch_nodes",
+        set(&load, json!({ "overrided_ampere_frames": 50 })),
+    )
+    .unwrap();
+    assert!(run(
+        &mut session,
+        "patch_nodes",
+        set(&load, json!({ "overrided_at": 100 }))
+    )
+    .is_err());
+    let raised = set(
+        &load,
+        json!({ "overrided_at": 100, "overrided_ampere_frames": 100 }),
+    );
+    let rows = run(&mut session, "patch_nodes", raised).unwrap()["rows"].clone();
+    assert_eq!(rows[&load]["at"], 100.0);
+    assert_eq!(rows[&load]["ampere_frames"], 100.0);
 }

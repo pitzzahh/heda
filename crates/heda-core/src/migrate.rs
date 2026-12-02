@@ -7,8 +7,9 @@
 //! `pec_2017_revision`), so what the user changes afterwards survives reopening.
 
 use crate::defaults::{self, PEC_2017_REVISION};
-use crate::model::{load_types, phases};
+use crate::model::{load_types, occupancies, phases, Node};
 use crate::num;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -135,7 +136,8 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 /// The PEC 2017 sizing revision a file was migrated to. 1: the sizing tables (breaker
 /// ratings, Ch. 10 conduit fill, heating at 125 %), once marked only by `pec_2017_sizing`.
 /// 2: conductors by 3.10.2.6(B) and 1.10.1.14(C), continuous loads, dwelling circuits
-/// and motor feeders.
+/// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15). 4: general
+/// lighting occupancies (Table 2.20.2.3), lighting presets in VA (2.20.2.5(D)).
 fn revision_of(root: &Value) -> u32 {
     let form = &root["highest_unit_form"];
     match form["pec_2017_revision"].as_f64() {
@@ -183,11 +185,7 @@ fn dwelling_circuit(node: &mut Value) {
     if !load.is_object() || num::is_set(&load["dwelling_circuit"]) {
         return;
     }
-    // Stored as "<quantity> - <description>"; only the segment after the first
-    // separator is the preset's name.
-    let description = load["load_description"]
-        .as_str()
-        .and_then(|text| text.split(" - ").nth(1));
+    let description = preset_name(load);
     let Some((_, circuit, varies)) = DWELLING_PRESETS
         .iter()
         .find(|(preset, _, _)| Some(*preset) == description)
@@ -198,6 +196,77 @@ fn dwelling_circuit(node: &mut Value) {
     node["load_data"]["dwelling_circuit"] = json!(circuit);
     if is_default {
         node["load_data"]["varies"] = json!(varies);
+    }
+}
+
+/// The general lighting presets in `DEFAULT_LOADS` and their Table 2.20.2.3 occupancy.
+const OCCUPANCY_PRESETS: [(&str, &str); 2] = [
+    ("Dwelling Unit", occupancies::DWELLING),
+    ("Office Buildings", occupancies::OFFICES),
+];
+
+/// The preset name of a load stored as "<quantity> - <description>": the segment after
+/// the first separator.
+fn preset_name(load: &Value) -> Option<&str> {
+    load["load_description"]
+        .as_str()
+        .and_then(|text| text.split(" - ").nth(1))
+}
+
+/// Revision 4: a general lighting load named after an occupancy preset gets that
+/// occupancy, whose Table 2.20.2.3 unit load is its minimum (2.20.2.3).
+fn occupancy(node: &mut Value) {
+    let load = &node["load_data"];
+    if load["load_type"] != load_types::GENERAL_LIGHTING || num::is_set(&load["occupancy"]) {
+        return;
+    }
+    if let Some((_, occupancy)) = OCCUPANCY_PRESETS
+        .iter()
+        .find(|(preset, _)| Some(*preset) == preset_name(load))
+    {
+        node["load_data"]["occupancy"] = json!(occupancy);
+    }
+}
+
+/// The lighting presets once named in watts, and their names in VA (2.20.2.5(D)).
+const LIGHTING_PRESETS: [(&str, &str); 2] = [
+    ("Lighting Outlet (50W)", "Lighting Outlet (50 VA)"),
+    ("Lighting Outlet (100W)", "Lighting Outlet (100 VA)"),
+];
+
+/// Revision 4: a default lighting load takes its preset's name in VA; a custom load
+/// keeps the name the user typed.
+fn lighting_preset(node: &mut Value) {
+    let load = &node["load_data"];
+    if load["config_preference"] != "DEFAULT" {
+        return;
+    }
+    let Some(description) = load["load_description"].as_str() else {
+        return;
+    };
+    if let Some((old, new)) = LIGHTING_PRESETS
+        .iter()
+        .find(|(old, _)| preset_name(load) == Some(*old))
+    {
+        node["load_data"]["load_description"] = json!(description.replacen(old, new, 1));
+    }
+}
+
+/// Revision 3: a breaker saved with fewer poles than its circuit's ungrounded conductors
+/// gets one on each (PEC 2017 2.40.1.15(A), (B)), which edits now require.
+fn enough_poles(node: &mut Value, system_phase: Option<&str>) {
+    let Some(poles) = node["pole"]
+        .as_str()
+        .and_then(|pole| pole.parse::<u8>().ok())
+    else {
+        return;
+    };
+    let Ok(parsed) = Node::deserialize(&*node) else {
+        return;
+    };
+    let least = crate::phases::min_poles(&parsed, system_phase);
+    if poles < least {
+        node["pole"] = json!(least.to_string());
     }
 }
 
@@ -219,9 +288,19 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         "pec_2017_revision",
         json!(PEC_2017_REVISION),
     );
+    let system_phase = nodes[root]["highest_unit_form"]["phase"]
+        .as_str()
+        .map(str::to_owned);
     for (index, node) in nodes.iter_mut().enumerate() {
         if index == root {
             continue;
+        }
+        if revision < 3 {
+            enough_poles(node, system_phase.as_deref());
+        }
+        if revision < 4 {
+            occupancy(node);
+            lighting_preset(node);
         }
         if revision < 1 {
             let size = node["overrided_conduit_size"].as_f64();

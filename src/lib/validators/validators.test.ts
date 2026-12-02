@@ -26,6 +26,7 @@ import { SOLAR_PV_SCHEMA } from './solar.js';
 import {
 	CIRCUIT_PHASE_FIELD,
 	LINE_CURRENT_SCHEMA,
+	NEAR_ROOF_FIELD,
 	PAIR_VA_SCHEMA,
 	PHASE_ASSIGNMENT_FIELD,
 	PHASE_VA_SCHEMA
@@ -37,6 +38,7 @@ import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
 import { DEFAULT_LOAD_SCHEMA, DWELLING_CIRCUIT_FIELD, NAMEPLATE_CURRENT_FIELD } from './load.js';
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import { COORDINATION_REFERENCE_SCHEMA } from './coordination.js';
+import { ARC_FLASH_INPUT_SCHEMA } from './arc-flash.js';
 
 describe('validators', () => {
 	it('takes an optional, positive nameplate current (PEC 2017 4.30.3.2(A)(1))', () => {
@@ -102,7 +104,13 @@ describe('validators', () => {
 		expect(
 			v.safeParse(NODE_DOC_SCHEMA, { id: 'n1', node_type: 'root', child_ids: [] }).success
 		).toBe(true);
+		// PEC 2017 3.10.2.6(B)(3)(c): the rooftop box is an optional flag.
+		expect(v.safeParse(NEAR_ROOF_FIELD, true).success).toBe(true);
+		expect(v.safeParse(NEAR_ROOF_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(NEAR_ROOF_FIELD, 'yes').success).toBe(false);
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit Wattage').success).toBe(true);
+		// PEC 2017 2.20.2.5(D), (I): luminaires and receptacles are calculated in VA.
+		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit VA').success).toBe(true);
 		expect(v.safeParse(QUANTITY_LABEL_FIELD, 'Floor area').success).toBe(true);
 		expect(v.safeParse(BUTTON_STATE_FIELD, 'loading').success).toBe(true);
 		expect(v.safeParse(EXCEL_EXPORT_TYPE_FIELD, 'VOLTAGE_DROP').success).toBe(true);
@@ -209,6 +217,57 @@ describe('validators', () => {
 		).toBe(false);
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'nope').success).toBe(false);
 		expect(v.safeParse(NODE_DOC_SCHEMA, { id: 'n1' }).success).toBe(false);
+	});
+
+	it('counts motors in whole numbers (PEC 2017 4.30.2.4, 4.30.4.3)', () => {
+		const motor = (quantity: number, load_type: string) =>
+			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
+				circuit_number: 1,
+				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
+				ambient_temperature: 30,
+				length: 10,
+				quantity,
+				load_description: 'Pump',
+				varies: '18',
+				continuous: true,
+				load_type
+			}).success;
+		expect(motor(2, default_load_types.THREE_P_MOTOR__RATED_CURRENT)).toBe(true);
+		expect(motor(1.5, default_load_types.THREE_P_MOTOR__RATED_CURRENT)).toBe(false);
+		expect(motor(0.5, default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER)).toBe(false);
+		// A floor area may be fractional.
+		expect(motor(12.5, default_load_types.GENERAL_LIGHTING)).toBe(true);
+	});
+
+	it('takes decimal lengths and ratings and refuses zero or negative lengths (PEC 2017 2.20.2.5(A), 1.3.2.1(F)(3))', () => {
+		const load = (length: number, varies: string) =>
+			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
+				circuit_number: 1,
+				length,
+				quantity: 1,
+				load_description: 'Appliance',
+				varies,
+				continuous: false,
+				load_type: default_load_types.ONE_P_MOTOR__RATED_CURRENT
+			}).success;
+		const panel = (length: number) =>
+			v.safeParse(GENERIC_PHASE_PANEL_SCHEMA, {
+				name: 'LP-1',
+				circuit_number: 1,
+				length,
+				phase: default_phases.ONE_PHASE
+			}).success;
+		// Table 4.30.14.4 lists 4.4 A; a nameplate rating is rarely a whole number.
+		expect(load(12.5, '4.4')).toBe(true);
+		expect(load(0.5, '36.5')).toBe(true);
+		expect(load(10, '4.')).toBe(false);
+		expect(load(10, '-4')).toBe(false);
+		expect(load(10, '0')).toBe(false);
+		expect(load(0, '4.4')).toBe(false);
+		expect(load(-3, '4.4')).toBe(false);
+		expect(panel(45.5)).toBe(true);
+		expect(panel(0)).toBe(false);
+		expect(panel(-1)).toBe(false);
 	});
 
 	it('requires a password when protection is on', () => {
@@ -381,6 +440,27 @@ describe('validators', () => {
 		expect(v.safeParse(NODE_DOC_SCHEMA, { ...root, phase_assignment: 'X' }).success).toBe(false);
 	});
 
+	it('keeps a motor picked by horsepower its horsepower (PEC 2017 1.3.2.1(E)(1)(c))', () => {
+		const load_data = {
+			load_description: '1 - Pump',
+			terminal_temperature: '60',
+			ambient_temperature: 30,
+			quantity: 1,
+			varies: '8',
+			continuous: true,
+			load_type: 'one_phase_motor_horse_power',
+			config_preference: 'CUSTOM',
+			horsepower: '1'
+		};
+		const result = v.safeParse(NODE_DOC_SCHEMA, {
+			id: 'n',
+			node_type: 'load',
+			child_ids: [],
+			load_data
+		});
+		expect(result.success && result.output.load_data?.horsepower).toBe('1');
+	});
+
 	it('accepts a 3P motor picked by horsepower and requires a number otherwise', () => {
 		const load = {
 			circuit_number: 1,
@@ -417,9 +497,14 @@ describe('validators', () => {
 			phase_va: { A: 1, B: 1, C: 1 },
 			balanced_current: 1.4,
 			unbalance: 0,
-			ampacity: 261.12
+			ampacity: 261.12,
+			min_poles: 3
 		};
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, row).success).toBe(true);
+		// PEC 2017 2.40.1.15: every computed circuit says its fewest breaker poles.
+		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, min_poles: undefined }).success).toBe(
+			false
+		);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, unbalance: '0' }).success).toBe(false);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, ampacity: null }).success).toBe(false);
 		expect(v.safeParse(LOAD_SCHEDULE_ROW_SCHEMA, { ...row, phase: 'Z' }).success).toBe(false);
@@ -452,6 +537,20 @@ describe('validators', () => {
 				voltage_at_end_circuit: 0.01,
 				voltage_at_receiving_end: 229.99,
 				percent_voltage_drop: 0.0043
+			}).success
+		).toBe(true);
+		expect(
+			v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, {
+				from_node_name: 'LP-1',
+				to_node_name: 'Motor',
+				z: 1.1,
+				length: 61,
+				actual_z: 0.22,
+				voltage_per_segment: 8.325,
+				voltage_at_end_circuit: 9.753,
+				voltage_at_receiving_end: 220.247,
+				percent_voltage_drop: 4.2404,
+				notes: ['Branch circuit drop over 3 % (2.10.2.2(A) FPN No. 4)']
 			}).success
 		).toBe(true);
 	});
@@ -494,6 +593,10 @@ describe('validators', () => {
 		expect(
 			DEFAULT_LOADS.filter((preset) => preset.dwelling_circuit).map((preset) => preset.varies)
 		).toEqual(['1500', '1500', '0', '0']);
+		// PEC 2017 2.20.3.15: a household clothes dryer is at least 5000 VA.
+		expect(
+			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.varies
+		).toBe('5000');
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'va').success).toBe(false);
 	});
@@ -556,5 +659,18 @@ describe('selective coordination (PEC 2017 7.0.6.3)', () => {
 		expect(v.safeParse(COORDINATION_REFERENCE_SCHEMA, { reference: 'x'.repeat(201) }).success).toBe(
 			false
 		);
+	});
+});
+
+describe('arc-flash inputs (PEC 2017 1.3.2.1(F)(6))', () => {
+	it('takes an IEEE 1584-2002 class and a positive clearing time, or none yet', () => {
+		const parse = (input: unknown) => v.safeParse(ARC_FLASH_INPUT_SCHEMA, input);
+		expect(parse({ equipment: 'switchgear', clearing_time: 0.05 }).output).toEqual({
+			equipment: 'switchgear',
+			clearing_time: 0.05
+		});
+		expect(parse({ equipment: 'panel' }).success).toBe(true);
+		expect(parse({ equipment: 'panel', clearing_time: 0 }).success).toBe(false);
+		expect(parse({ equipment: 'open_air', clearing_time: 0.05 }).success).toBe(false);
 	});
 });

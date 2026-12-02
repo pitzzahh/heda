@@ -2,6 +2,7 @@
 //! conductor, EGC and conduit sizes) and the motor horsepower pickers. The app reads
 //! them once at startup (`catalog`), so the tables live only in `tables.rs`.
 
+use crate::model::motor_types;
 use crate::tables;
 use serde::Serialize;
 
@@ -16,6 +17,12 @@ pub struct Catalog {
     /// Table 10.1.1.4, ascending trade sizes (mm).
     pub conduit_sizes: Vec<f64>,
     pub motor_flc: MotorTables,
+    /// A three-phase motor's types (`model::motor_types`), the default first.
+    pub motor_types: Vec<Choice>,
+    /// The occupancies of Table 2.20.2.3, with their unit loads (VA/m²).
+    pub occupancies: Vec<Occupancy>,
+    /// Whole-degree ambients (°C) up to the last row of Table 3.10.2.6(B)(2)(a).
+    pub ambient_temps: Vec<f64>,
     /// Most nodes one copy may create (`edit::MAX_COPY_NODES`), so the copy dialog caps its count.
     pub max_copy_nodes: usize,
 }
@@ -31,12 +38,57 @@ pub struct MotorTables {
     pub three_phase_400: Vec<(&'static str, f64)>,
 }
 
+/// One choice of a picker: the stored value and its label.
+#[derive(Debug, Serialize)]
+pub struct Choice {
+    pub value: &'static str,
+    pub label: &'static str,
+}
+
+/// A general lighting load's occupancy and its Table 2.20.2.3 unit load.
+#[derive(Debug, Serialize)]
+pub struct Occupancy {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub unit_load: f64,
+}
+
+/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
+const MOTOR_TYPES: [Choice; 6] = [
+    Choice {
+        value: motor_types::SQUIRREL_CAGE,
+        label: "Squirrel cage or synchronous, no design letter: 250 %",
+    },
+    Choice {
+        value: motor_types::DESIGN_B,
+        label: "Design B: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_B_ENERGY_EFFICIENT,
+        label: "Design B energy-efficient: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_C,
+        label: "Design C: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::DESIGN_D,
+        label: "Design D: 250 %, 75 °C terminations",
+    },
+    Choice {
+        value: motor_types::WOUND_ROTOR,
+        label: "Wound-rotor: 150 %",
+    },
+];
+
 pub fn catalog() -> Catalog {
     let mut egc_sizes: Vec<f64> = tables::AMPERE_TRIP_TO_COPPER
         .iter()
         .filter_map(|(_, size)| *size)
         .collect();
     egc_sizes.sort_by(f64::total_cmp);
+    let (last_ambient, _) =
+        tables::AMBIENT_CORRECTION_FACTORS[tables::AMBIENT_CORRECTION_FACTORS.len() - 1];
     Catalog {
         breaker_ratings: tables::STANDARD_AMPERE_RATINGS.to_vec(),
         conductor_sizes: tables::COPPER_AMPACITIES
@@ -50,6 +102,30 @@ pub fn catalog() -> Catalog {
             three_phase_230: tables::THREE_PHASE_MOTOR_FLC_230V.to_vec(),
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
+        motor_types: MOTOR_TYPES.into(),
+        occupancies: tables::GENERAL_LIGHTING_UNIT_LOADS
+            .iter()
+            .map(|&(value, label, unit_load)| Occupancy {
+                value,
+                label,
+                unit_load,
+            })
+            .collect(),
+        ambient_temps: (1..=last_ambient as u8).map(f64::from).collect(),
         max_copy_nodes: crate::edit::MAX_COPY_NODES,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambient_temps_cover_table_3_10_2_6_b_2_a_up_to_85_c() {
+        // PEC 2017 Table 3.10.2.6(B)(2)(a) (p. 170) runs from "10 or less" to "81 - 85" °C.
+        let temps = catalog().ambient_temps;
+        assert_eq!(temps.first(), Some(&1.0));
+        assert_eq!(temps.last(), Some(&85.0));
+        assert_eq!(temps.len(), 85);
     }
 }

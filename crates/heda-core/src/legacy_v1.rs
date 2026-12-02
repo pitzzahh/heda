@@ -16,7 +16,7 @@
 use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 pub const ITERATIONS: u32 = 1000;
@@ -336,11 +336,14 @@ impl Words {
         );
         set_at(&mut words, length_index + 1, to_uint32(bits));
         words.resize(words.len().div_ceil(16) * 16, 0);
-        let blocks: Vec<_> = words
+        let blocks: Vec<[u8; 64]> = words
             .chunks(16)
             .map(|block| {
-                let bytes: Vec<u8> = block.iter().flat_map(|w| w.to_be_bytes()).collect();
-                *sha2::digest::generic_array::GenericArray::from_slice(&bytes)
+                let mut bytes = [0; 64];
+                for (chunk, word) in bytes.chunks_mut(4).zip(block) {
+                    chunk.copy_from_slice(&word.to_be_bytes());
+                }
+                bytes
             })
             .collect();
         // FIPS 180-4 §5.3.3; `sha2` does not export its initial hash value.
@@ -348,7 +351,7 @@ impl Words {
             0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
             0x5be0cd19,
         ];
-        sha2::compress256(&mut state, &blocks);
+        sha2::block_api::compress256(&mut state, &blocks);
         let mut digest = [0; 32];
         for (chunk, word) in digest.chunks_mut(4).zip(state) {
             chunk.copy_from_slice(&word.to_be_bytes());

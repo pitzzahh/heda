@@ -1,5 +1,5 @@
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
-import type { ColumnDef } from '@tanstack/table-core';
+import { renderComponent } from '@tanstack/svelte-table';
+import type { ColumnDef } from '#lib/types/table.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 import {
 	PoleDropdown,
@@ -46,6 +46,14 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 	{
 		accessorKey: 'va',
 		header: 'APPARENT POWER (VA)',
+		cell: (info) => {
+			const { load_warning } = info.row.original;
+			if (!load_warning) return info.getValue();
+			return renderComponent(ErrorCell, {
+				trigger_value: String(info.getValue()),
+				tooltip_content: load_warning
+			});
+		},
 		footer: () => {
 			return current_node.va;
 		}
@@ -65,6 +73,14 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				accessorKey: 'at',
 				cell: (info) => {
 					const at = info.getValue();
+					const { breaker_warning } = info.row.original;
+
+					if (breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: at ? String(at) : '-',
+							tooltip_content: breaker_warning
+						});
+					}
 
 					if (!at) {
 						return renderComponent(ErrorCell, {
@@ -77,6 +93,13 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				},
 				header: () => 'AT',
 				footer: (props) => {
+					if (current_node.breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: current_node.at ? String(current_node.at) : '-',
+							tooltip_content: current_node.breaker_warning
+						});
+					}
+
 					const child_load_ampere_trips = props.table
 						.getFilteredRowModel()
 						.rows.map((row) => row.original.at || row.original.overrided_at)
