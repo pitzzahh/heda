@@ -20,7 +20,7 @@ base64 = "0.22.1"
 hmac = "0.12.1"
 krilla = { version = "0.8", default-features = false, features = ["comemo"] }
 # The Excel exports (`workbook.rs`).
-rust_xlsxwriter = { version = "0.103.0", default-features = false }
+rust_xlsxwriter = { version = "0.105.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = { version = "0.10.9", features = ["compress"] }
@@ -43,6 +43,6 @@ krilla = { version = "0.8", default-features = false, features = ["comemo", "ray
 
 # Its creation timestamp reads the clock through js-sys there (SystemTime panics on wasm32).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rust_xlsxwriter = { version = "0.103.0", default-features = false, features = ["wasm"] }
+rust_xlsxwriter = { version = "0.105.0", default-features = false, features = ["wasm"] }
 # Random ids come from the JS crypto API there (getrandom's `js` backend).
 uuid = { version = "1.29.3", features = ["v4", "js"] }
