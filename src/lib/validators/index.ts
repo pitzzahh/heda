@@ -14,6 +14,7 @@ export * from './voltage-drop.js';
 export * from './file.js';
 export * from './title-block.js';
 export * from './coordination.js';
+export * from './arc-flash.js';
 
 export const HIGHEST_UNIT_SCHEMA = v.pipe(
 	v.object({

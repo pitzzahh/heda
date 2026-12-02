@@ -38,6 +38,7 @@ import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
 import { DEFAULT_LOAD_SCHEMA, DWELLING_CIRCUIT_FIELD, NAMEPLATE_CURRENT_FIELD } from './load.js';
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import { COORDINATION_REFERENCE_SCHEMA } from './coordination.js';
+import { ARC_FLASH_INPUT_SCHEMA } from './arc-flash.js';
 
 describe('validators', () => {
 	it('takes an optional, positive nameplate current (PEC 2017 4.30.3.2(A)(1))', () => {
@@ -658,5 +659,18 @@ describe('selective coordination (PEC 2017 7.0.6.3)', () => {
 		expect(v.safeParse(COORDINATION_REFERENCE_SCHEMA, { reference: 'x'.repeat(201) }).success).toBe(
 			false
 		);
+	});
+});
+
+describe('arc-flash inputs (PEC 2017 1.3.2.1(F)(6))', () => {
+	it('takes an IEEE 1584-2002 class and a positive clearing time, or none yet', () => {
+		const parse = (input: unknown) => v.safeParse(ARC_FLASH_INPUT_SCHEMA, input);
+		expect(parse({ equipment: 'switchgear', clearing_time: 0.05 }).output).toEqual({
+			equipment: 'switchgear',
+			clearing_time: 0.05
+		});
+		expect(parse({ equipment: 'panel' }).success).toBe(true);
+		expect(parse({ equipment: 'panel', clearing_time: 0 }).success).toBe(false);
+		expect(parse({ equipment: 'open_air', clearing_time: 0.05 }).success).toBe(false);
 	});
 });

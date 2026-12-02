@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { ARC_FLASH_EQUIPMENT_FIELD } from './arc-flash.js';
 import {
 	TRANSFORMER_KVA_FIELD,
 	TRANSFORMER_Z_PERCENT_FIELD,
@@ -47,6 +48,10 @@ export const NODE_DOC_SCHEMA = v.object({
 	is_at_used_as_currents_value: v.optional(v.boolean()),
 	/** The engineer's documented selective coordination of this device (PEC 2017 7.0.6.3). */
 	coordination_reference: v.optional(v.string()),
+	/** A panel's IEEE 1584-2002 equipment class for the arc-flash analysis; absent means a panel. */
+	arc_flash_equipment: v.optional(ARC_FLASH_EQUIPMENT_FIELD),
+	/** Clearing time, s, of the device protecting a panel, from its trip curve (PEC 2017 1.3.2.1(F)(6)). */
+	arc_flash_clearing_time: v.optional(v.number()),
 	panel_data: v.optional(
 		v.object({
 			name: v.string(),

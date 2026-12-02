@@ -45,6 +45,7 @@ import {
 	getParentNodes,
 	getRiserAsync,
 	getCoordinationAsync,
+	getArcFlashAsync,
 	getSnapshotRevision
 } from './queries/index.js';
 import { patchNode } from './mutations/nodes.js';
@@ -1757,5 +1758,48 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 		// A normal panel again: nothing left to coordinate.
 		await updateNode({ id: ep.id, parent_id: mdp.id, panel_data: panel('EP', 1, null) });
 		expect(await getCoordinationAsync()).toEqual([]);
+	});
+});
+
+describe('arc-flash hazard analysis, PEC 2017 1.3.2.1(F)(6)', () => {
+	it('waits for the clearing time, then gives the energy and the Appendix H PPE', async () => {
+		resetData();
+		const created = await createProject('Arc flash', {
+			distribution_unit: 'Transformer',
+			phase: default_phases.THREE_PHASE_WYE
+		});
+		const root = created!.root_node_id;
+		await updateShortCircuitSource(root, {
+			utility_sc_kva: 1_000_000,
+			transformer_kva: 500,
+			transformer_z_percent: 5
+		});
+		const mdp = await add({
+			parent_id: root,
+			panel_data: {
+				name: 'MDP',
+				circuit_number: 1,
+				ambient_temperature: 30,
+				length: 10,
+				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
+				phase: default_phases.THREE_PHASE_WYE
+			}
+		});
+		const [unset] = await getArcFlashAsync();
+		expect(unset.voltage).toBe(400);
+		expect(unset.arcing_current).toBeGreaterThan(0);
+		expect(unset.status).toEqual({ kind: 'clearing_time_not_set' });
+
+		await patchNode(mdp.id, { arc_flash_equipment: 'switchgear', arc_flash_clearing_time: 0.05 });
+		const [set] = await getArcFlashAsync();
+		expect(set.equipment).toBe('switchgear');
+		expect(set.working_distance_mm).toBe(610);
+		expect(set.status).toMatchObject({ kind: 'computed', category: 0 });
+		// Appendix H category 0: no arc rating, untreated cotton.
+		expect(set.ppe).toBe('4.5 - 14.0 oz/yd² untreated cotton');
+
+		// Blank clears it again.
+		await patchNode(mdp.id, { arc_flash_clearing_time: undefined });
+		expect((await getArcFlashAsync())[0].status).toEqual({ kind: 'clearing_time_not_set' });
 	});
 });
