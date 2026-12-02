@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0-8] - 2026-12-02
+
+Files saved by this version are migrated to PEC revision 4 when opened: saved circuits pick up the corrected pole counts and sizes below.
+
+### Added
+
+- Arc-flash hazard analysis (PEC 2017 1.3.2.1(F)(6)) by the IEEE 1584-2002 model its FPN No. 3 names: enter each panel's equipment class and clearing time, and get the incident energy, the arc-flash boundary and the Appendix H PPE category; it is printed on the sheet set
+- The protection coordination study is printed on the sheet set (1.3.2.1(F)(5)), and pairs a device shared by emergency and other loads with the next downstream device (7.0.2.1(B)(5)(b)(ii))
+- The sheet set has a legend, general notes and the Appendix A panel symbols
+- Schedules list motor items (hp, type, FLC, LRC, phases), outlet, switch and receptacle counts per circuit, and line currents
+- Load minimums of Article 2.20 Part II are checked (180 VA per yoke, Table 2.20.2.3 unit loads, 5000 VA dryers, office receptacles)
+- Table 2.20.3.3 lighting demand factors are applied to feeders
+- The rooftop temperature adder (3.10.2.6(B)(3)(c)) applies to branch circuits and feeders
+- Service disconnect limits are checked, and the service gets the available fault current to mark on it
+- Voltage drops over the 3 % and 5 % the FPNs recommend are noted
+- A three-phase motor records its type
+- A PV system on a feeder checks the busbar of the panel it feeds (7.5.1.12(B))
+
+### Changed
+
+- The Arc Flash and Coordination tabs render only the cards in view, so large projects stay fast
+- Editing, snapshots, node defaults and the sheet set's text layout are faster in the engine
+- The breaker interrupting rating hint asks for the rating at the circuit voltage (1.10.1.9)
+- Dependencies updated, including Tauri 2.13
+
+### Fixed
+
+- Parallel conductor sets start at 50 mm²
+- Multioutlet circuits are rated by 2.10.2.1 and 4.24.1.3(A)
+- Overridden breakers are checked, motor feeders are capped, and a motor row of quantity n is sized as n motors
+- An equipment grounding conductor is never larger than its circuit conductors
+- Small transformer secondaries get a fuse-only limit
+- A breaker needs a pole for every ungrounded conductor, including both wires of a single-phase 230 V circuit
+- A small dwelling's single circuit is sized at 20 A (2.10.1.11(C)(5))
+- Each service enclosure gets its own main bonding jumper, and the source loads include the largest motor's 25 %
+- Voltage drop reads the effective Z column of the run's conduit
+- Either-end PV connection is granted to center-fed panels only, and a ground-mounted array over 1500 V goes to Article 4.90
+- Coordination may be selected by other qualified persons, as 7.0.6.3, 7.1.4.3 and 7.8.4.5 allow
+- Every ambient of Table 3.10.2.6(B)(2)(a) is offered; lengths and ratings take decimals and refuse zero; an ampere frame below the trip rating is refused
+- A3 sheets are refused while a load has no rating
+
 ## [2.9.0-7] - 2026-11-26
 
 ### Added
