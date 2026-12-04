@@ -130,8 +130,7 @@ pub const DWELLING_CIRCUITS: [&str; 4] = ["small_appliance", "laundry", "bathroo
 /// (Maximum)" for 31.6 A × 1.25.
 pub fn overload_rating(nameplate_current: f64, marked: bool) -> f64 {
     let percent = if marked { 125.0 } else { 115.0 };
-    // Rounded to 1e-9 first, so 20 A × 115 % is 23 A, not 22.999….
-    ((nameplate_current * percent / 100.0 * 1e9).round() / 1e9).floor()
+    num::snap(nameplate_current * percent / 100.0).floor()
 }
 
 /// A source's rated output current (a transformer's secondary, a generator's nameplate): kVA × 1000 ÷ 230 V on a one-phase supply,
@@ -150,7 +149,7 @@ pub fn rated_current(kva: f64, phase: Option<&str>) -> Option<f64> {
 /// The least ampacity of a generator's conductors to its first overcurrent device, PEC
 /// 2017 4.45.1.13(A): 115 % of its nameplate current (generators of 600 V or less).
 pub fn generator_conductor_ampacity(rated_current: f64) -> f64 {
-    (rated_current * 1.15 * 1e9).round() / 1e9
+    num::snap(rated_current * 1.15)
 }
 
 /// The largest secondary overcurrent protection a transformer of 1000 V or less allows,
@@ -162,7 +161,7 @@ pub fn generator_conductor_ampacity(rated_current: f64) -> f64 {
 /// fuse of 2.40.1.6(A)'s fuse-only ratings (1, 3, 6, 10 A). None below 1 A.
 pub fn transformer_secondary_ocpd(current: f64) -> Option<f64> {
     let percent = if current >= 9.0 { 125.0 } else { 167.0 };
-    let limit = (current * percent / 100.0 * 1e9).round() / 1e9;
+    let limit = num::snap(current * percent / 100.0);
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .rev()
@@ -278,6 +277,7 @@ pub fn is_motor(load_type: Option<&str>) -> bool {
 /// largest at or below its ceiling, 4.30.5.2(A) being "not greater than" with no
 /// next-higher exception. 0 past the table.
 pub fn feeder_trip(load: f64, ceiling: f64, motor_only: bool) -> f64 {
+    let (load, ceiling) = (num::snap(load), num::snap(ceiling));
     let largest = |above: f64| {
         STANDARD_AMPERE_RATINGS
             .into_iter()

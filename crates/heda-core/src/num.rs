@@ -12,6 +12,12 @@ pub fn round(value: f64, digits: usize) -> f64 {
     format!("{value:.digits$}").parse().unwrap_or(value)
 }
 
+/// `value` to 1e-9, so float noise does not cross a limit: 20 A × 115 % is 23 A and a
+/// ceiling summed through phase totals is 90 A, not 22.999… or 89.999….
+pub fn snap(value: f64) -> f64 {
+    (value * 1e9).round() / 1e9
+}
+
 /// A number in its shortest form (30, 2.5, 0.0245), never "-0".
 pub fn display(value: f64) -> String {
     if value == 0.0 {
@@ -73,6 +79,13 @@ mod tests {
         assert_eq!(round(1.005, 2), 1.0);
         assert_eq!(round(-2.345_67, 2), -2.35);
         assert!(round(f64::NAN, 2).is_nan());
+    }
+
+    #[test]
+    fn snaps_float_noise_to_the_nearest_billionth() {
+        assert_eq!(snap(20.0 * 115.0 / 100.0), 23.0);
+        assert_eq!(snap(89.999_999_999_999_99), 90.0);
+        assert_eq!(snap(1.25), 1.25);
     }
 
     #[test]

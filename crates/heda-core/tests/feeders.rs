@@ -219,3 +219,35 @@ fn an_overridden_breaker_on_several_motors_is_capped_on_the_largest() {
         .breaker_warning
         .is_some_and(|w| w.contains("90 A")));
 }
+
+/// 4.30.5.2(A), 4.30.5.3 (PDF 381, printed 358): a feeder of one motor may take its branch
+/// breaker. A 34 A motor's is 90 A (250 %, 85 A → 90 A) and a 22 A one's 60 A (55 A →
+/// 60 A); the delta and single-phase phase totals give the ceiling as 89.999…, which must
+/// still take 90 A, not one rating less.
+#[test]
+fn a_feeder_of_one_motor_takes_its_branch_breaker_on_every_supply() {
+    let one = |phase: &str, load_type: &str, flc: f64| {
+        let nodes = vec![
+            root(phase),
+            panel(phase),
+            load("m", 1.0, load_type, flc, true),
+        ];
+        rows(nodes).0
+    };
+    assert_eq!(
+        one("three_phase_delta", "three_phase_motor_rated_current", 34.0),
+        90.0
+    );
+    assert_eq!(
+        one("three_phase_delta", "three_phase_motor_rated_current", 22.0),
+        60.0
+    );
+    assert_eq!(
+        one("one_phase", "one_phase_motor_rated_current", 22.0),
+        60.0
+    );
+    assert_eq!(
+        one("three_phase_wye", "three_phase_motor_rated_current", 34.0),
+        90.0
+    );
+}
