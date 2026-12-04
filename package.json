@@ -22,6 +22,7 @@
 	],
 	"scripts": {
 		"core": "bun scripts/build-core.ts",
+		"e2e": "bun e2e/run.ts",
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",

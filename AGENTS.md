@@ -6,6 +6,7 @@ SvelteKit 3 + Svelte 5 (runes) + Tauri 2 (desktop, Android) + a Rust engine (`cr
 
 - Desktop dev: `bunx tauri dev` (it starts `bun run dev`, the Vite server; the app needs the Tauri backend and does not run in a plain browser) · desktop build: `bunx tauri build` (runs `bun run build`)
 - Tests (vitest, colocated `*.test.ts`): `bun run test`
+- End-to-end (the real desktop app through tauri-driver + WebKitWebDriver, `e2e/*.e2e.ts`): `bun run e2e`. Builds a debug binary when stale and runs the app in a throwaway HOME on its own D-Bus session; native dialogs are answered in the page, exports go through the real `heda_file`. `e2e/90-bugs.e2e.ts` holds known app bugs as failing tests.
 - Formatting: `bun run format` (`bun fmt`, built into bun). Settings live in the `[fmt]` section of `bunfig.toml`; never reintroduce Prettier or its plugins.
 - `.env` is optional: `BASE_PATH` (web builds only; dev and Tauri builds ignore it) and the legacy v1 migration keys `VITE_LEGACY_FILE_*` (production web builds define them empty; dev servers and tests still read them). Without those keys, v1 `.heda` files cannot be upgraded; v2/v3 files never need `.env`. See `.env.example`.
 
