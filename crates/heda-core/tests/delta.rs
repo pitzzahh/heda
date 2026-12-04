@@ -6,6 +6,7 @@ use heda_core::dispatch::dispatch;
 use heda_core::model::{load_types, phases};
 use heda_core::phases::{delta_line_currents, PairVa};
 use heda_core::session::Session;
+use heda_core::short_circuit::InterruptingRatingStatus;
 use serde_json::{json, Value};
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
@@ -429,6 +430,34 @@ fn d14_fault_at_the_230_v_transformer_bus_is_14_972_a() {
         .unwrap();
     let rows = session.short_circuits();
     assert_eq!(rows[0].supply_fault_current.unwrap().round(), 14_972.0);
+    // Step 9.5 (PDF p. 1081, printed 1055): asymmetrical = symmetrical × 1.25. D14 prints
+    // no asymmetrical value, so this is 14 972 × 1.25 = 18 715 A; the breaker is still
+    // rated on the symmetrical 14 972 A ("not less than 15000 AIC symmetrical", 10.1).
+    assert_eq!(
+        rows[0].supply_fault_current_asymmetrical.unwrap().round(),
+        18_715.0
+    );
+}
+
+#[test]
+fn d14_rates_breakers_on_the_symmetrical_fault_current() {
+    // A 16 kA breaker on D14's bus: at least the symmetrical 14 972 A (10.1), though under
+    // the asymmetrical 18 715 A, so it is rated enough.
+    let mut session = Session::default();
+    let source =
+        json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
+    let breaker = panel(
+        "P",
+        "root",
+        1.0,
+        phases::THREE_PHASE_DELTA,
+        json!({ "kaic": "16" }),
+    );
+    session
+        .open(json!({}), vec![root(source), breaker])
+        .unwrap();
+    let rows = session.short_circuits();
+    assert_eq!(rows[0].status, InterruptingRatingStatus::Ok);
 }
 
 #[test]

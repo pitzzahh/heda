@@ -422,6 +422,8 @@ describe('validators', () => {
 			motor_z_pu: null,
 			supply_z_pu: 0.0251,
 			supply_fault_current: 17_322,
+			// App. D Ex. D14 step 9.5: × 1.25.
+			supply_fault_current_asymmetrical: 21_652.5,
 			node_fault_current: 2_959,
 			interrupting_rating_ka: 5,
 			status: 'under_rated'

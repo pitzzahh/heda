@@ -36,6 +36,9 @@ pub struct ShortCircuitRow {
     pub motor_z_pu: Option<f64>,
     pub supply_z_pu: Option<f64>,
     pub supply_fault_current: Option<f64>,
+    /// The asymmetrical value of `supply_fault_current` (`asymmetrical_fault_current`), shown
+    /// only: breakers are rated, and checked, on the symmetrical current (D14 10.1-10.3).
+    pub supply_fault_current_asymmetrical: Option<f64>,
     pub node_fault_current: Option<f64>,
     pub interrupting_rating_ka: f64,
     pub status: InterruptingRatingStatus,
@@ -95,6 +98,12 @@ pub fn symmetrical_fault_current(
             1.732 * voltage
         };
     base_current / z_pu
+}
+
+/// PEC 2017 App. D Ex. D14 step 9.5 (PDF p. 1081, printed 1055): "If asymmetrical values of
+/// short circuit currents are needed, multiply the symmetrical values by 1.25."
+pub fn asymmetrical_fault_current(symmetrical: f64) -> f64 {
+    symmetrical * 1.25
 }
 
 /// PEC 2017 1.10.1.9 against the breaker's rating; unmarked breakers are 5 kA (2.40.7.4(C)).
@@ -219,6 +228,7 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
             motor_z_pu: result.as_ref().and_then(|r| r.motor_z_pu),
             supply_z_pu: result.as_ref().map(|r| r.supply_z_pu),
             supply_fault_current,
+            supply_fault_current_asymmetrical: supply_fault_current.map(asymmetrical_fault_current),
             node_fault_current: result.as_ref().map(|r| r.node_fault_current),
             interrupting_rating_ka,
             status: interrupting_rating_status(supply_fault_current, interrupting_rating_ka),

@@ -48,6 +48,8 @@ export const SHORT_CIRCUIT_RESULT_SCHEMA = v.object({
 	supply_z_pu: NULLABLE_NUMBER,
 	/** Available symmetrical fault current at the breaker's line terminals, amperes. */
 	supply_fault_current: NULLABLE_NUMBER,
+	/** Its asymmetrical value, symmetrical × 1.25 (App. D Ex. D14 step 9.5); shown only. */
+	supply_fault_current_asymmetrical: NULLABLE_NUMBER,
 	/** Available symmetrical fault current at the end of this node's run, amperes. */
 	node_fault_current: NULLABLE_NUMBER,
 	interrupting_rating_ka: v.number(),
