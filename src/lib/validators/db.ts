@@ -3,6 +3,7 @@ import { ARC_FLASH_EQUIPMENT_FIELD } from './arc-flash.js';
 import {
 	TRANSFORMER_KVA_FIELD,
 	TRANSFORMER_Z_PERCENT_FIELD,
+	TRANSFORMER_PRIMARY_OVER_1000_V_FIELD,
 	UTILITY_SC_KVA_FIELD
 } from './short-circuit.js';
 import { GENERATOR_KVA_FIELD } from './generator.js';
@@ -95,6 +96,7 @@ export const NODE_DOC_SCHEMA = v.object({
 			utility_sc_kva: v.optional(UTILITY_SC_KVA_FIELD),
 			transformer_kva: v.optional(TRANSFORMER_KVA_FIELD),
 			transformer_z_percent: v.optional(TRANSFORMER_Z_PERCENT_FIELD),
+			transformer_primary_over_1000_v: TRANSFORMER_PRIMARY_OVER_1000_V_FIELD,
 			/** false when the supply is a feeder, not the utility service; absent means service (PEC 2017 2.30.6.10). */
 			is_service: v.optional(v.boolean()),
 			/** A dwelling unit of at most 50 m² (PEC 2017 2.10.1.11(C)(5), 2.30.6.10(B)); absent means no. */

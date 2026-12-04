@@ -152,20 +152,34 @@ pub fn generator_conductor_ampacity(rated_current: f64) -> f64 {
     num::snap(rated_current * 1.15)
 }
 
-/// The largest secondary overcurrent protection a transformer of 1000 V or less allows,
-/// PEC 2017 Table 4.50.1.3(B), primary and secondary protection: 125 % of the rated
-/// secondary current from 9 A up, else 167 %, taken down to a standard rating. Note 1's
-/// next higher rating is attached to the primary-only 125 %; the secondary cell cites
-/// Note 3, the thermal-overload note, which allows no next-higher rating. By Note 2 it
-/// caps the total of up to six service disconnects. Under 15 A the device can only be a
-/// fuse of 2.40.1.6(A)'s fuse-only ratings (1, 3, 6, 10 A). None below 1 A.
-pub fn transformer_secondary_ocpd(current: f64) -> Option<f64> {
+/// The largest secondary overcurrent protection a transformer allows on its secondary of
+/// 1000 V or less, for its rated secondary `current`.
+///
+/// Primary over 1000 V (`primary_over_1000_v`), PEC 2017 Table 4.50.1.3(A): 125 %, and by
+/// Note 1 the next higher standard rating where 125 % is none.
+///
+/// Primary 1000 V or less, Table 4.50.1.3(B), primary and secondary protection: 125 % of
+/// the rated secondary current from 9 A up, else 167 %, taken down to a standard rating.
+/// Note 1's next higher rating is attached to the primary-only 125 %; the secondary cell
+/// cites Note 3, the thermal-overload note, which allows no next-higher rating. By Note 2
+/// it caps the total of up to six service disconnects.
+///
+/// Under 15 A the device can only be a fuse of 2.40.1.6(A)'s fuse-only ratings (1, 3, 6,
+/// 10 A). None below 1 A, or past the table.
+pub fn transformer_secondary_ocpd(current: f64, primary_over_1000_v: bool) -> Option<f64> {
+    let small_fuses = FUSE_ONLY_RATINGS.into_iter().filter(|r| *r < 15.0);
+    if primary_over_1000_v {
+        let required = num::snap(current * 1.25);
+        return small_fuses
+            .chain(STANDARD_AMPERE_RATINGS)
+            .find(|rating| *rating >= required);
+    }
     let percent = if current >= 9.0 { 125.0 } else { 167.0 };
     let limit = num::snap(current * percent / 100.0);
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .rev()
-        .chain(FUSE_ONLY_RATINGS.into_iter().filter(|r| *r < 15.0).rev())
+        .chain(small_fuses.rev())
         .find(|rating| *rating <= limit)
 }
 

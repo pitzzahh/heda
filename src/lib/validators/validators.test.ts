@@ -311,12 +311,18 @@ describe('validators', () => {
 		expect(
 			v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, { ...d14, transformer_z_percent: 100 }).success
 		).toBe(true);
+		// PEC 2017 Table 4.50.1.3(A) for a primary over 1000 V; absent is (B).
+		expect(
+			v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, { ...d14, transformer_primary_over_1000_v: true })
+				.success
+		).toBe(true);
 		for (const invalid of [
 			{ ...d14, utility_sc_kva: 0 },
 			{ ...d14, transformer_kva: -300 },
 			{ ...d14, transformer_z_percent: 0 },
 			{ ...d14, transformer_z_percent: 100.1 },
 			{ ...d14, transformer_kva: '300' },
+			{ ...d14, transformer_primary_over_1000_v: 'yes' },
 			{ utility_sc_kva: 1_000_000, transformer_kva: 300 }
 		]) {
 			expect(v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, invalid).success).toBe(false);

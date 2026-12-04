@@ -407,7 +407,8 @@ fn source_lines(
     let mut lines = vec![first];
     if let Some(kva) = num::positive(source.transformer_kva) {
         lines.push(format!("Transformer: {} kVA", num(kva)));
-        lines.extend(transformer_lines(kva, phase, tree));
+        let primary_over_1000_v = source.transformer_primary_over_1000_v == Some(true);
+        lines.extend(transformer_lines(kva, phase, primary_over_1000_v, tree));
     }
     lines.extend(grounding_lines(
         source.is_service != Some(false),
@@ -470,8 +471,13 @@ fn source_lines(
 /// The service transformer checked against what it feeds: the load of the panels and of the
 /// circuits wired straight on the supply (Article 2.20 calculates the load a source must
 /// carry) and the total of the service mains, which
-/// PEC 2017 Table 4.50.1.3(B) Note 2 caps at the largest secondary protection allowed.
-fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
+/// PEC 2017 Table 4.50.1.3(A) or (B) Note 2 caps at the largest secondary protection allowed.
+fn transformer_lines(
+    kva: f64,
+    phase: Option<&str>,
+    primary_over_1000_v: bool,
+    tree: &RiserTree,
+) -> Vec<String> {
     let panels_va: f64 = tree.panels.iter().map(|p| p.circuit.row.va).sum();
     let motor = tree
         .panels
@@ -485,7 +491,8 @@ fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<Str
         num((load_kva * 100.0).round() / 100.0),
         over(load_kva > kva)
     )];
-    let ocpd = sizing::rated_current(kva, phase).and_then(sizing::transformer_secondary_ocpd);
+    let ocpd = sizing::rated_current(kva, phase)
+        .and_then(|current| sizing::transformer_secondary_ocpd(current, primary_over_1000_v));
     if let Some(ocpd) = ocpd {
         let panels_at: f64 = tree.panels.iter().map(|p| p.circuit.row.at).sum();
         let mains = panels_at + tree.branch_ats.iter().sum::<f64>();

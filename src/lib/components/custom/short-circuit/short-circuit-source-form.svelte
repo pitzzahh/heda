@@ -47,6 +47,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import FieldErrors from '#lib/components/custom/field-errors.svelte';
 	import { SHORT_CIRCUIT_SOURCE_SCHEMA } from '#lib/validators/short-circuit.js';
 	import { updateShortCircuitSource } from '#lib/db/mutations/index.js';
@@ -62,7 +63,8 @@
 		return {
 			utility_sc_kva: unit?.utility_sc_kva ?? METRO_MANILA_UTILITY_SC_KVA,
 			transformer_kva: unit?.transformer_kva,
-			transformer_z_percent: unit?.transformer_z_percent
+			transformer_z_percent: unit?.transformer_z_percent,
+			transformer_primary_over_1000_v: unit?.transformer_primary_over_1000_v
 		};
 	}
 
@@ -170,5 +172,22 @@
 				{/snippet}
 			</Field>
 		{/each}
+		<Field of={form} path={['transformer_primary_over_1000_v']}>
+			{#snippet children(field)}
+				<div class="flex min-w-0 flex-col gap-2 sm:col-span-3">
+					<Label class="flex items-center gap-2">
+						<Checkbox
+							checked={field.input === true}
+							onCheckedChange={(checked) => field.onInput(checked)}
+						/>
+						Primary over 1000 V
+					</Label>
+					<p class="text-[0.8rem] text-muted-foreground">
+						Secondary protection by PEC 2017 Table 4.50.1.3(A): 125 %, up to the next higher
+						standard rating. Off: Table 4.50.1.3(B), 125 % taken down.
+					</p>
+				</div>
+			{/snippet}
+		</Field>
 	</div>
 </form>

@@ -187,6 +187,10 @@ pub struct HighestUnitForm {
     pub transformer_kva: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub transformer_z_percent: Option<f64>,
+    /// Whether the transformer's primary is over 1000 V, so its secondary protection
+    /// follows PEC 2017 Table 4.50.1.3(A), not (B). Absent means 1000 V or less.
+    #[serde(default)]
+    pub transformer_primary_over_1000_v: Option<bool>,
     /// Whether the supply is the utility service, so the panels it feeds hold the
     /// service disconnecting means (PEC 2017 2.30.6.10). Absent means yes.
     #[serde(default)]

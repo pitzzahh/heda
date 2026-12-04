@@ -23,11 +23,26 @@ fn rated_secondary_current_follows_the_supply() {
 fn secondary_protection_is_125_percent_taken_down_to_a_standard_rating() {
     // 216.5 A × 125 % = 270.6 A: 250 A, not the next higher 300 A (Note 1 is primary
     // only; the secondary cell cites Note 3, which allows no next-higher rating).
-    assert_eq!(transformer_secondary_ocpd(216.51), Some(250.0));
+    assert_eq!(transformer_secondary_ocpd(216.51, false), Some(250.0));
     // 160 A × 125 % = 200 A exactly.
-    assert_eq!(transformer_secondary_ocpd(160.0), Some(200.0));
+    assert_eq!(transformer_secondary_ocpd(160.0, false), Some(200.0));
     // Under 9 A it is 167 %: 8.99 A × 1.67 = 15.0 A.
-    assert_eq!(transformer_secondary_ocpd(8.99), Some(15.0));
+    assert_eq!(transformer_secondary_ocpd(8.99, false), Some(15.0));
+}
+
+/// PEC 2017 Table 4.50.1.3(A) (PDF p. 408, printed 385): a transformer with a primary over
+/// 1000 V protects its secondary of 1000 V or less at 125 %, and Note 1 permits the next
+/// higher standard rating.
+#[test]
+fn over_1000_v_primary_takes_the_next_higher_rating_table_4_50_1_3_a() {
+    // 150 kVA, 400Y/230 V: 216.5 A × 125 % = 270.6 A. (A) allows 300 A; (B) caps at 250 A.
+    let current = rated_current(150.0, Some(THREE_PHASE_WYE)).unwrap();
+    assert_eq!(transformer_secondary_ocpd(current, true), Some(300.0));
+    assert_eq!(transformer_secondary_ocpd(current, false), Some(250.0));
+    // 160 A × 125 % = 200 A, a standard rating: 200 A either way.
+    assert_eq!(transformer_secondary_ocpd(160.0, true), Some(200.0));
+    // Small: 5 A × 125 % = 6.25 A, the next fuse is 10 A.
+    assert_eq!(transformer_secondary_ocpd(5.0, true), Some(10.0));
 }
 
 /// Under 15 A only fuses come that small: PEC 2017 2.40.1.6(A) adds fuse ratings of 1, 3,
@@ -35,9 +50,9 @@ fn secondary_protection_is_125_percent_taken_down_to_a_standard_rating() {
 #[test]
 fn a_small_secondary_takes_the_fuse_only_ratings() {
     // 5 A × 167 % = 8.35 A: a 6 A fuse. 1 A × 167 % = 1.67 A: 1 A. 0.5 A: none.
-    assert_eq!(transformer_secondary_ocpd(5.0), Some(6.0));
-    assert_eq!(transformer_secondary_ocpd(1.0), Some(1.0));
-    assert_eq!(transformer_secondary_ocpd(0.5), None);
+    assert_eq!(transformer_secondary_ocpd(5.0, false), Some(6.0));
+    assert_eq!(transformer_secondary_ocpd(1.0, false), Some(1.0));
+    assert_eq!(transformer_secondary_ocpd(0.5, false), None);
 }
 
 #[test]
@@ -127,4 +142,25 @@ fn the_transformer_load_adds_25_percent_of_the_largest_motor_2_20_3_11() {
     assert_eq!(computed.rows["LP"].va + computed.rows["M2"].va, 9900.0);
     let layout = session.riser("root").unwrap();
     assert_eq!(layout.boxes[0].lines[2], "Load: 11.05 kVA, OVER");
+}
+
+#[test]
+fn the_riser_reads_table_4_50_1_3_a_for_an_over_1000_v_primary() {
+    // 25 kVA one-phase: 108.7 A × 125 % = 135.9 A, so 150 A by Table 4.50.1.3(A) Note 1
+    // (125 A by (B), the default for a transformer without the field).
+    let mut session = Session::default();
+    session
+        .open(
+            json!({}),
+            vec![
+                json!({ "id": "root", "node_type": "root", "highest_unit_form":
+                { "distribution_unit": "Service", "phase": "one_phase", "transformer_kva": 25,
+                  "transformer_primary_over_1000_v": true } }),
+            ],
+        )
+        .unwrap();
+    let layout = session.riser("root").unwrap();
+    assert!(layout.boxes[0]
+        .lines
+        .contains(&"Secondary OCPD ≤ 150 A".to_string()));
 }
