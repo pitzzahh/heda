@@ -528,6 +528,56 @@ fn d14_system_through_the_engine_faults_b_and_c() {
 }
 
 #[test]
+fn d14_as_described_one_motor_a_feeder_through_the_engine() {
+    // PEC 2017 App. D Ex. D14 (PDF p. 1080-1082, printed 1054-1056) as its text describes
+    // it: one 100 kVA motor on each of w1 and w2, step 8's 0.75 pu. With heda's Table
+    // 10.1.1.9 steel-column Zw = 0.031699 pu (see the test above): 1 / Zb = 1 / 0.0503 +
+    // 2 / (0.031699 + 0.75), Zb = 0.0445648 pu, 753.0877 / 0.0445648 = 16 898.7 A at b;
+    // Zt = Zb + Zw = 0.0762641 pu, 9 874.7 A at c. With D14's own 0.031 pu: 16 900 A and
+    // 9 967 A (tests/short_circuit.rs).
+    let source =
+        json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
+    let run = json!({ "overrided_conductor_size": 250, "length": 30.4, "conduit_type": "Steel" });
+    let motor_amps = 100_000.0 / (1.732 * 230.0);
+    let motor = |id: &str, circuit: f64| {
+        load(
+            id,
+            "root",
+            circuit,
+            load_types::THREE_P_MOTOR_RATED_CURRENT,
+            motor_amps,
+            run.clone(),
+        )
+    };
+    let (mut session, _) = open(vec![
+        root(source),
+        motor("M1", 1.0),
+        motor("M2", 2.0),
+        panel("C", "root", 3.0, phases::THREE_PHASE_DELTA, run.clone()),
+    ]);
+    let rows = session.short_circuits();
+    let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+    close(row("M1").motor_z_pu.unwrap(), 0.75, 1e-9);
+    close(row("C").supply_fault_current.unwrap(), 16_898.7, 0.05);
+    close(row("C").node_fault_current.unwrap(), 9_874.7, 0.05);
+}
+
+/// PEC 2017 App. D Ex. D15 (PDF p. 1083, printed 1057) takes the 5.5 mm² branch in steel
+/// conduit at R 1.2, XL 0.063 Ω per 305 m, Table 10.1.1.9 (PDF p. 967, printed 942): the
+/// engine's table holds them, and |R + jXL| from it gives D15's 4.163 V.
+#[test]
+fn d15_reads_its_5_5_mm2_steel_r_and_x_from_table_10_1_1_9() {
+    use heda_core::tables::{resistance_reactance, Conduit};
+    let (r, x) = resistance_reactance(5.5, Conduit::Steel).unwrap();
+    assert_eq!((r, x), (1.2, 0.063));
+    let mut session = d15(json!({}), json!({ "overrided_z": r.hypot(x) }));
+    let drops = session.voltage_drops();
+    let m = drops.iter().find(|d| d.id == "M").unwrap();
+    // 1.732 × 20 × √(1.2² + 0.063²) × 30.5 / 305 = 4.162525 V.
+    assert_eq!(m.voltage_per_segment, Some(4.1625));
+}
+
+#[test]
 fn a_line_to_line_panel_on_delta_never_shows_less_than_its_bolted_fault() {
     // A single-phase panel on a 230 V delta bus can only fault line to line. With D14's
     // source (Zs per line) and the run's one-way Zc from Table 10.1.1.9, the bolted

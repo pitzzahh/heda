@@ -94,8 +94,8 @@ fn a_feeder_takes_the_demand_on_all_the_lighting_below_it() {
 
 #[test]
 fn a_dwelling_over_150_m2_keeps_its_lighting_at_100_percent_2_20_3_23() {
-    // 250 m² × 24 = 6000 VA at 100 %: 26.09 A → 30 A. Table 2.20.3.3 would give
-    // 3000 + 3000 × 35 % = 4050 VA → 20 A.
+    // App. D Ex. D5 5.2 (PDF 1074, printed 1048): 250 m² × 24 = 6000 VA at 100 %:
+    // 26.09 A → 30 A. Table 2.20.3.3 would give 3000 + 3000 × 35 % = 4050 VA → 20 A.
     let nodes = vec![
         root(),
         panel("P", "root"),
