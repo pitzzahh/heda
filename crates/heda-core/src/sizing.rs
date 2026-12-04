@@ -633,33 +633,52 @@ pub fn egc_increased(table: f64, conductor: f64, minimum: f64) -> f64 {
         .min(conductor)
 }
 
-/// Smallest conduit whose PEC 2017 Table 10.1.1.1 fill area holds the THHN (or TW, for a
-/// 60 °C-rated conductor) conductors; -1 when none of Table 10.1.1.4's sizes does.
-pub fn conduit_size(conductor_size: f64, total_conductors: f64, rating: Rating) -> Conduit {
+/// Smallest conduit whose PEC 2017 Table 10.1.1.1 fill area holds `conductors` THHN (or
+/// TW, for a 60 °C-rated conductor) conductors of `conductor_size` and the `egc` (size,
+/// rating) beside them; -1 when none of Table 10.1.1.4's sizes does. Note 3 counts the EGC
+/// with its actual area (Table 10.1.1.5), and Note 7's rounding holds only for conductors
+/// all of one area (Note 6: else the areas add up). An EGC size the table lacks counts as
+/// one more phase conductor.
+pub fn conduit_size(
+    conductor_size: f64,
+    conductors: f64,
+    rating: Rating,
+    egc: Option<(f64, Rating)>,
+) -> Conduit {
     if conductor_size > 530.0 {
         return Conduit::Text("Error");
     }
+    let Some(area) = conductor_area(conductor_size, rating) else {
+        return Conduit::Text("Invalid conductor size");
+    };
+    let egc_area = egc.map(|(size, rating)| conductor_area(size, rating).unwrap_or(area));
+    let total = conductors + f64::from(u8::from(egc_area.is_some()));
+    CONDUIT_FILL_AREAS
+        .iter()
+        .find(|(_, one, two, over_two)| {
+            let fill = if total == 1.0 {
+                *one
+            } else if total == 2.0 {
+                *two
+            } else {
+                *over_two
+            };
+            match egc_area {
+                Some(egc_area) if egc_area != area => conductors * area + egc_area <= fill + 1e-9,
+                _ => max_conductors_in_area(fill, area) >= total,
+            }
+        })
+        .map_or(Conduit::Size(-1.0), |(size, ..)| Conduit::Size(*size))
+}
+
+/// Table 10.1.1.5's area of a conductor: TW for a 60 °C rating, else THHN/THWN/THWN-2.
+fn conductor_area(size: f64, rating: Rating) -> Option<f64> {
     let areas: &[(f64, f64)] = if rating == Rating::C60 {
         &TW_CONDUCTOR_AREAS
     } else {
         &THHN_CONDUCTOR_AREAS
     };
-    let Some(area) = lookup(areas, conductor_size) else {
-        return Conduit::Text("Invalid conductor size");
-    };
-    CONDUIT_FILL_AREAS
-        .iter()
-        .find(|(_, one, two, over_two)| {
-            let fill = if total_conductors == 1.0 {
-                *one
-            } else if total_conductors == 2.0 {
-                *two
-            } else {
-                *over_two
-            };
-            max_conductors_in_area(fill, *area) >= total_conductors
-        })
-        .map_or(Conduit::Size(-1.0), |(size, ..)| Conduit::Size(*size))
+    lookup(areas, size).copied()
 }
 
 /// PEC 2017 Ch. 10 Note 7: a fractional count of 0.8 or more rounds up to the next whole conductor.

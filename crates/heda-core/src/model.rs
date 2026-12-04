@@ -79,6 +79,9 @@ pub struct Node {
     /// TW-Cu, THWN-Cu, THWN-2-Cu or THHN-Cu: the conductor's temperature rating.
     #[serde(default)]
     pub conductor_insulation: Option<String>,
+    /// The EGC's insulation, as `conductor_insulation`; its area counts in the conduit fill.
+    #[serde(default)]
+    pub egc_insulation: Option<String>,
     #[serde(default)]
     pub phase_assignment: Option<String>,
     /// Interrupting rating in kA as typed (`Number(kaic)` in the app).

@@ -159,15 +159,23 @@ fn count(value: Option<f64>) -> f64 {
     value.unwrap_or(f64::NAN)
 }
 
-fn conduit(node: &Node, conductor_size: f64) -> Conduit {
+/// The circuit's conduit: its conductors and its EGC (one for all sets), at the EGC's own
+/// size and insulation (Ch. 10 Table 10.1.1.1 Note 3).
+fn conduit(node: &Node, conductor_size: f64, egc: Egc) -> Conduit {
+    let egc = match egc {
+        Egc::Size(size) if size > 0.0 => size,
+        // No EGC size: it counts as one more phase conductor.
+        _ => conductor_size,
+    };
     match sizing::overridden(node.overrided_conduit_size) {
         Some(size) => Conduit::Size(size),
         // No conductor fits, so neither does a conduit: -1, "none in the table".
         None if conductor_size == -1.0 => Conduit::Size(-1.0),
         None => sizing::conduit_size(
             conductor_size,
-            count(node.conductor_sets) * count(node.conductor_qty) + 1.0,
+            count(node.conductor_sets) * count(node.conductor_qty),
             Rating::of(node.conductor_insulation.as_deref()),
+            Some((egc, Rating::of(node.egc_insulation.as_deref()))),
         ),
     }
 }
@@ -337,7 +345,11 @@ pub fn load_row<'g>(
             conductor_size: main_conductor_size,
             // PEC 2017 Table 2.50.6.13 sizes the EGC on the overcurrent device ahead of it: the main.
             egc_size: egc(node, main_at, main_conductor_size, main_minimum_size),
-            conduit_size: conduit(node, main_conductor_size),
+            conduit_size: conduit(
+                node,
+                main_conductor_size,
+                egc(node, main_at, main_conductor_size, main_minimum_size),
+            ),
             ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(main_at),
             phase_va: totals.phase_va,
             pair_va: totals.pair_va,
@@ -375,7 +387,11 @@ pub fn load_row<'g>(
             current: num::round(current, 2),
             conductor_size,
             egc_size: egc(node, at, conductor_size, minimum_size),
-            conduit_size: conduit(node, conductor_size),
+            conduit_size: conduit(
+                node,
+                conductor_size,
+                egc(node, at, conductor_size, minimum_size),
+            ),
             ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(at),
             phase_va: None,
             pair_va: None,
