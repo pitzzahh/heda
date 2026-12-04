@@ -39,16 +39,19 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         return Vec::new();
     };
     // Drop at the end of each node's run, as a fraction of that run's nominal voltage,
-    // so a 230 V branch can continue from a 400 V feeder.
-    let mut end_fraction: HashMap<&str, f64> = HashMap::new();
+    // so a 230 V branch can continue from a 400 V feeder: the runs known so far, and the
+    // first run above (or at) the node with no drop to add, which leaves its total unknown.
+    let mut end_fraction: HashMap<&str, (f64, Option<String>)> = HashMap::new();
     let mut rows = Vec::new();
     for node in graph.preorder(root) {
         let computed = load_row(graph, node, memo);
         let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
-        let parent_end_fraction = node
+        // Parents come first in preorder; the root adds nothing.
+        let (parent_end_fraction, parent_unknown) = node
             .parent_id
             .as_deref()
-            .and_then(|id| end_fraction.get(id).copied());
+            .and_then(|id| end_fraction.get(id).cloned())
+            .unwrap_or((0.0, None));
         // PEC 2017 App. D Ex. D15: VD = k·I·Z, k = 1.732 for three-phase (line to line:
         // 400 V on wye, 230 V on delta) and 2 for single-phase (230 V), over the
         // circuit's own nominal voltage.
@@ -57,7 +60,8 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         let k = if is_three_phase { SQRT_3 } else { 2.0 };
         let conductor_size =
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size);
-        let length = crate::sizing::overridden(node.overrided_length).or(node.length);
+        let length =
+            num::positive(crate::sizing::overridden(node.overrided_length).or(node.length));
         let z = crate::sizing::overridden(node.overrided_z)
             .or_else(|| effective_z(conductor_size, Conduit::of(node.conduit_type.as_deref())));
         // Ohms of this run: Table 10.1.1.9 gives Ω per 305 m. D15 carries it unrounded
@@ -74,22 +78,41 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             computed.current
         };
         let voltage_per_segment = num::round(k * current * run_z, 4);
-        // Parents come first in preorder; the root (and a feeder with no drop) adds nothing.
-        let voltage_at_end_circuit = num::round(
-            parent_end_fraction.unwrap_or(0.0) * nominal_voltage + voltage_per_segment,
+        // A run with no length or listed size has no drop to add: the total below it is
+        // unknown, never the known part shown as the whole.
+        let unknown = parent_unknown.or_else(|| {
+            (length.is_none() || z.is_none()).then(|| {
+                Some(to_node_name(node))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "an unnamed run".into())
+            })
+        });
+        let known_end = num::round(
+            parent_end_fraction * nominal_voltage + num::finite_or_zero(voltage_per_segment),
             4,
         );
+        let voltage_at_end_circuit = if unknown.is_some() {
+            f64::NAN
+        } else {
+            known_end
+        };
         let voltage_at_receiving_end = nominal_voltage - voltage_at_end_circuit;
         let percent_voltage_drop = num::round(
             (1.0 - voltage_at_receiving_end / nominal_voltage) * 100.0,
             4,
         );
-        end_fraction.insert(&node.id, voltage_at_end_circuit / nominal_voltage);
-        let notes = recommendation_notes(
+        // What is known is a floor of the total, so past 5 % it is said all the same.
+        let mut notes = recommendation_notes(
             node,
             voltage_per_segment / nominal_voltage * 100.0,
-            percent_voltage_drop,
+            known_end / nominal_voltage * 100.0,
         );
+        if let Some(run) = &unknown {
+            notes.push(format!(
+                "Total drop unknown: {run} has no length or listed size"
+            ));
+        }
+        end_fraction.insert(&node.id, (known_end / nominal_voltage, unknown));
         rows.push(VoltageDropRow {
             id: node.id.clone(),
             z,

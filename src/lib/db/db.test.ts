@@ -1589,15 +1589,17 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		expect(getNode(mdp.id)!.child_ids).not.toContain(a.id);
 	});
 
-	it('keeps the drop of loads under feeders that drop nothing', async () => {
+	it('leaves the total unknown under feeders with no length, and names them', async () => {
+		// A run of 0 m is a length never entered: its drop is unknown, so no total below it
+		// is shown as complete (2.10.2.2(A) FPN No. 4's 5 % is on the whole run).
 		const { mdp, lp1, lp1_load } = await buildWyeTree();
 		await patchNode(mdp.id, { length: 0 });
 		await patchNode(lp1.id, { length: 0 });
 		const rows = new Map((await getComputedVoltageDropsAsync()).map((row) => [row.id, row]));
-		expect(rows.get(lp1.id)!.voltage_at_end_circuit).toBe(0);
 		const load = rows.get(lp1_load.id)!;
 		expect(load.voltage_per_segment).toBeGreaterThan(0);
-		expect(load.voltage_at_end_circuit).toBe(load.voltage_per_segment);
+		expect(load.voltage_at_end_circuit).toBeNull();
+		expect(load.notes).toContain('Total drop unknown: MDP has no length or listed size');
 	});
 
 	it('undoing a move puts the phase pick back', async () => {

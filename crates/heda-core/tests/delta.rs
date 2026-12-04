@@ -598,3 +598,32 @@ fn line_currents_equal_the_phasor_differences_of_the_pair_currents() {
         close(lines.C, length(ca, bc), 1e-9);
     }
 }
+
+#[test]
+fn a_run_without_a_length_leaves_the_totals_below_it_incomplete() {
+    // D15 with the feeder's length removed: the motor's own 4.1625 V still shows, but no
+    // total to the motor does, and the row names the run that lacks it. A negative length
+    // is no length.
+    for feeder in [json!({ "length": null }), json!({ "length": -15.2 })] {
+        let mut session = d15(feeder.clone(), json!({}));
+        let drops = session.voltage_drops();
+        let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap().clone();
+        let (p, m) = (row("P"), row("M"));
+        assert!(p.voltage_per_segment.is_nan(), "{feeder}");
+        assert_eq!(m.voltage_per_segment, 4.1625);
+        assert!(m.voltage_at_end_circuit.is_nan() && m.percent_voltage_drop.is_nan());
+        let incomplete = "Total drop unknown: P has no length or listed size";
+        assert!(p.notes.iter().any(|n| n == incomplete), "{:?}", p.notes);
+        assert!(m.notes.iter().any(|n| n == incomplete), "{:?}", m.notes);
+    }
+    // 2.10.2.2(A) FPN No. 4: what is known already past 5 % is still said. 100 m of the
+    // motor branch is 1.732 × 20 × 1.2017 × 100 / 305 = 13.65 V, 5.93 % of 230 V.
+    let mut session = d15(json!({ "length": null }), json!({ "length": 100 }));
+    let drops = session.voltage_drops();
+    let m = drops.iter().find(|d| d.id == "M").unwrap();
+    assert!(
+        m.notes.iter().any(|n| n.starts_with("Total drop over 5 %")),
+        "{:?}",
+        m.notes
+    );
+}
