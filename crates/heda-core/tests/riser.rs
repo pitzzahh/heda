@@ -258,3 +258,27 @@ fn marks_each_panelboard_with_its_appendix_a_1_14_to_1_16_symbol() {
     let layout = session.riser("LP-1").unwrap();
     assert_eq!(layout.boxes[0].symbol, Some("LP"));
 }
+
+#[test]
+fn draws_at_most_a_few_ticks_but_labels_the_real_count() {
+    // A file can hold any conductor_qty; drawing one cross-line each (Appendix A 1.37)
+    // for 1e9 wires would never finish an export. The label keeps the real count.
+    let mut huge = panel("LP-1", "MDP", 1.0);
+    huge["conductor_qty"] = json!(1e9);
+    let layout = session(vec![
+        root(json!({ "phase": "one_phase" })),
+        panel("MDP", "root", 1.0),
+        huge,
+    ])
+    .riser("MDP")
+    .unwrap();
+    assert!(layout
+        .ticks
+        .iter()
+        .all(|t| t.count <= heda_core::riser::MAX_TICKS));
+    assert!(layout
+        .labels
+        .iter()
+        .any(|l| l.id == "LP-1" && l.lines.iter().any(|line| line.contains("1000000000"))));
+    assert!(heda_core::riser_svg::riser_svg(&layout).len() < 1_000_000);
+}

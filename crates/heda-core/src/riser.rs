@@ -76,6 +76,10 @@ pub struct Tick {
     pub count: f64,
 }
 
+/// The most cross-lines a feeder draws: a drawing limit, so a file's conductor count
+/// (any number it holds) never stalls an export; the label prints the real count.
+pub const MAX_TICKS: f64 = 8.0;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RiserLayout {
     pub width: f64,
@@ -745,7 +749,7 @@ pub fn layout_riser(
                 self.layout.ticks.push(Tick {
                     x,
                     y: top + TICKS_AT,
-                    count,
+                    count: count.min(MAX_TICKS),
                 });
             }
             self.layout.labels.push(RiserLabel {
