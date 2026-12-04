@@ -240,10 +240,12 @@ fn names_the_requiring_section_and_carries_the_available_fault_current() {
     assert!(at_ep_bus.is_some());
     assert!(at_ep_bus > fault("e1").node_fault_current);
     assert_eq!(e1.available_fault_current, at_ep_bus);
-    // EP's main sits at EP's own bus, the end of its feeder.
+    // EP's breaker protects its feeder, so it sits where the feeder receives its supply
+    // (PEC 2017 2.40.2.1, PDF 110): the bus above, as the short-circuit study checks it,
+    // not EP's own bus at the end of the feeder.
     let ep = pairs.iter().find(|p| p.downstream.id == "EP").unwrap();
-    assert_eq!(ep.available_fault_current, fault("EP").node_fault_current);
-    assert_eq!(fault("EP").node_fault_current, at_ep_bus);
+    assert_eq!(ep.available_fault_current, fault("EP").supply_fault_current);
+    assert!(fault("EP").supply_fault_current > fault("EP").node_fault_current);
 }
 
 #[test]
