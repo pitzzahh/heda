@@ -589,7 +589,8 @@ pub fn gec_size(area: f64) -> Option<f64> {
 /// PEC 2017 2.50.2.9(D)(1) and Table 2.50.5.13(C)(1): the copper main or system bonding
 /// jumper for the largest copper ungrounded conductor or equivalent area (`area`, mm²).
 /// Over 500 mm², Note 1: at least 12½ % of `area`; heda takes it up to a standard size of
-/// Table 3.10.2.6(B)(16) (Note 1 names no size), and never more than `area`. None without a conductor.
+/// Table 3.10.2.6(B)(16) (Note 1 names no size), or past the table's 500 mm² the 12½ %
+/// itself, and never more than `area`. None without a conductor.
 pub fn bonding_jumper_size(area: f64) -> Option<f64> {
     if area.is_nan() || area <= 0.0 {
         return None;
@@ -606,7 +607,7 @@ pub fn bonding_jumper_size(area: f64) -> Option<f64> {
             .iter()
             .map(|(size, _)| *size)
             .find(|size| *size >= least - 1e-9)
-            .unwrap_or(area)
+            .unwrap_or(least)
             .min(area),
     )
 }

@@ -43,6 +43,11 @@ fn bonding_jumper_pec_2017_table_2_50_5_13_c_1_copper() {
     assert_eq!(bonding_jumper_size(750.0), Some(100.0));
     // 4 × 500 = 2000 mm² → 250 mm² exactly.
     assert_eq!(bonding_jumper_size(2000.0), Some(250.0));
+    // Past 4000 mm², 12½ % is past the largest Table 3.10.2.6(B)(16) size (500 mm²):
+    // Note 1 still asks 12½ % of the area, never the whole area. 4500 → 562.5 mm²
+    // (e.g. two 500 mm² in parallel); 8000 → 1000 mm².
+    assert_eq!(bonding_jumper_size(4500.0), Some(562.5));
+    assert_eq!(bonding_jumper_size(8000.0), Some(1000.0));
     assert_eq!(bonding_jumper_size(-1.0), None);
 }
 
