@@ -214,9 +214,8 @@ export function treeRow(name: string) {
 	return `//*[@data-sidebar='menu-item']//span[normalize-space(.)=${xpathString(name)}]`;
 }
 
-// The sidebar's undo and redo buttons carry no label; they sit just before Home.
-export const UNDO = "//button[@aria-label='Go Home']/preceding-sibling::button[2]";
-export const REDO = "//button[@aria-label='Go Home']/preceding-sibling::button[1]";
+export const UNDO = "//button[@aria-label='Undo']";
+export const REDO = "//button[@aria-label='Redo']";
 
 export type Row = Record<string, string>;
 

@@ -60,8 +60,8 @@ test('every screen of a sample renders the engine results', async () => {
 		// The arc-flash study starts from the bolted fault at each panel's bus.
 		await expectTab(app, 'Arc Flash', [`bolted ${amps(fault.node_fault_current)} A`]);
 
-		// Settings: the project section's generator and solar forms.
-		await app.session.click("//button[@aria-label='Go Home']/preceding-sibling::button[3]");
+		// Settings (the unlabelled gear before Undo): the project section's generator and solar forms.
+		await app.session.click("//button[@aria-label='Undo']/preceding-sibling::button[1]");
 		for (const title of ['Standby Generator', 'Solar PV System', 'Auto Save']) {
 			await app.waitForText(title);
 		}
