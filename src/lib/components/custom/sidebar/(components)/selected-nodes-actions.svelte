@@ -2,7 +2,7 @@
 	import { TrashIcon, XCircleIcon } from '#lib/assets/icons.js';
 	import { getSelectNodesToDeleteState } from '#lib/hooks/select-nodes-to-delete.svelte.js';
 	import { removeNodesById } from '#lib/db/mutations/index.js';
-	import ConfirmationDialog from '../../confirmation-dialog.svelte';
+	import ConfirmationDialog from '#lib/components/custom/confirmation-dialog.svelte';
 	import { fly } from 'svelte/transition';
 	import Button from '#lib/components/ui/button/button.svelte';
 	import { toast } from 'svelte-sonner';

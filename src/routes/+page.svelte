@@ -48,7 +48,7 @@
 	import { getSelectNodesToDeleteState } from '#lib/hooks/select-nodes-to-delete.svelte.js';
 	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
 	import { onMount } from 'svelte';
-	import * as pj from '../../package.json';
+	import { version } from '#lib/version.js';
 
 	const project_state = getProjectState();
 	const select_nodes_to_delete_state = getSelectNodesToDeleteState();
@@ -275,7 +275,7 @@
 			<span class="text-sm font-semibold tracking-tight">HEDA</span>
 		</div>
 		<div class="flex items-center gap-2">
-			{#if isPreviewVersion(pj.version)}
+			{#if isPreviewVersion(version)}
 				<span
 					class="flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary"
 					title="Not production ready: check results against PEC 2017 before using them."
@@ -284,7 +284,7 @@
 					Preview
 				</span>
 			{/if}
-			<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{pj.version}</span>
+			<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{version}</span>
 		</div>
 	</header>
 

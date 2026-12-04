@@ -36,6 +36,7 @@
 		atBottom = viewportRef.scrollTop + viewportRef.clientHeight >= viewportRef.scrollHeight - 1;
 	}
 
+	// Effect: a ResizeObserver on the mounted viewport, an external DOM API.
 	$effect(() => {
 		if (!viewportRef) return;
 		measure();

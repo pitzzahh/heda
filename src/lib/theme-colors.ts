@@ -1,7 +1,6 @@
 import { syncSystemBars } from '#lib/helpers/system-bars.js';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const themes: Record<string, any> = {
+const themes: Record<string, Record<'light' | 'dark', Record<string, string>>> = {
 	// Excel is the default theme; these values mirror :root / .dark in app.css.
 	excel: {
 		light: {
@@ -136,9 +135,7 @@ export function setGlobalColorTheme(themeMode: 'light' | 'dark' | 'system', colo
 	if (themeMode === 'system') {
 		themeMode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 	}
-	const theme = themes[color][themeMode] as {
-		[key: string]: string;
-	};
+	const theme = themes[color][themeMode];
 	const vars: Record<string, string> = {};
 	for (const key in theme) {
 		// Tailwind reads kebab-case vars (--card-foreground); the table keys are camelCase.
