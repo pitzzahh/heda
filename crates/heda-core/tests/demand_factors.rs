@@ -39,17 +39,17 @@ fn at(nodes: Vec<Value>, id: &str) -> f64 {
     all.rows[id].at
 }
 
-/// Four apartments of 145 m² on one feeder, each 145 × 24 = 3480 VA.
-fn apartments(parent: &str, continuous: bool) -> Vec<Value> {
+/// Four apartments of 145 m² on one feeder, each 145 × 24 = 3480 VA on its own panel
+/// "{parent}{n}" (the rows on one panel are one dwelling unit's, 2.40.2.4(B)), as a
+/// general lighting row "{parent}{n}L".
+fn apartments(parent: &str, continuous: bool) -> Vec<Vec<Value>> {
     (1..=4)
         .map(|n| {
-            lighting(
-                &format!("{parent}{n}"),
-                parent,
-                "dwelling",
-                145.0,
-                continuous,
-            )
+            let unit = format!("{parent}{n}");
+            vec![
+                panel(&unit, parent),
+                lighting(&format!("{unit}L"), &unit, "dwelling", 145.0, continuous),
+            ]
         })
         .collect()
 }
@@ -59,7 +59,7 @@ fn dwelling_lighting_takes_table_2_20_3_3_on_the_feeder() {
     // 13 920 VA: first 3000 at 100 % + 10 920 at 35 % = 6822 VA, 29.66 A → 30 A. At 100 %
     // it would be 60.52 A → 70 A.
     let mut nodes = vec![root(), panel("P", "root")];
-    nodes.extend(apartments("P", false));
+    nodes.extend(apartments("P", false).concat());
     assert_eq!(at(nodes, "P"), 30.0);
 }
 
@@ -67,7 +67,7 @@ fn dwelling_lighting_takes_table_2_20_3_3_on_the_feeder() {
 fn the_demand_keeps_125_percent_of_the_continuous_part() {
     // 2.15.1.2(A)(1) after Table 2.20.3.3: 6822 VA × 1.25 = 8527.5 VA, 37.08 A → 40 A.
     let mut nodes = vec![root(), panel("P", "root")];
-    nodes.extend(apartments("P", true));
+    nodes.extend(apartments("P", true).concat());
     assert_eq!(at(nodes, "P"), 40.0);
 }
 
@@ -76,8 +76,8 @@ fn branch_circuits_keep_their_full_load() {
     // 2.20.3.3: "They shall not be applied in determining the number of branch circuits."
     // 3480 VA / 230 V = 15.13 A on a 20 A multioutlet circuit, demand or not.
     let mut nodes = vec![root(), panel("P", "root")];
-    nodes.extend(apartments("P", false));
-    assert_eq!(at(nodes, "P1"), 20.0);
+    nodes.extend(apartments("P", false).concat());
+    assert_eq!(at(nodes, "P1L"), 20.0);
 }
 
 #[test]
@@ -86,8 +86,8 @@ fn a_feeder_takes_the_demand_on_all_the_lighting_below_it() {
     // 19.07 A → 20 A. The feeder above takes Table 2.20.3.3 once on all 13 920 VA:
     // 6822 VA → 30 A, not 2 × 4386 = 8772 VA → 40 A.
     let mut nodes = vec![root(), panel("P", "root"), panel("A", "P"), panel("B", "P")];
-    nodes.extend(apartments("A", false).into_iter().take(2));
-    nodes.extend(apartments("B", false).into_iter().take(2));
+    nodes.extend(apartments("A", false).into_iter().take(2).flatten());
+    nodes.extend(apartments("B", false).into_iter().take(2).flatten());
     assert_eq!(at(nodes.clone(), "A"), 20.0);
     assert_eq!(at(nodes, "P"), 30.0);
 }
@@ -102,6 +102,22 @@ fn a_dwelling_over_150_m2_keeps_its_lighting_at_100_percent_2_20_3_23() {
         lighting("L", "P", "dwelling", 250.0, false),
     ];
     assert_eq!(at(nodes, "P"), 30.0);
+}
+
+#[test]
+fn a_dwelling_over_150_m2_on_two_rows_keeps_100_percent_2_20_3_23() {
+    // 2.20.3.23 (PDF 82, printed 59) is on the dwelling unit's floor area, however many
+    // rows carry it; the rows on one panel are one unit's (2.40.2.4(B), PDF 113: each
+    // occupant has ready access to the devices protecting its own conductors). 200 m² as
+    // 2 × 100 m² = 4800 VA at 100 %: 20.87 A → 25 A. Table 2.20.3.3 would give 3000 +
+    // 1800 × 35 % = 3630 VA, 15.78 A → 20 A.
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L1", "P", "dwelling", 100.0, false),
+        lighting("L2", "P", "dwelling", 100.0, false),
+    ];
+    assert_eq!(at(nodes, "P"), 25.0);
 }
 
 #[test]
@@ -129,7 +145,7 @@ fn warehouses_take_their_row_hospitals_and_hotels_stay_at_100_percent() {
 
 #[test]
 fn a_three_phase_feeder_takes_the_demand_off_each_phase() {
-    // 400Y/230 V, one 145 m² apartment (3480 VA) on each phase: 10 440 VA → 3000 + 7440 ×
+    // 400Y/230 V, one 145 m² apartment panel (3480 VA) on each phase: 10 440 VA → 3000 + 7440 ×
     // 35 % = 5604 VA, 1868 VA a phase, 8.12 A → 15 A. At 100 %: 15.13 A → 20 A.
     let mut nodes = vec![
         json!({ "id": "root", "node_type": "root",
@@ -141,9 +157,16 @@ fn a_three_phase_feeder_takes_the_demand_off_each_phase() {
         }),
     ];
     for phase in ["A", "B", "C"] {
-        let mut apartment = lighting(phase, "P", "dwelling", 145.0, false);
+        let mut apartment = panel(phase, "P");
         apartment["phase_assignment"] = json!(phase);
         nodes.push(apartment);
+        nodes.push(lighting(
+            &format!("{phase}L"),
+            phase,
+            "dwelling",
+            145.0,
+            false,
+        ));
     }
     assert_eq!(at(nodes, "P"), 15.0);
 }

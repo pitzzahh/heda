@@ -641,13 +641,36 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
     let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
     let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
+    // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. The dwelling
+    // rows on one panel are one unit's: each occupant has ready access to the devices
+    // protecting its own conductors (2.40.2.4(B)), so each unit has its own panel.
+    let dwelling_area = |node: &Node| {
+        let data = node.load_data.as_ref()?;
+        (node.load_type() == Some(GENERAL_LIGHTING)
+            && data.occupancy.as_deref() == Some(occupancies::DWELLING))
+        .then(|| data.quantity.unwrap_or(0.0))
+    };
+    let unit_area: f64 = circuits
+        .iter()
+        .filter_map(|(node, _)| dwelling_area(node))
+        .sum();
+    let lightings: Vec<[Lighting; tables::LIGHTING_DEMAND_FACTORS.len()]> = circuits
+        .iter()
+        .map(|(node, row)| {
+            if unit_area > 150.0 && dwelling_area(node).is_some() {
+                Default::default()
+            } else {
+                row.feeder.lighting
+            }
+        })
+        .collect();
     // Table 2.20.3.3 on all the lighting of each occupancy below the panel: what it leaves
     // off each circuit's share, in proportion, so the continuous part keeps its 125 %.
     let demand: Vec<CircuitTotal> = (0..tables::LIGHTING_DEMAND_FACTORS.len())
         .flat_map(|class| {
-            let connected: f64 = circuits
+            let connected: f64 = lightings
                 .iter()
-                .map(|(_, row)| row.feeder.lighting[class].connected)
+                .map(|lighting| lighting[class].connected)
                 .sum();
             let off = if connected > 0.0 {
                 1.0 - lighting_demand(class, connected) / connected
@@ -656,9 +679,10 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             };
             circuits
                 .iter()
-                .filter(move |(_, row)| off > 0.0 && row.feeder.lighting[class].connected > 0.0)
-                .map(move |(_, row)| {
-                    let part = row.feeder.lighting[class];
+                .zip(&lightings)
+                .filter(move |(_, lighting)| off > 0.0 && lighting[class].connected > 0.0)
+                .map(move |((_, row), lighting)| {
+                    let part = lighting[class];
                     CircuitTotal {
                         va: -off * part.va,
                         current: -off * part.current,
@@ -712,8 +736,9 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     let lighting = std::array::from_fn(|class| {
         let parts: Vec<CircuitTotal> = circuits
             .iter()
-            .map(|(_, row)| {
-                let part = row.feeder.lighting[class];
+            .zip(&lightings)
+            .map(|((_, row), lighting)| {
+                let part = lighting[class];
                 CircuitTotal {
                     va: part.va,
                     current: part.current,
@@ -724,9 +749,9 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             .collect();
         let totals = phases::panel_totals(panel, &parts);
         Lighting {
-            connected: circuits
+            connected: lightings
                 .iter()
-                .map(|(_, row)| row.feeder.lighting[class].connected)
+                .map(|lighting| lighting[class].connected)
                 .sum(),
             va: totals.va,
             current: totals.current,
@@ -751,18 +776,13 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
 }
 
 /// The `tables::LIGHTING_DEMAND_FACTORS` row of a general lighting load's occupancy, none
-/// for "All others" (100 %) and for a dwelling unit over 150 m², whose lighting load
-/// 2.20.3.23 computes "with 100 percent demand factor".
-// shortcut: one general lighting row is taken as one dwelling unit's floor area.
+/// for "All others" (100 %). A dwelling unit over 150 m² (2.20.3.23) is the feeder's to
+/// tell, by all its rows (`feeder_load`).
 fn demand_class(node: &Node) -> Option<usize> {
     if node.load_type() != Some(GENERAL_LIGHTING) {
         return None;
     }
-    let data = node.load_data.as_ref()?;
-    let occupancy = data.occupancy.as_deref()?;
-    if occupancy == occupancies::DWELLING && data.quantity.unwrap_or(0.0) > 150.0 {
-        return None;
-    }
+    let occupancy = node.load_data.as_ref()?.occupancy.as_deref()?;
     tables::LIGHTING_DEMAND_FACTORS
         .iter()
         .position(|(row, _)| *row == occupancy)
