@@ -30,6 +30,9 @@ pub mod motor_types {
     pub const DESIGN_C: &str = "design_c";
     pub const DESIGN_D: &str = "design_d";
     pub const WOUND_ROTOR: &str = "wound_rotor";
+    /// A synchronous motor of the low-torque, low-speed type (usually 450 rpm or lower)
+    /// that starts unloaded: Table 4.30.4.2 footnote 3.
+    pub const LOW_SPEED_SYNCHRONOUS: &str = "low_speed_synchronous";
 }
 
 /// The occupancies of PEC 2017 Table 2.20.2.3 (`tables::GENERAL_LIGHTING_UNIT_LOADS`)

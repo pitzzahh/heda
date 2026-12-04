@@ -90,6 +90,7 @@ pub fn motor_items(graph: &Graph, node: &Node) -> Option<MotorItems> {
                 Some(DESIGN_C) => "Design C",
                 Some(DESIGN_D) => "Design D",
                 Some(WOUND_ROTOR) => "Wound-rotor",
+                Some(LOW_SPEED_SYNCHRONOUS) => "Synchronous, low-speed",
                 _ => "Squirrel cage",
             }
         },

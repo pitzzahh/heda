@@ -318,12 +318,13 @@ pub fn motor_group_load(current: f64, motors: f64) -> f64 {
 }
 
 /// PEC 2017 Table 4.30.4.2 (PDF p.379), inverse time breaker column: 150 % of full-load
-/// current for a wound-rotor motor, 250 % for every other AC motor.
+/// current for a wound-rotor motor, 200 % for a low-torque, low-speed synchronous motor
+/// starting unloaded (footnote 3), 250 % for every other AC motor.
 pub fn inverse_time_factor(motor_type: Option<&str>) -> f64 {
-    if motor_type == Some(WOUND_ROTOR) {
-        1.5
-    } else {
-        2.5
+    match motor_type {
+        Some(WOUND_ROTOR) => 1.5,
+        Some(LOW_SPEED_SYNCHRONOUS) => 2.0,
+        _ => 2.5,
     }
 }
 

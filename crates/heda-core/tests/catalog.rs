@@ -90,7 +90,8 @@ fn override_steps_ascend_through_the_pec_tables() {
 }
 
 /// The three-phase motor types the load form offers: Table 4.30.4.2's rows (PDF p.379) and
-/// the design letters of 1.10.1.14(C)(1)(a)(4) (PDF p.45); the first, untyped, is the default.
+/// the design letters of 1.10.1.14(C)(1)(a)(4) (PDF p.45), and footnote 3's low-speed
+/// synchronous motor (200 %); the first, untyped, is the default.
 #[test]
 fn motor_types_follow_table_4_30_4_2() {
     let catalog = catalog();
@@ -108,12 +109,16 @@ fn motor_types_follow_table_4_30_4_2() {
             "design_b_energy_efficient",
             "design_c",
             "design_d",
-            "wound_rotor"
+            "wound_rotor",
+            "low_speed_synchronous"
         ]
     );
     assert!(catalog["motor_types"][5]["label"]
         .as_str()
         .is_some_and(|label| label.contains("150 %")));
+    assert!(catalog["motor_types"][6]["label"]
+        .as_str()
+        .is_some_and(|label| label.contains("450 rpm") && label.contains("200 %")));
 }
 
 /// PEC 2017 Table 2.20.2.3 (rendered PDF p. 77), unit loads in VA/m².

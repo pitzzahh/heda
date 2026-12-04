@@ -56,10 +56,10 @@ pub struct Occupancy {
 }
 
 /// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
-const MOTOR_TYPES: [Choice; 6] = [
+const MOTOR_TYPES: [Choice; 7] = [
     Choice {
         value: motor_types::SQUIRREL_CAGE,
-        label: "Squirrel cage or synchronous, no design letter: 250 %",
+        label: "Squirrel cage, or synchronous other than low-speed, no design letter: 250 %",
     },
     Choice {
         value: motor_types::DESIGN_B,
@@ -80,6 +80,11 @@ const MOTOR_TYPES: [Choice; 6] = [
     Choice {
         value: motor_types::WOUND_ROTOR,
         label: "Wound-rotor: 150 %",
+    },
+    Choice {
+        value: motor_types::LOW_SPEED_SYNCHRONOUS,
+        label:
+            "Synchronous, low-torque low-speed (usually 450 rpm or lower), starting unloaded: 200 %",
     },
 ];
 
