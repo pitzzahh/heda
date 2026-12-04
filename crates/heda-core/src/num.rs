@@ -4,12 +4,14 @@
 use serde_json::Value;
 
 /// `value` to `digits` decimals: the decimal nearest the stored `f64`, as `{:.N}` prints
-/// it (an exact tie rounds to even). Non-finite values pass through.
+/// it (an exact tie rounds to even), and 0 for a value that rounds to -0. Non-finite
+/// values pass through.
 pub fn round(value: f64, digits: usize) -> f64 {
     if !value.is_finite() {
         return value;
     }
-    format!("{value:.digits$}").parse().unwrap_or(value)
+    // + 0.0 turns -0.0 into 0.0 and leaves every other value as it is.
+    format!("{value:.digits$}").parse().unwrap_or(value) + 0.0
 }
 
 /// `value` to 1e-9, so float noise does not cross a limit: 20 A × 115 % is 23 A and a
@@ -46,13 +48,15 @@ pub fn text(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-/// A number as a document stores it: a JSON number or numeric text ("400", " 2.5 ").
+/// A number as a document stores it: a JSON number or numeric text ("400", " 2.5 "); none
+/// for text that parses to an infinity or NaN ("inf", "1e400").
 pub fn stored(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse().ok(),
         _ => None,
     }
+    .filter(|number: &f64| number.is_finite())
 }
 
 /// Whether a stored flag is set: true, a nonzero number, non-empty text, a list or object.
@@ -125,5 +129,16 @@ mod tests {
         assert_eq!(stored(Some(&json!("abc"))), None);
         assert_eq!(stored(Some(&json!(null))), None);
         assert_eq!(stored(None), None);
+        // Text parses past JSON's numbers: no infinity or NaN gets in that way (a crafted
+        // kaic of "inf" would pass every 1.10.1.9 interrupting check).
+        assert_eq!(stored(Some(&json!("inf"))), None);
+        assert_eq!(stored(Some(&json!("NaN"))), None);
+        assert_eq!(stored(Some(&json!("1e400"))), None);
+    }
+
+    #[test]
+    fn rounds_to_zero_not_negative_zero() {
+        assert!(round(-0.000_01, 2).is_sign_positive());
+        assert!(round(-0.0, 2).is_sign_positive());
     }
 }
