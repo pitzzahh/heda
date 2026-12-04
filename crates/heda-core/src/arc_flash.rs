@@ -15,6 +15,17 @@
 //!   model range, Table 2, the 5.0 J/cm² boundary energy.
 //! - [PCIC]: ABB, "Arc Flash Hazard Mitigation Techniques in Practice" (PCIC white paper),
 //!   eqs. 9-15, model range, 455 mm typical working distance.
+//! - [Phillips forum]: J. Phillips (author of [Phillips]), Arc Flash Forum, 6 June 2012,
+//!   <https://brainfiller.com/arcflashforum/viewtopic.php?t=2271>: "IEEE 1584 (2002) ... 18
+//!   inches for low voltage distribution equipment, 24 inches for low voltage power equipment
+//!   i.e. LV switchgear", Table 3's 455 mm and 610 mm.
+//! - [1584 p. 6]: IEEE 1584-2002 p. 6, quoted on the Arc Flash Forum, 3 March 2009,
+//!   <https://brainfiller.com/arcflashforum/viewtopic.php?f=8&t=357>: "Equipment below 240 V
+//!   need not be considered unless it involves at least one 125 kVA or larger low impedance
+//!   transformer in its immediate power supply"; [ABB] p. 5 states the same study limits.
+//!
+//! Everything in this module is IEEE 1584-2002, not a PEC clause, except the Appendix H
+//! categories and PPE.
 //!
 //! The engine has the bolted fault current (`short_circuit`) and the system voltage; the
 //! engineer gives what it cannot know: the clearing time of the device protecting the
@@ -67,10 +78,9 @@ impl Equipment {
         }
     }
 
-    /// Typical working distance, mm (IEEE 1584-2002 Table 3): 455 for low-voltage MCCs and
-    /// panelboards ([PCIC]; Elgazzar, "The Secret to Understanding Arc Flash Calculations",
-    /// EC&M 2013), 610 for low-voltage switchgear (Phillips citing IEEE 1584 4.8 Table 3;
-    /// IEEE 1584-2018 keeps 609.6 mm, 24 in).
+    /// Typical working distance, mm (IEEE 1584-2002 Table 3, non-PEC): 455 (18 in) for
+    /// low-voltage MCCs and panelboards ([PCIC]; [Phillips forum]), 610 (24 in) for
+    /// low-voltage switchgear ([Phillips forum]; IEEE 1584-2018 keeps 609.6 mm).
     pub fn working_distance_mm(self) -> f64 {
         match self {
             Equipment::Panel => 455.0,
@@ -162,8 +172,9 @@ pub enum Status {
     NoFaultCurrent,
     /// IEEE 1584-2002 covers three-phase faults only.
     SinglePhase,
-    /// IEEE 1584-2002: equipment below 240 V need not be considered unless fed by a
-    /// transformer of 125 kVA or more.
+    /// IEEE 1584-2002 (non-PEC; [1584 p. 6], [ABB]): equipment below 240 V need not be
+    /// considered unless fed by a transformer of 125 kVA or more. heda's 230 V systems fall
+    /// under it; a project with no transformer rating is taken as under 125 kVA.
     #[serde(rename = "below_240_v")]
     Below240VUnder125Kva,
     /// The bolted fault current is outside the model's 0.7-106 kA.
