@@ -45,8 +45,8 @@ pub struct LoadRow {
     /// nameplate current is given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload: Option<f64>,
-    /// Why the circuit's conductor breaks a PEC rule, when the engineer's override does
-    /// (computed sizes never do).
+    /// Why the circuit's conductor breaks a PEC rule: the engineer's override (computed
+    /// sizes never do), or THHN in a rooftop raceway (`sizing::wet_location_error`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conductor_warning: Option<String>,
     /// Why the circuit's breaker breaks a PEC rule, or what the rule asks of it.
@@ -406,13 +406,19 @@ pub fn load_row<'g>(
             ampacity: main_ampacity,
             phase_loads: None,
             overload: None,
-            conductor_warning: conductor_warning(
-                main_conductor_size,
-                main_at,
-                main_ampacity,
-                main_sizing,
-                true,
-            ),
+            conductor_warning: sizing::wet_location_error(
+                node.conductor_insulation.as_deref(),
+                panel_data.near_roof,
+            )
+            .or_else(|| {
+                conductor_warning(
+                    main_conductor_size,
+                    main_at,
+                    main_ampacity,
+                    main_sizing,
+                    true,
+                )
+            }),
             breaker_warning: None,
             load_warning: None,
             min_poles,
@@ -458,13 +464,19 @@ pub fn load_row<'g>(
                 })
                 .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false))),
             // 2.40.1.4(B)(1): no next size up on a circuit of several receptacles.
-            conductor_warning: conductor_warning(
-                conductor_size,
-                at,
-                ampacity,
-                own_sizing,
-                !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
-            ),
+            conductor_warning: sizing::wet_location_error(
+                node.conductor_insulation.as_deref(),
+                load_data.and_then(|d| d.near_roof),
+            )
+            .or_else(|| {
+                conductor_warning(
+                    conductor_size,
+                    at,
+                    ampacity,
+                    own_sizing,
+                    !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
+                )
+            }),
             // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
             // past it the load must be split.
             breaker_warning: if dwelling_circuit {

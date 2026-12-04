@@ -445,6 +445,20 @@ impl Rating {
     }
 }
 
+/// Why a conductor of `insulation` may not run in a raceway on a rooftop (`near_roof`), else
+/// `None`. PEC 2017 3.0.1.9: the interior of a raceway in a wet location abovegrade is a wet
+/// location, and a rooftop in sunlight is "exposed to weather" (Article 1.1, "Location,
+/// Wet"); 3.10.2.1(C) then lists TW, THWN and THWN-2 among heda's insulations, while Table
+/// 3.10.3.1(A) gives THHN (heda's default) dry and damp locations only.
+// shortcut: only the near_roof flag marks a rooftop raceway; one 23 mm or more above the
+// roof, or another wet location, is the engineer's to choose the insulation for.
+pub fn wet_location_error(insulation: Option<&str>, near_roof: Option<bool>) -> Option<String> {
+    let wet_rated = matches!(insulation, Some("TW-Cu" | "THWN-Cu" | "THWN-2-Cu"));
+    (near_roof == Some(true) && !wet_rated).then(|| {
+        "THHN is for dry and damp locations: a rooftop raceway's interior is a wet location (PEC 2017 3.0.1.9), so use THWN or THWN-2 (3.10.2.1(C))".to_owned()
+    })
+}
+
 /// Inputs shared by the conductor sizing helpers.
 #[derive(Debug, Clone, Copy)]
 pub struct ConductorInput<'a> {

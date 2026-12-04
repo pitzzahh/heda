@@ -23,7 +23,7 @@
 			</div>
 			<p class="text-[0.8rem] text-muted-foreground">
 				In sunlight less than 23 mm above the roof: the ambient takes 33 °C more (PEC 2017
-				3.10.2.6(B)(3)(c)).
+				3.10.2.6(B)(3)(c)), and the raceway is a wet location for THWN or THWN-2 (3.0.1.9).
 			</p>
 		</div>
 	{/snippet}
