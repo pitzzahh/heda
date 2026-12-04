@@ -116,8 +116,9 @@
 	let collapsibles = getCollapsiblesState();
 
 	function buildInitialInput() {
+		// The Continuous box shows unticked, so the form starts at false (v.boolean() needs one).
 		if (action !== 'edit')
-			return { circuit_number: (latest_circuit_node?.circuit_number ?? 0) + 1 };
+			return { circuit_number: (latest_circuit_node?.circuit_number ?? 0) + 1, continuous: false };
 		if (!node_to_edit || !node_to_edit.load_data) {
 			// TODO: Log system error
 			toast.warning('Failed to identify the load to edit', {
@@ -380,6 +381,7 @@
 						<p class="text-[0.8rem] text-muted-foreground">
 							Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
 						</p>
+						<FieldErrors errors={field.errors} />
 					</div>
 				{/snippet}
 			</Field>
