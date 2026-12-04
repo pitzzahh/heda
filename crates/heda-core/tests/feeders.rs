@@ -202,6 +202,27 @@ fn a_row_of_two_motors_is_two_motors_on_one_branch_circuit() {
     assert_eq!(all.rows["P"].at, 60.0);
 }
 
+/// PEC 2017 2.20.3.11 (PDF 79, printed 56) and 4.30.2.4(1)-(2) (PDF 368, printed 345):
+/// 125 % of "the highest rated motor" plus the sum of "all the other motors". Two 20 A
+/// single-phase motors tied for the largest add the 25 % once: 1.25 × 20 + 20 = 45 A, not
+/// 1.25 × 20 × 2 = 50 A. Breaker: one motor's 50 A (250 % of 20 A) + the other's 20 A = 70 A
+/// (4.30.5.2(A)), a standard rating.
+#[test]
+fn two_motors_tied_for_the_largest_add_25_percent_once() {
+    let motor = |id, circuit| load(id, circuit, "one_phase_motor_rated_current", 20.0, true);
+    let nodes = vec![
+        root("one_phase"),
+        panel("one_phase"),
+        motor("a", 1.0),
+        motor("b", 2.0),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    let p = &all.rows["P"];
+    assert!((p.feeder_load.unwrap() - 45.0).abs() < 1e-9);
+    assert_eq!(p.at, 70.0);
+}
+
 /// 4.30.4.3(C)(4) applies to an overridden breaker as well: 4.30.4.2(C)(1) Exception No.
 /// 2(c) for the largest motor (400 % of 18 A = 72 A) + the other's 18 A = 90 A.
 #[test]
