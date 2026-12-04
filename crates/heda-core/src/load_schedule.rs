@@ -3,7 +3,7 @@
 
 use crate::graph::Graph;
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, HEATING_EQUIPMENT};
-use crate::model::{appliances, occupancies, Node};
+use crate::model::{appliances, occupancies, LoadData, Node, PanelData};
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
@@ -245,40 +245,196 @@ pub fn load_row<'g>(
     if let Some(row) = memo.get(&node.id) {
         return row.clone();
     }
-    let supply = phases::supply_of(node.parent_id.as_deref().and_then(|id| graph.get(id)));
-    let (voltage, phase) = voltage_and_phase(node, supply);
-    let label = phases::label(&phase);
-    let load_type = node.load_type();
-    let ambient_temp = sizing::rooftop_ambient(
-        num::positive(node.load_data.as_ref().and_then(|d| d.ambient_temperature)).unwrap_or(30.0),
-        node.load_data.as_ref().and_then(|d| d.near_roof),
-    );
-    let (va, current) = own_load(node, supply);
-    let min_poles = phases::min_poles(node, phases::supply_phase_of(graph.root()));
-    // Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
-    // polyphase motors other than wound-rotor"; Table 4.30.14.5(B)).
-    let motor_type = node
-        .load_data
-        .as_ref()
-        .and_then(|d| d.motor_type.as_deref())
-        .filter(|_| {
-            sizing::is_motor(load_type)
-                && load_type.is_some_and(|t| sizing::THREE_PHASE_LOAD_TYPES.contains(&t))
-        });
-    let input = |current: f64, at: f64, sizing: Sizing<'g>, ambient_temp: f64, next_up: bool| {
+    let circuit = Circuit::of(graph, node);
+    let supply = circuit.supply;
+    let mut row = match &node.panel_data {
+        Some(panel_data) => panel_row(graph, panel_data, circuit, memo),
+        None => own_row(graph, circuit),
+    };
+    row.phase_loads = phase_loads(supply, &row);
+    memo.insert(node.id.clone(), row.clone());
+    row
+}
+
+/// What every row starts from: the node on its supply, and how its conductors are sized.
+struct Circuit<'g> {
+    node: &'g Node,
+    supply: Supply,
+    voltage: f64,
+    phase: String,
+    label: &'static str,
+    min_poles: u8,
+    /// Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
+    /// polyphase motors other than wound-rotor"; Table 4.30.14.5(B)).
+    motor_type: Option<&'g str>,
+}
+
+impl<'g> Circuit<'g> {
+    fn of(graph: &'g Graph, node: &'g Node) -> Self {
+        let supply = phases::supply_of(node.parent_id.as_deref().and_then(|id| graph.get(id)));
+        let (voltage, phase) = voltage_and_phase(node, supply);
+        let load_type = node.load_type();
+        Circuit {
+            node,
+            supply,
+            voltage,
+            label: phases::label(&phase),
+            phase,
+            min_poles: phases::min_poles(node, phases::supply_phase_of(graph.root())),
+            motor_type: node
+                .load_data
+                .as_ref()
+                .and_then(|d| d.motor_type.as_deref())
+                .filter(|_| {
+                    sizing::is_motor(load_type)
+                        && load_type.is_some_and(|t| sizing::THREE_PHASE_LOAD_TYPES.contains(&t))
+                }),
+        }
+    }
+
+    fn input(
+        &self,
+        current: f64,
+        at: f64,
+        sizing: Sizing<'g>,
+        ambient_temp: f64,
+        next_up: bool,
+    ) -> ConductorInput<'g> {
         ConductorInput {
-            sets: count(node.conductor_sets),
-            qty: count(node.conductor_qty),
+            sets: count(self.node.conductor_sets),
+            qty: count(self.node.conductor_qty),
             ambient_temp,
             sizing,
             at,
             current,
-            rating: Rating::of(node.conductor_insulation.as_deref()),
-            design_letter: sizing::has_design_letter(motor_type),
+            rating: Rating::of(self.node.conductor_insulation.as_deref()),
+            design_letter: sizing::has_design_letter(self.motor_type),
             next_up,
         }
+    }
+}
+
+/// A panel's row: its circuits' totals, and its main and feeder sized on its feeder load.
+fn panel_row<'g>(
+    graph: &'g Graph,
+    panel_data: &'g PanelData,
+    circuit: Circuit<'g>,
+    memo: &mut HashMap<String, LoadRow>,
+) -> LoadRow {
+    let node = circuit.node;
+    let panel_supply = Supply::of(node.panel_phase());
+    let circuits: Vec<(&Node, LoadRow)> = graph
+        .children(&node.id)
+        .map(|child| (child, load_row(graph, child, memo)))
+        .collect();
+    let totals = phases::panel_totals(
+        node,
+        &circuits
+            .iter()
+            .map(|(_, row)| CircuitTotal {
+                va: row.va,
+                current: row.current,
+                phase: &row.phase,
+                split: split(panel_supply, row.phase_va, row.pair_va),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let feeder = feeder_load(node, &circuits);
+    let motors = feeder.share.largest_motor.is_some();
+    let motor_only = motors && !feeder.share.others;
+    let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
+    let service_minimum = service_minimum(graph, node, memo);
+    let service_at = trip.max(service_minimum);
+    let main_at = num::positive(node.overrided_at).unwrap_or(service_at);
+    let main_current = num::round(totals.current, 2);
+    let ambient_temp = sizing::rooftop_ambient(
+        num::positive(panel_data.ambient_temperature).unwrap_or(30.0),
+        panel_data.near_roof,
+    );
+    let main_sizing = if motors {
+        // The service conductors carry at least the 2.30.6.10 minimum, whatever the
+        // motor breaker: PEC 2017 2.30.4.3(B) for the (A)–(D) minimums; heda holds the
+        // (E) one the same way (2.30.7.1(A) Ex. No. 2 would allow the next standard
+        // size up).
+        circuit.input(
+            feeder.load.max(service_minimum),
+            main_at,
+            Sizing::MotorFeeder,
+            ambient_temp,
+            false,
+        )
+    } else {
+        // 2.15.1.2(A)(1): the feeder conductors carry its load, the main being the next
+        // rating up where 2.40.1.4(B) allows it.
+        circuit.input(
+            feeder.load.max(service_minimum),
+            main_at,
+            Sizing::Main,
+            ambient_temp,
+            true,
+        )
     };
+    let main_minimum_size = sizing::conductor_size(main_sizing);
+    let main_conductor_size =
+        sizing::overridden(node.overrided_conductor_size).unwrap_or(main_minimum_size);
+    let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
+    LoadRow {
+        load_description: num::text(panel_data.name.as_deref())
+            .unwrap_or("")
+            .to_owned(),
+        voltage: circuit.voltage,
+        phase: circuit.phase,
+        va: totals.va,
+        at: main_at,
+        current: main_current,
+        conductor_size: main_conductor_size,
+        // PEC 2017 Table 2.50.6.13 sizes the EGC on the overcurrent device ahead of it: the main.
+        egc_size: egc(node, main_at, main_conductor_size, main_minimum_size),
+        conduit_size: conduit(
+            node,
+            main_conductor_size,
+            egc(node, main_at, main_conductor_size, main_minimum_size),
+        ),
+        ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(main_at),
+        phase_va: totals.phase_va,
+        pair_va: totals.pair_va,
+        line_current: totals.line_current,
+        balanced_current: totals.balanced_current,
+        unbalance: totals.unbalance,
+        ampacity: main_ampacity,
+        phase_loads: None,
+        overload: None,
+        conductor_warning: sizing::wet_location_error(
+            node.conductor_insulation.as_deref(),
+            panel_data.near_roof,
+        )
+        .or_else(|| {
+            conductor_warning(
+                main_conductor_size,
+                main_at,
+                main_ampacity,
+                main_sizing,
+                true,
+            )
+        }),
+        breaker_warning: None,
+        load_warning: None,
+        min_poles: circuit.min_poles,
+        feeder: feeder.share.on(circuit.label),
+        feeder_load: Some(feeder.load),
+    }
+}
+
+/// A load's row: its own VA and current, and its branch breaker and conductors.
+fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
+    let node = circuit.node;
+    let load_type = node.load_type();
     let load_data = node.load_data.as_ref();
+    let ambient_temp = sizing::rooftop_ambient(
+        num::positive(load_data.and_then(|d| d.ambient_temperature)).unwrap_or(30.0),
+        load_data.and_then(|d| d.near_roof),
+    );
+    let (va, current) = own_load(node, circuit.supply);
     let continuous = load_data.and_then(|d| d.continuous).unwrap_or(true);
     let dwelling_circuit = load_data
         .and_then(|d| d.dwelling_circuit.as_deref())
@@ -296,21 +452,21 @@ pub fn load_row<'g>(
     let flc = current / motors;
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
         if motor {
-            sizing::motor_trip(flc, motors, motor_type)
+            sizing::motor_trip(flc, motors, circuit.motor_type)
         } else {
             sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
         }
     });
     let own_sizing = if motor {
         let load = sizing::motor_group_load(flc, motors);
-        input(load, at, Sizing::MotorFeeder, ambient_temp, false)
+        circuit.input(load, at, Sizing::MotorFeeder, ambient_temp, false)
     } else {
         // 2.40.1.4(B): an individual branch circuit's conductor carries its load (125 % of a
         // continuous one, 2.10.2.2(A)(1)), the breaker being the next rating up; multioutlet
         // and 2.10.1.11(C) dwelling circuits carry their rating (Table 2.10.2.7).
         let factor = sizing::load_factor(load_type, continuous).unwrap_or(f64::NAN);
         let next_up = !dwelling_circuit && !sizing::is_multioutlet(load_type, outlets);
-        input(
+        circuit.input(
             current * factor,
             at,
             Sizing::of(load_type),
@@ -320,238 +476,141 @@ pub fn load_row<'g>(
     };
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
-
     let ampacity = sizing::allowable_ampacity(conductor_size, own_sizing);
 
-    let mut row = if let Some(panel_data) = &node.panel_data {
-        let panel_supply = Supply::of(node.panel_phase());
-        let circuits: Vec<(&Node, LoadRow)> = graph
-            .children(&node.id)
-            .map(|child| (child, load_row(graph, child, memo)))
-            .collect();
-        let totals = phases::panel_totals(
-            node,
-            &circuits
-                .iter()
-                .map(|(_, row)| CircuitTotal {
-                    va: row.va,
-                    current: row.current,
-                    phase: &row.phase,
-                    split: split(panel_supply, row.phase_va, row.pair_va),
-                })
-                .collect::<Vec<_>>(),
-        );
-        let feeder = feeder_load(node, &circuits);
-        let motors = feeder.share.largest_motor.is_some();
-        let motor_only = motors && !feeder.share.others;
-        let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
-        let service_minimum = service_minimum(graph, node, memo);
-        let service_at = trip.max(service_minimum);
-        let main_at = num::positive(node.overrided_at).unwrap_or(service_at);
-        let main_current = num::round(totals.current, 2);
-        let ambient_temp = sizing::rooftop_ambient(
-            num::positive(panel_data.ambient_temperature).unwrap_or(30.0),
-            panel_data.near_roof,
-        );
-        let main_sizing = if motors {
-            // The service conductors carry at least the 2.30.6.10 minimum, whatever the
-            // motor breaker: PEC 2017 2.30.4.3(B) for the (A)–(D) minimums; heda holds the
-            // (E) one the same way (2.30.7.1(A) Ex. No. 2 would allow the next standard
-            // size up).
-            input(
-                feeder.load.max(service_minimum),
-                main_at,
-                Sizing::MotorFeeder,
-                ambient_temp,
-                false,
-            )
-        } else {
-            // 2.15.1.2(A)(1): the feeder conductors carry its load, the main being the next
-            // rating up where 2.40.1.4(B) allows it.
-            input(
-                feeder.load.max(service_minimum),
-                main_at,
-                Sizing::Main,
-                ambient_temp,
-                true,
-            )
-        };
-        let main_minimum_size = sizing::conductor_size(main_sizing);
-        let main_conductor_size =
-            sizing::overridden(node.overrided_conductor_size).unwrap_or(main_minimum_size);
-        let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
-        LoadRow {
-            load_description: num::text(panel_data.name.as_deref())
-                .unwrap_or("")
-                .to_owned(),
-            voltage,
-            phase,
-            va: totals.va,
-            at: main_at,
-            current: main_current,
-            conductor_size: main_conductor_size,
-            // PEC 2017 Table 2.50.6.13 sizes the EGC on the overcurrent device ahead of it: the main.
-            egc_size: egc(node, main_at, main_conductor_size, main_minimum_size),
-            conduit_size: conduit(
-                node,
-                main_conductor_size,
-                egc(node, main_at, main_conductor_size, main_minimum_size),
-            ),
-            ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(main_at),
-            phase_va: totals.phase_va,
-            pair_va: totals.pair_va,
-            line_current: totals.line_current,
-            balanced_current: totals.balanced_current,
-            unbalance: totals.unbalance,
-            ampacity: main_ampacity,
-            phase_loads: None,
-            overload: None,
-            conductor_warning: sizing::wet_location_error(
-                node.conductor_insulation.as_deref(),
-                panel_data.near_roof,
-            )
-            .or_else(|| {
-                conductor_warning(
-                    main_conductor_size,
-                    main_at,
-                    main_ampacity,
-                    main_sizing,
-                    true,
-                )
-            }),
-            breaker_warning: None,
-            load_warning: None,
-            min_poles,
-            feeder: feeder.share.on(label),
-            feeder_load: Some(feeder.load),
-        }
-    } else {
-        LoadRow {
-            load_description: num::text(
-                node.load_data
-                    .as_ref()
-                    .and_then(|d| d.load_description.as_deref()),
-            )
+    LoadRow {
+        load_description: num::text(load_data.and_then(|d| d.load_description.as_deref()))
             .unwrap_or("")
             .to_owned(),
-            voltage,
-            phase,
-            va,
-            at,
-            current: num::round(current, 2),
+        voltage: circuit.voltage,
+        phase: circuit.phase,
+        va,
+        at,
+        current: num::round(current, 2),
+        conductor_size,
+        egc_size: egc(node, at, conductor_size, minimum_size),
+        conduit_size: conduit(
+            node,
             conductor_size,
-            egc_size: egc(node, at, conductor_size, minimum_size),
-            conduit_size: conduit(
-                node,
+            egc(node, at, conductor_size, minimum_size),
+        ),
+        ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(at),
+        phase_va: None,
+        pair_va: None,
+        line_current: None,
+        balanced_current: None,
+        unbalance: None,
+        ampacity,
+        phase_loads: None,
+        overload: overload(load_data, load_type),
+        // 2.40.1.4(B)(1): no next size up on a circuit of several receptacles.
+        conductor_warning: sizing::wet_location_error(
+            node.conductor_insulation.as_deref(),
+            load_data.and_then(|d| d.near_roof),
+        )
+        .or_else(|| {
+            conductor_warning(
                 conductor_size,
-                egc(node, at, conductor_size, minimum_size),
-            ),
-            ampere_frames: num::positive(node.overrided_ampere_frames).unwrap_or(at),
+                at,
+                ampacity,
+                own_sizing,
+                !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
+            )
+        }),
+        // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
+        // past it the load must be split.
+        breaker_warning: if dwelling_circuit {
+            (at <= 0.0)
+                .then(|| "PEC 2017 2.10.1.11(C) circuits are 20 A: split this load".to_owned())
+        } else {
+            sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
+        }
+        .or_else(|| {
+            motor
+                .then(|| sizing::motor_breaker_error(at, flc, motors, circuit.motor_type))
+                .flatten()
+        }),
+        load_warning: load_warning(graph, node, va, at),
+        min_poles: circuit.min_poles,
+        feeder_load: None,
+        feeder: if motor {
+            motor_share(va, current, motors, at, circuit.label)
+        } else {
+            load_share(graph, node, va, current, continuous)
+        },
+    }
+}
+
+/// A motor's largest overload relay rating, when its nameplate current is given.
+fn overload(load_data: Option<&LoadData>, load_type: Option<&str>) -> Option<f64> {
+    load_data
+        .filter(|_| sizing::is_motor(load_type))
+        .and_then(|d| {
+            Some((
+                d.nameplate_current.filter(|&c| c > 0.0)?,
+                d.nameplate_marked,
+            ))
+        })
+        .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false)))
+}
+
+/// A motor row's feeder share: one of its motors is the largest for 4.30.2.4's 25 %; its
+/// branch device stands in for all of their full-load currents in the 4.30.5.2(A) ceiling.
+fn motor_share(va: f64, current: f64, motors: f64, at: f64, label: &'static str) -> FeederShare {
+    FeederShare {
+        va,
+        current,
+        largest_motor: Some(Motor {
+            va: va / motors,
+            current: current / motors,
+            at,
+            phase: label,
+        }),
+        largest_breaker: Some(Motor {
+            va,
+            current,
+            at,
+            phase: label,
+        }),
+        others: false,
+        phase_va: None,
+        pair_va: None,
+        lighting: Default::default(),
+    }
+}
+
+/// Any other load's feeder share, its demand group's VA kept apart.
+fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: bool) -> FeederShare {
+    let load_data = node.load_data.as_ref();
+    // An unknown load type has no factor; it adds its VA as it is.
+    let factor = sizing::load_factor(node.load_type(), continuous).unwrap_or(1.0);
+    let mut lighting: [Lighting; GROUPS] = Default::default();
+    if let Some(class) = demand_group(graph, node) {
+        let units = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
+        lighting[class] = Lighting {
+            connected: va,
+            units,
+            cooking: if class == COOKING {
+                tables::CookingTally::of(units, va / units)
+            } else {
+                Default::default()
+            },
+            va: va * factor,
+            current: current * factor,
             phase_va: None,
             pair_va: None,
-            line_current: None,
-            balanced_current: None,
-            unbalance: None,
-            ampacity,
-            phase_loads: None,
-            overload: load_data
-                .filter(|_| sizing::is_motor(load_type))
-                .and_then(|d| {
-                    Some((
-                        d.nameplate_current.filter(|&c| c > 0.0)?,
-                        d.nameplate_marked,
-                    ))
-                })
-                .map(|(current, marked)| sizing::overload_rating(current, marked.unwrap_or(false))),
-            // 2.40.1.4(B)(1): no next size up on a circuit of several receptacles.
-            conductor_warning: sizing::wet_location_error(
-                node.conductor_insulation.as_deref(),
-                load_data.and_then(|d| d.near_roof),
-            )
-            .or_else(|| {
-                conductor_warning(
-                    conductor_size,
-                    at,
-                    ampacity,
-                    own_sizing,
-                    !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
-                )
-            }),
-            // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
-            // past it the load must be split.
-            breaker_warning: if dwelling_circuit {
-                (at <= 0.0)
-                    .then(|| "PEC 2017 2.10.1.11(C) circuits are 20 A: split this load".to_owned())
-            } else {
-                sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
-            }
-            .or_else(|| {
-                motor
-                    .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
-                    .flatten()
-            }),
-            load_warning: load_warning(graph, node, va, at),
-            // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
-            // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
-            min_poles,
-            feeder_load: None,
-            feeder: if motor {
-                FeederShare {
-                    va,
-                    current,
-                    largest_motor: Some(Motor {
-                        va: va / motors,
-                        current: flc,
-                        at,
-                        phase: label,
-                    }),
-                    largest_breaker: Some(Motor {
-                        va,
-                        current,
-                        at,
-                        phase: label,
-                    }),
-                    others: false,
-                    phase_va: None,
-                    pair_va: None,
-                    lighting: Default::default(),
-                }
-            } else {
-                // An unknown load type has no factor; it adds its VA as it is.
-                let factor = sizing::load_factor(load_type, continuous).unwrap_or(1.0);
-                let mut lighting: [Lighting; GROUPS] = Default::default();
-                if let Some(class) = demand_group(graph, node) {
-                    let units = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
-                    lighting[class] = Lighting {
-                        connected: va,
-                        units,
-                        cooking: if class == COOKING {
-                            tables::CookingTally::of(units, va / units)
-                        } else {
-                            Default::default()
-                        },
-                        va: va * factor,
-                        current: current * factor,
-                        phase_va: None,
-                        pair_va: None,
-                    };
-                }
-                FeederShare {
-                    va: va * factor,
-                    current: current * factor,
-                    largest_motor: None,
-                    largest_breaker: None,
-                    others: va > 0.0,
-                    phase_va: None,
-                    pair_va: None,
-                    lighting,
-                }
-            },
-        }
-    };
-    row.phase_loads = phase_loads(supply, &row);
-    memo.insert(node.id.clone(), row.clone());
-    row
+        };
+    }
+    FeederShare {
+        va: va * factor,
+        current: current * factor,
+        largest_motor: None,
+        largest_breaker: None,
+        others: va > 0.0,
+        phase_va: None,
+        pair_va: None,
+        lighting,
+    }
 }
 
 /// Where a load is below what PEC 2017 Article 2.20 Part II calculates it at: a general
