@@ -241,15 +241,18 @@ pub fn load_row<'g>(
             sizing::is_motor(load_type)
                 && load_type.is_some_and(|t| sizing::THREE_PHASE_LOAD_TYPES.contains(&t))
         });
-    let input = |current: f64, at: f64, sizing: Sizing<'g>, ambient_temp: f64| ConductorInput {
-        sets: count(node.conductor_sets),
-        qty: count(node.conductor_qty),
-        ambient_temp,
-        sizing,
-        at,
-        current,
-        rating: Rating::of(node.conductor_insulation.as_deref()),
-        design_letter: sizing::has_design_letter(motor_type),
+    let input = |current: f64, at: f64, sizing: Sizing<'g>, ambient_temp: f64, next_up: bool| {
+        ConductorInput {
+            sets: count(node.conductor_sets),
+            qty: count(node.conductor_qty),
+            ambient_temp,
+            sizing,
+            at,
+            current,
+            rating: Rating::of(node.conductor_insulation.as_deref()),
+            design_letter: sizing::has_design_letter(motor_type),
+            next_up,
+        }
     };
     let load_data = node.load_data.as_ref();
     let continuous = load_data.and_then(|d| d.continuous).unwrap_or(true);
@@ -276,9 +279,20 @@ pub fn load_row<'g>(
     });
     let own_sizing = if motor {
         let load = sizing::motor_group_load(flc, motors);
-        input(load, at, Sizing::MotorFeeder, ambient_temp)
+        input(load, at, Sizing::MotorFeeder, ambient_temp, false)
     } else {
-        input(current, at, Sizing::of(load_type), ambient_temp)
+        // 2.40.1.4(B): an individual branch circuit's conductor carries its load (125 % of a
+        // continuous one, 2.10.2.2(A)(1)), the breaker being the next rating up; multioutlet
+        // and 2.10.1.11(C) dwelling circuits carry their rating (Table 2.10.2.7).
+        let factor = sizing::load_factor(load_type, continuous).unwrap_or(f64::NAN);
+        let next_up = !dwelling_circuit && !sizing::is_multioutlet(load_type, outlets);
+        input(
+            current * factor,
+            at,
+            Sizing::of(load_type),
+            ambient_temp,
+            next_up,
+        )
     };
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
@@ -325,9 +339,18 @@ pub fn load_row<'g>(
                 main_at,
                 Sizing::MotorFeeder,
                 ambient_temp,
+                false,
             )
         } else {
-            input(main_current, main_at, Sizing::Main, ambient_temp)
+            // 2.15.1.2(A)(1): the feeder conductors carry its load, the main being the next
+            // rating up where 2.40.1.4(B) allows it.
+            input(
+                feeder.load.max(service_minimum),
+                main_at,
+                Sizing::Main,
+                ambient_temp,
+                true,
+            )
         };
         let main_minimum_size = sizing::conductor_size(main_sizing);
         let main_conductor_size =

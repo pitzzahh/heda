@@ -356,7 +356,7 @@ describe('db', () => {
 					length: 5,
 					conductor_sets: 2,
 					conductor_qty: 2,
-					overrided_at: 250,
+					overrided_at: 300,
 					panel_data: {
 						name: 'LP-F',
 						ambient_temperature: 30,
@@ -367,9 +367,10 @@ describe('db', () => {
 			]
 		});
 		await settled();
-		// 250 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 125 A a set (sets
-		// in parallel are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A,
-		// 60 mm² 136 A (and 155 A at its 75 °C terminations).
+		// 300 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 % (sets in parallel
+		// are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A a set, 240 A,
+		// whose next standard rating up is 250 A (2.40.1.4(B)); 60 mm² 136 A a set, 272 A (and
+		// 155 A at its 75 °C terminations). Not derated, 2 × 140 A = 280 A would take 300 A.
 		expect(getNodeById('f')?.conductor_size).toBe(60);
 	});
 

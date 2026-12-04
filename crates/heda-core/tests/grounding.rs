@@ -176,12 +176,13 @@ fn an_upsized_feeder_grows_its_egc_pec_2017_2_50_6_13_b() {
         )
         .unwrap();
     let rows = session.snapshot().computed.rows;
-    // 60 AT: Table 2.50.6.13 gives 5.5 mm². The 60 A breaker must protect the conductor
-    // (2.40.1.4): at 60 °C terminations (1.10.1.14(C)) 14 mm² carries 55 A, 22 mm² 70 A.
+    // 60 AT: Table 2.50.6.13 gives 5.5 mm². The 60 A breaker protects the conductor
+    // (2.40.1.4): at 60 °C terminations (1.10.1.14(C)) 14 mm² carries 55 A, and (B) allows
+    // 60 A as the next standard rating above it.
     assert_eq!(rows["plain"].egc_size, Egc::Size(5.5));
-    assert_eq!(rows["plain"].conductor_size, 22.0);
-    // Upsized to 80 mm²: 5.5 × 80 / 22 = 20 mm², so the next standard size, 22 mm².
-    assert_eq!(rows["upsized"].egc_size, Egc::Size(22.0));
+    assert_eq!(rows["plain"].conductor_size, 14.0);
+    // Upsized to 80 mm²: 5.5 × 80 / 14 = 31.4 mm², so the next standard size, 38 mm².
+    assert_eq!(rows["upsized"].egc_size, Egc::Size(38.0));
     // The engineer's EGC stands.
     assert_eq!(rows["set"].egc_size, Egc::Size(5.5));
 }

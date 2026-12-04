@@ -4,8 +4,9 @@ use heda_core::model::load_types::*;
 use heda_core::model::motor_types::*;
 use heda_core::sizing::*;
 
-/// A panel ("Main") sizes its conductor from the breaker rating, so `at` is the ampacity
-/// asked for; heda's default conductor is THHN, 90 °C, at 30 °C ambient.
+/// A conductor sized on the breaker rating (no 2.40.1.4(B) next size up, as on a
+/// multioutlet circuit), so `at` is the ampacity asked for; heda's default conductor is
+/// THHN, 90 °C, at 30 °C ambient.
 fn panel(at: f64) -> ConductorInput<'static> {
     ConductorInput {
         sets: 1.0,
@@ -16,6 +17,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         current: 0.0,
         rating: Rating::C90,
         design_letter: false,
+        next_up: false,
     }
 }
 
@@ -942,5 +944,68 @@ mod override_checks {
             .breaker_warning
             .is_some_and(|w| w.contains("4.30.4.2(C)(1)")));
         assert_eq!(row(motor(60)).breaker_warning, None);
+    }
+}
+
+/// PEC 2017 2.40.1.4(B) (PDF p. 106-107, printed 83-84): where a conductor's ampacity is no
+/// standard rating, the next higher standard rating is permitted up to 800 A (not on a
+/// multioutlet circuit supplying receptacles); (C) over 800 A the ampacity must reach the
+/// rating. The conductor then carries the load, not the breaker rating.
+mod next_size_up_pec_2017_2_40_1_4_b {
+    use super::*;
+
+    /// The circuit of App. D's examples: a load of `current` A on a breaker of `at`, the
+    /// conductor allowed the next rating up.
+    fn load(current: f64, at: f64) -> ConductorInput<'static> {
+        ConductorInput {
+            sizing: Sizing::Load(THREE_P_EQUIPMENT),
+            current,
+            next_up: true,
+            ..panel(at)
+        }
+    }
+
+    #[test]
+    fn app_d_d12_takes_14_mm2_on_a_60_a_breaker() {
+        // App. D Ex. D12 (PDF p. 1080, printed 1054): 30 kVA regulator, 50 A full load, 14 mm²
+        // THW on a 60 A breaker: 14 mm² is 55 A at 60 °C, and 60 A is the next rating up.
+        assert_eq!(conductor_size(load(50.0, 60.0)), 14.0);
+        // Sized on the breaker, 60 A needs 22 mm² (70 A).
+        assert_eq!(conductor_size(panel(60.0)), 22.0);
+    }
+
+    #[test]
+    fn app_d_d20_takes_50_mm2_on_a_150_a_breaker() {
+        // App. D Ex. D20 (PDF p. 1086, printed 1060): 127 A feeder, 150 A device, 50 mm² Cu at
+        // 75 °C terminations, 140 A, to which 150 A is the next rating up.
+        assert_eq!(conductor_size(load(127.4, 150.0)), 50.0);
+        assert_eq!(conductor_size(panel(150.0)), 60.0);
+    }
+
+    #[test]
+    fn the_breaker_stays_within_the_next_rating_above_the_ampacity() {
+        // A 110 A breaker on a 50 A load terminates at 75 °C (over 100 A): 30 mm² is 100 A,
+        // a standard rating with no next size up; 38 mm² is 115 A.
+        assert_eq!(conductor_size(load(50.0, 110.0)), 38.0);
+        // (D): 2.0 mm² is protected at 15 A at most, whatever its ampacity.
+        assert_eq!(conductor_size(load(14.0, 20.0)), 3.5);
+    }
+
+    #[test]
+    fn over_800_a_the_ampacity_reaches_the_rating() {
+        // (C): 1000 A on a 700 A load needs 1000 A of conductors: 3 sets of 250 mm² at
+        // 75 °C (3 × 335 = 1005 A, within 3.10.2.6(B)(16)), not the 700 A two sets carry.
+        let three_sets = ConductorInput {
+            sets: 3.0,
+            ..load(700.0, 1000.0)
+        };
+        let sized = conductor_size(three_sets);
+        assert_eq!(
+            allowable_ampacity(sized, three_sets).map(|a| a >= 1000.0),
+            Some(true)
+        );
+        assert!(
+            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), true).is_none()
+        );
     }
 }

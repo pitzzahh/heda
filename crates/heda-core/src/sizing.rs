@@ -205,6 +205,12 @@ fn multioutlet_limit(load_type: Option<&str>, outlets: f64) -> Option<f64> {
     }
 }
 
+/// Whether a branch circuit supplying `outlets` outlets of `load_type` is a multioutlet one
+/// (`multioutlet_limit`).
+pub fn is_multioutlet(load_type: Option<&str>, outlets: f64) -> bool {
+    multioutlet_limit(load_type, outlets).is_some()
+}
+
 /// A branch circuit's breaker: its current times `load_factor`, up to the next standard
 /// rating of PEC 2017 Table 2.40.1.6(A) (15 A at the least), or of 2.10.2.1's multioutlet
 /// ratings when `outlets` make it one, up to its `multioutlet_limit`. A dwelling circuit of
@@ -436,6 +442,11 @@ pub struct ConductorInput<'a> {
     pub rating: Rating,
     /// A motor branch circuit of a design B, C or D motor (`has_design_letter`).
     pub design_letter: bool,
+    /// Whether a circuit sized on its breaker takes PEC 2017 2.40.1.4(B)'s next standard
+    /// rating up: its conductor then carries `current`, the load's required ampacity, and
+    /// the breaker is at most the rating next above that ampacity. Not on a multioutlet
+    /// circuit, whose conductors carry the circuit rating (2.10.2.2(A)(2), Table 2.10.2.7).
+    pub next_up: bool,
 }
 
 /// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
@@ -467,9 +478,20 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
         .map(|(size, _)| *size)
         .filter(|size| parallel_error(input.sets, *size).is_none())
         .find(|size| {
-            termination_ampacity(*size, input.rating, input.at, input.design_letter) >= required
-                && corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment)
-                    >= required
+            let termination =
+                termination_ampacity(*size, input.rating, input.at, input.design_letter);
+            let corrected = corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment);
+            termination >= required
+                && corrected >= required
+                && !(input.next_up
+                    && input.sizing.sizes_on_trip()
+                    && protection_error(
+                        input.at,
+                        *size,
+                        Some(termination.min(corrected) * input.sets),
+                        true,
+                    )
+                    .is_some())
         });
     size.unwrap_or(-1.0)
 }
@@ -488,11 +510,13 @@ pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
 }
 
 /// The ampacity the conductor needs: 125 % of a motor's full-load current (4.30.2.2), a
-/// motor feeder's 4.30.2.4 load, else the breaker rating, which then protects the conductor
-/// at its ampacity (2.40.1.4).
+/// motor feeder's 4.30.2.4 load, a circuit's load where 2.40.1.4(B) lets the breaker be
+/// the next rating up (`next_up`, checked in `conductor_size`), else the breaker rating,
+/// which then protects the conductor at its ampacity (2.40.1.4).
 fn required_ampacity(input: ConductorInput) -> f64 {
     match input.sizing {
         Sizing::MotorFeeder => input.current,
+        sizing if sizing.sizes_on_trip() && input.next_up => input.current,
         sizing if sizing.sizes_on_trip() => input.at,
         _ => 1.25 * input.current,
     }
