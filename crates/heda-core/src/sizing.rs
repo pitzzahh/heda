@@ -108,15 +108,16 @@ pub fn rooftop_ambient(ambient: f64, near_roof: Option<bool>) -> f64 {
 /// Volt-amperes of a load. Common loads are quantity × unit VA; three-phase motors
 /// are 1.732 × line voltage × full-load current (PEC 2017 App. D Ex. D6 6.3, at
 /// 400 V on wye and 230 V on delta); other types (single-phase motors) are
-/// quantity × 230 V × current.
+/// quantity × 230 V × current. Motor VA is to the hundredth (6 720.16 VA, not the float
+/// product 6 720.159999999999).
 pub fn volt_ampere(load_type: Option<&str>, quantity: f64, varies: f64, line_voltage: f64) -> f64 {
     let is = |types: &[&str]| load_type.is_some_and(|t| types.contains(&t));
     if is(&COMMON_LOAD_TYPES) {
         quantity * varies
     } else if is(&[THREE_P_MOTOR_HORSE_POWER, THREE_P_MOTOR_RATED_CURRENT]) {
-        quantity * SQRT_3 * line_voltage * varies
+        num::round(quantity * SQRT_3 * line_voltage * varies, 2)
     } else {
-        quantity * 230.0 * varies
+        num::round(quantity * 230.0 * varies, 2)
     }
 }
 
