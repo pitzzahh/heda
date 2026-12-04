@@ -4,6 +4,7 @@ import { toast } from 'svelte-sonner';
 import { engineFile } from '#lib/core/api.js';
 import { showInFolderAction } from '#lib/helpers/file/reveal.js';
 import { isAndroidApp } from '#lib/helpers/platform.js';
+import { localDate } from './sheet-set.js';
 import { convertToNormalText } from '#lib/utils/format.js';
 import type { Node } from '#lib/types/db.js';
 import type { ExcelExportType } from '#lib/types/misc.js';
@@ -36,7 +37,10 @@ export async function exportToExcel(
 			filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }]
 		});
 		if (!path) return;
-		await writeFile(path, await engineFile('workbook', { kind: type, node_id, title }));
+		await writeFile(
+			path,
+			await engineFile('workbook', { kind: type, node_id, title, date: localDate(new Date()) })
+		);
 		toast.success('Export finished successfully.', {
 			// On Android the path is an opaque content:// document link.
 			description: isAndroidApp() ? 'Saved where you picked in the file picker.' : path,

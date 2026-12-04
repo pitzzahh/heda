@@ -13,7 +13,8 @@ test('exports the workbook, the sheet set and the riser, byte for byte the same 
 		const workbook = await twice(app, 'workbook', {
 			kind: 'LOAD_SCHEDULE',
 			node_id: root_id,
-			title: 'Meridian load schedule'
+			title: 'Meridian load schedule',
+			date: '2026-12-04'
 		});
 		assertEqual(workbook.subarray(0, 2).toString('latin1'), 'PK', 'xlsx is a zip');
 		assert(workbook.includes('xl/workbook.xml'), 'the zip holds xl/workbook.xml');

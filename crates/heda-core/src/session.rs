@@ -448,8 +448,9 @@ impl Session {
         kind: Kind,
         node_id: &str,
         title: String,
+        date: &str,
     ) -> Result<Vec<u8>, String> {
-        workbook::render(&self.workbook_layout(kind, node_id, title)?)
+        workbook::render(&self.workbook_layout(kind, node_id, title)?, date)
     }
 
     /// An Excel export's sheets and cells, before they are written.

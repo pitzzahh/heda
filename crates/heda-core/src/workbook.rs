@@ -16,7 +16,7 @@ use crate::phases::{supply_phase_of, ALL_PHASES};
 use crate::riser::phase_label;
 use crate::schedule;
 use crate::voltage_drop::VoltageDropRow;
-use rust_xlsxwriter::{DocProperties, Format, FormatAlign, FormatBorder, Workbook};
+use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, FormatAlign, FormatBorder, Workbook};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -297,12 +297,14 @@ pub fn layout(
     })
 }
 
-/// The xlsx file.
-pub fn render(layout: &Layout) -> Result<Vec<u8>, String> {
+/// The xlsx file, created on `date` (YYYY-MM-DD) rather than at the clock's second.
+pub fn render(layout: &Layout, date: &str) -> Result<Vec<u8>, String> {
     let error = |e: rust_xlsxwriter::XlsxError| e.to_string();
+    let created = ExcelDateTime::parse_from_str(date).map_err(error)?;
     let mut workbook = Workbook::new();
     workbook.set_properties(
         &DocProperties::new()
+            .set_creation_datetime(&created)
             .set_title(&layout.title)
             .set_author(CREATOR)
             .set_subject(&layout.subject)

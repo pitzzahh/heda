@@ -30,7 +30,8 @@ describe('engineFile workbook', () => {
 		const xlsx = await engineFile('workbook', {
 			kind: 'VOLTAGE_DROP',
 			node_id: 'root',
-			title: 'T'
+			title: 'T',
+			date: '2026-12-04'
 		});
 		// An xlsx is a zip.
 		expect(new TextDecoder().decode(xlsx.slice(0, 2))).toBe('PK');
