@@ -5,7 +5,7 @@ use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::num;
 use crate::sizing::SQRT_3;
-use crate::tables::{effective_z, Conduit};
+use crate::tables::{effective_z_at, Conduit};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -62,8 +62,13 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size);
         let length =
             num::positive(crate::sizing::overridden(node.overrided_length).or(node.length));
-        let z = crate::sizing::overridden(node.overrided_z)
-            .or_else(|| effective_z(conductor_size, Conduit::of(node.conduit_type.as_deref())));
+        let z = crate::sizing::overridden(node.overrided_z).or_else(|| {
+            effective_z_at(
+                conductor_size,
+                Conduit::of(node.conduit_type.as_deref()),
+                node.power_factor,
+            )
+        });
         // Ohms of this run: Table 10.1.1.9 gives Ω per 305 m. D15 carries it unrounded
         // into VD (1.732 × 295 A × 0.0561 Ω × 15.2 / 305 = 1.428 V); 0.0001 Ω is display only.
         // Parallel sets (3.10.2.1(H)) each carry an equal share, so the run is Z / sets,

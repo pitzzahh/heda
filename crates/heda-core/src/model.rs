@@ -80,6 +80,10 @@ pub struct Node {
     pub overrided_length: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub overrided_z: Option<f64>,
+    /// The circuit's power factor for its voltage drop (PEC 2017 Table 10.1.1.9 Note 2);
+    /// absent is the table's 0.85.
+    #[serde(default, deserialize_with = "number")]
+    pub power_factor: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub conductor_sets: Option<f64>,
     #[serde(default, deserialize_with = "number")]

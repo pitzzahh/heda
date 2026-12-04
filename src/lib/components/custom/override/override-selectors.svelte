@@ -9,6 +9,8 @@
 		current_conduit_size: number;
 		current_length?: number;
 		current_z?: number;
+		/** The circuit's power factor for its voltage drop; absent is Table 10.1.1.9's 0.85. */
+		current_power_factor?: number;
 		overridden_fields: {
 			egc_size: boolean;
 			at: boolean;
@@ -17,9 +19,13 @@
 			ampere_frames: boolean;
 			length: boolean;
 			z: boolean;
+			power_factor?: boolean;
 		};
 		is_in_vd_table?: boolean;
 	}
+
+	/** PEC 2017 Table 10.1.1.9: its effective Z column is at 0.85 power factor. */
+	const TABLE_POWER_FACTOR = 0.85;
 
 	const ampere_frames_ratings = ['50', '100', '125', '250', '400', '600', '800', '1000', '1200'];
 
@@ -61,6 +67,7 @@
 		current_egc_size,
 		current_length,
 		current_z,
+		current_power_factor,
 		overridden_fields,
 		current_conduit_size,
 		current_ampere_frames,
@@ -108,12 +115,14 @@
 	const initial_override_inputs = (() => ({
 		ampere_frames: current_ampere_frames.toString(),
 		length: current_length || 0,
-		z: current_z || 0
+		z: current_z || 0,
+		power_factor: current_power_factor ?? TABLE_POWER_FACTOR
 	}))();
 	let ampere_frames = $state(initial_override_inputs.ampere_frames);
 
 	let length = $state(initial_override_inputs.length);
 	let z = $state(initial_override_inputs.z);
+	let power_factor = $state(initial_override_inputs.power_factor);
 	// Same conditions handleOverride writes on, so Override is off exactly when it would do nothing.
 	const has_changes = $derived(
 		isPicked(selected_ampere_rating, current_at) ||
@@ -122,7 +131,8 @@
 			isPicked(selected_conduit_size, current_conduit_size) ||
 			ampere_frames !== current_ampere_frames.toString() ||
 			(!!current_length && length !== current_length) ||
-			(!!current_z && z !== current_z)
+			(!!current_z && z !== current_z) ||
+			power_factor !== initial_override_inputs.power_factor
 	);
 
 	async function handleOverride() {
@@ -153,6 +163,13 @@
 		}
 		if (current_length && length !== current_length) pick('length', 'Length', length);
 		if (current_z && z !== current_z) pick('z', 'Z', z);
+		if (power_factor !== initial_override_inputs.power_factor) {
+			if (!(power_factor > 0 && power_factor <= 1)) {
+				toast.error('A power factor is above 0 and at most 1.');
+				return;
+			}
+			pick('power_factor', 'Power Factor', power_factor);
+		}
 
 		// One edit, so the engine checks the AT and AF together (AF ≥ AT).
 		const error = await overrideFields(node_id, fields);
@@ -290,6 +307,20 @@
 					<RemoveOverrideButton on_remove={() => removeOverride('z')} />
 				{/if}
 			</div>
+		</div>
+
+		<div class="flex flex-col gap-2">
+			<p class="text-sm">Power factor</p>
+			<div class="flex items-center gap-2">
+				<Input type="number" step="0.01" min="0" max="1" bind:value={power_factor} />
+				{#if overridden_fields.power_factor}
+					<RemoveOverrideButton on_remove={() => removeOverride('power_factor')} />
+				{/if}
+			</div>
+			<p class="text-[0.8rem] text-muted-foreground">
+				Other than 0.85, Z is R × PF + XL sin(arccos PF) (PEC 2017 Table 10.1.1.9 Note 2); a Z
+				override wins.
+			</p>
 		</div>
 	{/if}
 </div>

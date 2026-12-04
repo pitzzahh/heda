@@ -223,6 +223,30 @@ pub fn effective_z(size: f64, conduit: Conduit) -> Option<f64> {
     lookup(&EFFECTIVE_Z, size).map(|row| row[conduit as usize])
 }
 
+/// Table 10.1.1.9's resistance and reactance of `size` in `conduit`, ohms to neutral per
+/// 305 m, as `(R, XL)`; None for a size the table does not list.
+pub fn resistance_reactance(size: f64, conduit: Conduit) -> Option<(f64, f64)> {
+    let row = lookup(&CONDUCTOR_RESISTANCE_REACTANCE, size)?;
+    Some(match conduit {
+        Conduit::Steel => (row.r_steel, row.xl_steel),
+        Conduit::Aluminum => (row.r_aluminum, row.xl),
+        Conduit::Pvc => (row.r_pvc, row.xl),
+    })
+}
+
+/// The effective Z of `size` in `conduit` at a circuit power factor `pf`: Table 10.1.1.9
+/// Note 2, "Ze = R × PF + XL sin[arccos(PF)]" from the table's R and XL. The table's own
+/// column is that at 0.85, so `pf` of 0.85 (or none) reads the column.
+pub fn effective_z_at(size: f64, conduit: Conduit, pf: Option<f64>) -> Option<f64> {
+    match pf.filter(|pf| *pf > 0.0 && *pf <= 1.0 && *pf != 0.85) {
+        Some(pf) => {
+            let (r, x) = resistance_reactance(size, conduit)?;
+            Some(r * pf + x * pf.acos().sin())
+        }
+        None => effective_z(size, conduit),
+    }
+}
+
 /// One row of PEC 2017 Ch. 10 Table 10.1.1.9, ohms to neutral per 305 m.
 pub struct ResistanceReactance {
     pub xl: f64,

@@ -32,7 +32,7 @@ import {
 	PHASE_VA_SCHEMA
 } from './shared.js';
 import { LOAD_SCHEDULE_ROW_SCHEMA, NODE_BY_ID_RESULT_SCHEMA } from './schedule.js';
-import { VOLTAGE_DROP_RESULT_SCHEMA } from './voltage-drop.js';
+import { POWER_FACTOR_FIELD, VOLTAGE_DROP_RESULT_SCHEMA } from './voltage-drop.js';
 import { FILE_EXPORT_SCHEMA, FILE_PROTECTION_FIELD, RECENT_PROJECT_SCHEMA } from './file.js';
 import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
 import {
@@ -616,6 +616,14 @@ describe('validators', () => {
 		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
+		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'power_factor').success).toBe(true);
+		// PEC 2017 Table 10.1.1.9 Note 2: a power factor is above 0 and at most 1.
+		for (const pf of [0.8, 0.85, 1]) {
+			expect(v.safeParse(POWER_FACTOR_FIELD, pf).success).toBe(true);
+		}
+		for (const pf of [0, -0.8, 1.2, '0.8']) {
+			expect(v.safeParse(POWER_FACTOR_FIELD, pf).success).toBe(false);
+		}
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'va').success).toBe(false);
 	});
 

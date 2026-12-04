@@ -7,6 +7,7 @@ import {
 	UTILITY_SC_KVA_FIELD
 } from './short-circuit.js';
 import { GENERATOR_KVA_FIELD } from './generator.js';
+import { POWER_FACTOR_FIELD } from './voltage-drop.js';
 import { PHASE_ASSIGNMENT_FIELD } from './shared.js';
 import { SOLAR_PV_SCHEMA } from './solar.js';
 import { TITLE_BLOCK_SCHEMA } from './title-block.js';
@@ -46,6 +47,8 @@ export const NODE_DOC_SCHEMA = v.object({
 	length: v.optional(v.number()),
 	overrided_length: v.optional(v.number()),
 	overrided_z: v.optional(v.number()),
+	/** The circuit's power factor for its voltage drop; absent is Table 10.1.1.9's 0.85. */
+	power_factor: v.optional(POWER_FACTOR_FIELD),
 	is_at_used_as_currents_value: v.optional(v.boolean()),
 	/** The engineer's documented selective coordination of this device (PEC 2017 7.0.6.3). */
 	coordination_reference: v.optional(v.string()),

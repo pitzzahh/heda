@@ -341,6 +341,38 @@ fn d15_by_the_default_method_uses_note_2s_effective_z() {
     );
 }
 
+/// PEC 2017 Table 10.1.1.9 Note 2 (PDF p. 967, printed 942): "Ze = R × PF + XL
+/// sin[arccos(PF)]" from the table's R and XL for a power factor other than 0.85.
+#[test]
+fn a_circuit_power_factor_takes_note_2s_effective_z() {
+    use heda_core::tables::{effective_z_at, Conduit};
+    // 250 mm² copper in steel conduit, R 0.029, XL 0.048: at 0.8 PF 0.0232 + 0.0288 = 0.052.
+    let at_0_8 = effective_z_at(250.0, Conduit::Steel, Some(0.8)).unwrap();
+    close(at_0_8, 0.052, 5e-4);
+    // At 0.85 the formula gives 0.0499, the table's 0.050 within its rounding; heda reads
+    // the column there, and without a power factor.
+    let (r, x) = heda_core::tables::resistance_reactance(250.0, Conduit::Steel).unwrap();
+    close(r * 0.85 + x * 0.85_f64.acos().sin(), 0.050, 5e-4);
+    assert_eq!(
+        effective_z_at(250.0, Conduit::Steel, Some(0.85)),
+        Some(0.05)
+    );
+    assert_eq!(effective_z_at(250.0, Conduit::Steel, None), Some(0.05));
+    // 5.5 mm² in steel, R 1.2, XL 0.063: the column's 1.1 at 0.85; at 1.0 PF just R.
+    close(
+        effective_z_at(5.5, Conduit::Steel, Some(1.0)).unwrap(),
+        1.2,
+        1e-9,
+    );
+    // A stored power factor sets the run's Z in the drop: D15's feeder at 0.8 PF.
+    let steel = json!({ "overrided_z": null, "overrided_conductor_size": 250.0,
+        "conduit_type": "Steel", "power_factor": 0.8 });
+    let mut session = d15(steel, json!({}));
+    let drops = session.voltage_drops();
+    let p = drops.iter().find(|d| d.id == "P").unwrap();
+    close(p.z.unwrap(), 0.052, 5e-4);
+}
+
 #[test]
 fn notes_drops_over_the_3_and_5_percent_the_fpns_recommend() {
     // PEC 2017 2.10.2.2(A) FPN No. 4 (PDF p. 65) and 2.15.1.2(A)(1) FPN No. 2 (PDF p. 74):
