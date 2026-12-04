@@ -495,7 +495,8 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         // D9 (p. 1052): 34 A × 1.25 = 42 A on a 100 A ITD breaker; "Use three 14 mm² THW
         // wires. Ampacity of 14 mm² THW at 40°C ambient is 65 Amperes x 0.88 = 57.2 Amperes."
         // THW is in the 75 °C column. 8.0 mm² fails at its 60 °C terminations (40 A).
-        assert!((corrected_ampacity(14.0, Rating::C75, 40.0, 1.0) - 57.2).abs() < 1e-9);
+        assert!(corrected_ampacity(14.0, Rating::C75, 40.0, 1.0)
+            .is_some_and(|a| (a - 57.2).abs() < 1e-9));
         let motor = ConductorInput {
             sizing: Sizing::Load(THREE_P_MOTOR_RATED_CURRENT),
             current: 34.0,

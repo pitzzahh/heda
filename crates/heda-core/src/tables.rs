@@ -93,28 +93,28 @@ pub const COPPER_AMPACITIES: [(f64, [f64; 3]); 21] = [
 pub const SMALL_CONDUCTOR_PROTECTION: [(f64, f64); 3] = [(2.0, 15.0), (3.5, 20.0), (5.5, 30.0)];
 
 /// A dash in Table 3.10.2.6(B)(2)(a): the conductor may not be used at that ambient.
-const NO_FACTOR: f64 = f64::NAN;
+const NO_FACTOR: Option<f64> = None;
 
 /// PEC 2017 Table 3.10.2.6(B)(2)(a) (PDF p. 193 (printed 170)): ambient temperature
 /// correction factors based on 30 °C, as `(up_to_celsius, [60 °C, 75 °C, 90 °C])`; past
 /// 85 °C no conductor qualifies.
-pub const AMBIENT_CORRECTION_FACTORS: [(f64, [f64; 3]); 16] = [
-    (10.0, [1.29, 1.2, 1.15]),
-    (15.0, [1.22, 1.15, 1.12]),
-    (20.0, [1.15, 1.11, 1.08]),
-    (25.0, [1.08, 1.05, 1.04]),
-    (30.0, [1.0, 1.0, 1.0]),
-    (35.0, [0.91, 0.94, 0.96]),
-    (40.0, [0.82, 0.88, 0.91]),
-    (45.0, [0.71, 0.82, 0.87]),
-    (50.0, [0.58, 0.75, 0.82]),
-    (55.0, [0.41, 0.67, 0.76]),
-    (60.0, [NO_FACTOR, 0.58, 0.71]),
-    (65.0, [NO_FACTOR, 0.47, 0.65]),
-    (70.0, [NO_FACTOR, 0.33, 0.58]),
-    (75.0, [NO_FACTOR, NO_FACTOR, 0.5]),
-    (80.0, [NO_FACTOR, NO_FACTOR, 0.41]),
-    (85.0, [NO_FACTOR, NO_FACTOR, 0.29]),
+pub const AMBIENT_CORRECTION_FACTORS: [(f64, [Option<f64>; 3]); 16] = [
+    (10.0, [Some(1.29), Some(1.2), Some(1.15)]),
+    (15.0, [Some(1.22), Some(1.15), Some(1.12)]),
+    (20.0, [Some(1.15), Some(1.11), Some(1.08)]),
+    (25.0, [Some(1.08), Some(1.05), Some(1.04)]),
+    (30.0, [Some(1.0), Some(1.0), Some(1.0)]),
+    (35.0, [Some(0.91), Some(0.94), Some(0.96)]),
+    (40.0, [Some(0.82), Some(0.88), Some(0.91)]),
+    (45.0, [Some(0.71), Some(0.82), Some(0.87)]),
+    (50.0, [Some(0.58), Some(0.75), Some(0.82)]),
+    (55.0, [Some(0.41), Some(0.67), Some(0.76)]),
+    (60.0, [NO_FACTOR, Some(0.58), Some(0.71)]),
+    (65.0, [NO_FACTOR, Some(0.47), Some(0.65)]),
+    (70.0, [NO_FACTOR, Some(0.33), Some(0.58)]),
+    (75.0, [NO_FACTOR, NO_FACTOR, Some(0.5)]),
+    (80.0, [NO_FACTOR, NO_FACTOR, Some(0.41)]),
+    (85.0, [NO_FACTOR, NO_FACTOR, Some(0.29)]),
 ];
 
 /// PEC 2017 Table 2.50.6.13 (PDF p. 147 (printed 124)): minimum copper equipment grounding

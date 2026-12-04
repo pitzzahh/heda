@@ -511,6 +511,9 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
             let termination =
                 termination_ampacity(*size, input.rating, input.at, input.design_letter);
             let corrected = corrected_ampacity(*size, input.rating, input.ambient_temp, adjustment);
+            let (Some(termination), Some(corrected)) = (termination, corrected) else {
+                return false;
+            };
             termination >= required
                 && corrected >= required
                 && !(input.next_up
@@ -533,10 +536,10 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
 pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
-    let termination = termination_ampacity(size, input.rating, input.at, input.design_letter);
-    let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment);
+    let termination = termination_ampacity(size, input.rating, input.at, input.design_letter)?;
+    let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment)?;
     let total = termination.min(corrected) * input.sets;
-    (termination.is_finite() && corrected.is_finite() && total > 0.0).then(|| num::round(total, 2))
+    (total > 0.0).then(|| num::round(total, 2))
 }
 
 /// The ampacity the conductor needs: 125 % of a motor's full-load current (4.30.2.2), a
@@ -554,33 +557,42 @@ fn required_ampacity(input: ConductorInput) -> f64 {
 
 /// PEC 2017 3.10.2.6(B): the Table 3.10.2.6(B)(16) ampacity at the conductor's own
 /// temperature rating, times the ambient correction of Table 3.10.2.6(B)(2)(a) and the
-/// adjustment of Table 3.10.2.6(B)(3)(a); NaN where the table has no factor.
-pub fn corrected_ampacity(size: f64, rating: Rating, ambient_temp: f64, adjustment: f64) -> f64 {
-    let correction = AMBIENT_CORRECTION_FACTORS
+/// adjustment of Table 3.10.2.6(B)(3)(a); `None` where the table has no factor.
+pub fn corrected_ampacity(
+    size: f64,
+    rating: Rating,
+    ambient_temp: f64,
+    adjustment: f64,
+) -> Option<f64> {
+    let (_, factors) = AMBIENT_CORRECTION_FACTORS
         .iter()
-        .find(|(up_to, _)| ambient_temp <= *up_to)
-        .map_or(f64::NAN, |(_, factors)| factors[rating.column()]);
-    ampacity(size, rating) * correction * adjustment
+        .find(|(up_to, _)| ambient_temp <= *up_to)?;
+    Some(ampacity(size, rating)? * factors[rating.column()]? * adjustment)
 }
 
 /// PEC 2017 1.10.1.14(C)(1): what the terminations allow, uncorrected, which 3.10.2.6(B)
 /// caps the corrected ampacity at. Circuits of 100 A or less take the 60 °C column, (a);
 /// over 100 A the 75 °C one, (b), which admits only conductors rated 75 °C or more, so a
-/// TW conductor fits no size there (NaN). A `design_letter` motor's conductors rated 75 °C
-/// or more take the 75 °C column at 100 A or less too, (a)(4).
-pub fn termination_ampacity(size: f64, rating: Rating, at: f64, design_letter: bool) -> f64 {
+/// TW conductor fits no size there (`None`). A `design_letter` motor's conductors rated
+/// 75 °C or more take the 75 °C column at 100 A or less too, (a)(4).
+pub fn termination_ampacity(
+    size: f64,
+    rating: Rating,
+    at: f64,
+    design_letter: bool,
+) -> Option<f64> {
     if at <= 100.0 && !(design_letter && rating >= Rating::C75) {
         ampacity(size, Rating::C60)
     } else if rating >= Rating::C75 {
         ampacity(size, Rating::C75)
     } else {
-        f64::NAN
+        None
     }
 }
 
-/// Table 3.10.2.6(B)(16) ampacity of a listed size; NaN for any other.
-fn ampacity(size: f64, rating: Rating) -> f64 {
-    lookup(&COPPER_AMPACITIES, size).map_or(f64::NAN, |columns| columns[rating.column()])
+/// Table 3.10.2.6(B)(16) ampacity of a listed size; `None` for any other.
+fn ampacity(size: f64, rating: Rating) -> Option<f64> {
+    lookup(&COPPER_AMPACITIES, size).map(|columns| columns[rating.column()])
 }
 
 /// Current-carrying conductors in the raceway, which holds every set of the circuit (the

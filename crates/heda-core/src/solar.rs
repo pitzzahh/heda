@@ -213,6 +213,9 @@ pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
         .find(|size| {
             let termination = termination_ampacity(*size, Rating::C90, rating, false);
             let corrected = corrected_ampacity(*size, Rating::C90, circuit.ambient, adjustment);
+            let (Some(termination), Some(corrected)) = (termination, corrected) else {
+                return false;
+            };
             num::snap(termination) >= num::snap(least)
                 && num::snap(corrected) >= num::snap(carried)
                 && circuit

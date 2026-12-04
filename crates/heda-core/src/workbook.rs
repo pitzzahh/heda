@@ -853,11 +853,11 @@ fn voltage_drop_sheet(
             dash(drop.z),
             drop.length.map_or(Cell::Empty, Cell::num),
             Cell::num(drop.current),
-            dash(Some(drop.actual_z)),
-            dash(Some(drop.voltage_per_segment)),
-            dash(Some(drop.voltage_at_end_circuit)),
-            dash(Some(drop.voltage_at_receiving_end)),
-            dash(Some(drop.percent_voltage_drop)),
+            dash(drop.actual_z),
+            dash(drop.voltage_per_segment),
+            dash(drop.voltage_at_end_circuit),
+            dash(drop.voltage_at_receiving_end),
+            dash(drop.percent_voltage_drop),
         ]);
         sheet.put_row(2 + i as u32, cells, Style::Body);
     }

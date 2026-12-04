@@ -813,11 +813,11 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
                     overridden(node.overrided_length),
                 ),
                 (num(drop.current), false),
-                (dash(Some(drop.actual_z)), false),
-                (dash(Some(drop.voltage_per_segment)), false),
-                (dash(Some(drop.voltage_at_end_circuit)), false),
-                (dash(Some(drop.voltage_at_receiving_end)), false),
-                (dash(Some(drop.percent_voltage_drop)), false),
+                (dash(drop.actual_z), false),
+                (dash(drop.voltage_per_segment), false),
+                (dash(drop.voltage_at_end_circuit), false),
+                (dash(drop.voltage_at_receiving_end), false),
+                (dash(drop.percent_voltage_drop), false),
             ] {
                 cells.push(cell);
                 marks.push(mark);

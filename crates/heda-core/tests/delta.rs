@@ -232,15 +232,17 @@ fn d15_voltage_drop_on_a_230_v_three_phase_system() {
     let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
     // D15 Eq. (1), printed to three places; heda shows four.
     // (a) 1.732 × 295 × √(0.029² + 0.048²) × 15.2 / 305 = 1.42797 V: "1.428 volt".
-    assert_eq!(row("P").voltage_per_segment, 1.428);
+    assert_eq!(row("P").voltage_per_segment, Some(1.428));
     // "Voltage at panelboard: V = 230 - 1.428 = 228.572 volts".
-    assert_eq!(row("P").voltage_at_receiving_end, 230.0 - 1.428);
+    assert_eq!(row("P").voltage_at_receiving_end, Some(230.0 - 1.428));
     // (b) 1.732 × 20 × √(1.2² + 0.063²) × 30.5 / 305 = 4.162525 V: "4.163 volts".
-    assert_eq!(row("M").voltage_per_segment, 4.1625);
+    assert_eq!(row("M").voltage_per_segment, Some(4.1625));
     // "(1.428 + 4.163) / 230 × 100 = 2.43 %" at the motor terminals.
     assert_eq!(
-        (row("M").percent_voltage_drop * 100.0).round() / 100.0,
-        2.43
+        row("M")
+            .percent_voltage_drop
+            .map(|p| (p * 100.0).round() / 100.0),
+        Some(2.43)
     );
 }
 
@@ -301,8 +303,8 @@ fn parallel_sets_divide_the_d15_feeder_drop() {
     let drops = session.voltage_drops();
     let p = drops.iter().find(|d| d.id == "P").unwrap();
     // Half of D15's 1.428 V: 0.714 V.
-    assert_eq!(p.voltage_per_segment, (expected * 1e4).round() / 1e4);
-    assert_eq!(p.voltage_per_segment, 0.714);
+    assert_eq!(p.voltage_per_segment, Some((expected * 1e4).round() / 1e4));
+    assert_eq!(p.voltage_per_segment, Some(0.714));
 }
 
 #[test]
@@ -317,7 +319,10 @@ fn d15_without_an_override_reads_the_effective_z_column_of_its_conduit() {
         let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
         assert_eq!(row("P").z, Some(feeder_z), "{conduit}");
         let expected = 1.732 * 295.0 * feeder_z * 15.2 / 305.0;
-        assert_eq!(row("P").voltage_per_segment, (expected * 1e4).round() / 1e4);
+        assert_eq!(
+            row("P").voltage_per_segment,
+            Some((expected * 1e4).round() / 1e4)
+        );
         assert_eq!(row("M").z, Some(1.1), "{conduit}");
     }
 }
@@ -332,13 +337,15 @@ fn d15_by_the_default_method_uses_note_2s_effective_z() {
     let drops = session.voltage_drops();
     let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
     // (a) 1.732 × 295 × 0.050 × 15.2 / 305 = 1.27322 V (D15: 1.428 V).
-    assert_eq!(row("P").voltage_per_segment, 1.2732);
+    assert_eq!(row("P").voltage_per_segment, Some(1.2732));
     // (b) 1.732 × 20 × 1.1 × 30.5 / 305 = 3.8104 V (D15: 4.163 V).
-    assert_eq!(row("M").voltage_per_segment, 3.8104);
+    assert_eq!(row("M").voltage_per_segment, Some(3.8104));
     // (1.2732 + 3.8104) / 230 × 100 = 2.21 % at the motor (D15: 2.43 %).
     assert_eq!(
-        (row("M").percent_voltage_drop * 100.0).round() / 100.0,
-        2.21
+        row("M")
+            .percent_voltage_drop
+            .map(|p| (p * 100.0).round() / 100.0),
+        Some(2.21)
     );
 }
 
@@ -415,7 +422,7 @@ fn the_at_as_current_switch_drives_the_drop_it_shows() {
     let m = drops.iter().find(|d| d.id == "M").unwrap();
     assert_eq!(m.current, 50.0);
     let expected = 1.732 * 50.0 * branch_z * 30.5 / 305.0;
-    assert_eq!(m.voltage_per_segment, (expected * 1e4).round() / 1e4);
+    assert_eq!(m.voltage_per_segment, Some((expected * 1e4).round() / 1e4));
 }
 
 #[test]
@@ -670,9 +677,9 @@ fn a_run_without_a_length_leaves_the_totals_below_it_incomplete() {
         let drops = session.voltage_drops();
         let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap().clone();
         let (p, m) = (row("P"), row("M"));
-        assert!(p.voltage_per_segment.is_nan(), "{feeder}");
-        assert_eq!(m.voltage_per_segment, 4.1625);
-        assert!(m.voltage_at_end_circuit.is_nan() && m.percent_voltage_drop.is_nan());
+        assert_eq!(p.voltage_per_segment, None, "{feeder}");
+        assert_eq!(m.voltage_per_segment, Some(4.1625));
+        assert!(m.voltage_at_end_circuit.is_none() && m.percent_voltage_drop.is_none());
         let incomplete = "Total drop unknown: P has no length or listed size";
         assert!(p.notes.iter().any(|n| n == incomplete), "{:?}", p.notes);
         assert!(m.notes.iter().any(|n| n == incomplete), "{:?}", m.notes);

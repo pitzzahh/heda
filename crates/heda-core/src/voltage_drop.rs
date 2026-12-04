@@ -15,11 +15,12 @@ pub struct VoltageDropRow {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub z: Option<f64>,
-    pub actual_z: f64,
-    pub voltage_per_segment: f64,
-    pub voltage_at_end_circuit: f64,
-    pub voltage_at_receiving_end: f64,
-    pub percent_voltage_drop: f64,
+    /// The drops are `None` (JSON null) where a run's length or size is unknown.
+    pub actual_z: Option<f64>,
+    pub voltage_per_segment: Option<f64>,
+    pub voltage_at_end_circuit: Option<f64>,
+    pub voltage_at_receiving_end: Option<f64>,
+    pub percent_voltage_drop: Option<f64>,
     pub from_node_name: String,
     pub to_node_name: String,
     /// The breaker rating when the circuit is set to use it as its current.
@@ -74,15 +75,15 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         // Parallel sets (3.10.2.1(H)) each carry an equal share, so the run is Z / sets,
         // as in the short-circuit study.
         let sets = num::positive(node.conductor_sets).unwrap_or(1.0);
-        let run_z = (length.unwrap_or(f64::NAN) * z.unwrap_or(f64::NAN)) / 305.0 / sets;
-        let actual_z = num::round(run_z, 4);
+        let run_z = length.zip(z).map(|(length, z)| length * z / 305.0 / sets);
+        let actual_z = run_z.map(|run_z| num::round(run_z, 4));
         // The switch puts the breaker rating in the current column; the drop runs on what it shows.
         let current = if node.is_at_used_as_currents_value == Some(true) {
             computed.at
         } else {
             computed.current
         };
-        let voltage_per_segment = num::round(k * current * run_z, 4);
+        let voltage_per_segment = run_z.map(|run_z| num::round(k * current * run_z, 4));
         // A run with no length or listed size has no drop to add: the total below it is
         // unknown, never the known part shown as the whole.
         let unknown = parent_unknown.or_else(|| {
@@ -93,23 +94,18 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             })
         });
         let known_end = num::round(
-            parent_end_fraction * nominal_voltage + num::finite_or_zero(voltage_per_segment),
+            parent_end_fraction * nominal_voltage
+                + voltage_per_segment.map_or(0.0, num::finite_or_zero),
             4,
         );
-        let voltage_at_end_circuit = if unknown.is_some() {
-            f64::NAN
-        } else {
-            known_end
-        };
-        let voltage_at_receiving_end = nominal_voltage - voltage_at_end_circuit;
-        let percent_voltage_drop = num::round(
-            (1.0 - voltage_at_receiving_end / nominal_voltage) * 100.0,
-            4,
-        );
+        let voltage_at_end_circuit = unknown.is_none().then_some(known_end);
+        let voltage_at_receiving_end = voltage_at_end_circuit.map(|end| nominal_voltage - end);
+        let percent_voltage_drop = voltage_at_receiving_end
+            .map(|receiving| num::round((1.0 - receiving / nominal_voltage) * 100.0, 4));
         // What is known is a floor of the total, so past 5 % it is said all the same.
         let mut notes = recommendation_notes(
             node,
-            voltage_per_segment / nominal_voltage * 100.0,
+            voltage_per_segment.map(|v| v / nominal_voltage * 100.0),
             known_end / nominal_voltage * 100.0,
         );
         if let Some(run) = &unknown {
@@ -141,7 +137,7 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
 /// feeders and branch circuits together to the farthest outlet, gives reasonable efficiency.
 fn recommendation_notes(
     node: &crate::model::Node,
-    segment_percent: f64,
+    segment_percent: Option<f64>,
     total_percent: f64,
 ) -> Vec<String> {
     let (run, fpn) = if node.node_type == "panel" {
@@ -150,7 +146,7 @@ fn recommendation_notes(
         ("Branch circuit", "2.10.2.2(A) FPN No. 4")
     };
     let mut notes = Vec::new();
-    if segment_percent > 3.0 {
+    if segment_percent.is_some_and(|p| p > 3.0) {
         notes.push(format!("{run} drop over 3 % ({fpn})"));
     }
     if total_percent > 5.0 {
