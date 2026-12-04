@@ -825,42 +825,19 @@ pub fn single_dwelling_circuit(graph: &Graph) -> Option<&Node> {
 }
 
 /// The least rating of `panel`'s main when it is the service disconnecting means: the
-/// first panel the utility service feeds. PEC 2017 2.30.6.10 sets the minimum (15 A for
-/// a single branch circuit, (A), or 20 A for a dwelling on one, (B); 30 A for no more
-/// than two 2-wire branch circuits, (C); 60 A otherwise, (D) and (E)), and
-/// 2.30.6.11 lets every disconnect on the service count toward it, so this one makes
-/// up what the others lack, as the next standard rating. 0 for any other panel.
+/// first panel the utility service feeds. 2.30.6.11 lets every disconnect on the service
+/// count toward `service_minimum_rating`, so this one makes up what the others lack, as
+/// the next standard rating. 0 for any other panel.
 fn service_minimum(graph: &Graph, panel: &Node, memo: &mut HashMap<String, LoadRow>) -> f64 {
     let Some(supply) = panel.parent_id.as_deref().and_then(|id| graph.get(id)) else {
         return 0.0;
     };
-    let is_service = supply.node_type == "root"
-        && supply.highest_unit_form.as_ref().and_then(|f| f.is_service) != Some(false);
     let is_first_panel = graph
         .children(&supply.id)
         .find(|child| child.panel_data.is_some())
         .is_some_and(|first| first.id == panel.id);
-    if !is_service || !is_first_panel {
+    let Some(minimum) = service_minimum_rating(graph, supply).filter(|_| is_first_panel) else {
         return 0.0;
-    }
-    let branch_circuits: Vec<&Node> = graph
-        .preorder(supply)
-        .into_iter()
-        .filter(|node| node.load_data.is_some() && node.panel_data.is_none())
-        .collect();
-    let form = supply.highest_unit_form.as_ref();
-    let minimum = if branch_circuits.len() <= 1 {
-        if form.and_then(|f| f.small_dwelling) == Some(true) {
-            20.0
-        } else {
-            15.0
-        }
-    } else if branch_circuits.len() == 2
-        && branch_circuits.iter().all(|c| c.conductor_qty == Some(2.0))
-    {
-        30.0
-    } else {
-        60.0
     };
     let others: f64 = graph
         .children(&supply.id)
@@ -875,6 +852,37 @@ fn service_minimum(graph: &Graph, panel: &Node, memo: &mut HashMap<String, LoadR
         .into_iter()
         .find(|rating| *rating >= needed)
         .unwrap_or(0.0)
+}
+
+/// The least combined rating of the service disconnects on `supply`, none when it is not
+/// the utility service. PEC 2017 2.30.6.10: 15 A for a single branch circuit, (A), or 20 A
+/// for a dwelling on one, (B); 30 A for no more than two 2-wire branch circuits, (C); 60 A
+/// otherwise, (D) and (E).
+pub fn service_minimum_rating(graph: &Graph, supply: &Node) -> Option<f64> {
+    let is_service = supply.node_type == "root"
+        && supply.highest_unit_form.as_ref().and_then(|f| f.is_service) != Some(false);
+    if !is_service {
+        return None;
+    }
+    let branch_circuits: Vec<&Node> = graph
+        .preorder(supply)
+        .into_iter()
+        .filter(|node| node.load_data.is_some() && node.panel_data.is_none())
+        .collect();
+    let form = supply.highest_unit_form.as_ref();
+    Some(if branch_circuits.len() <= 1 {
+        if form.and_then(|f| f.small_dwelling) == Some(true) {
+            20.0
+        } else {
+            15.0
+        }
+    } else if branch_circuits.len() == 2
+        && branch_circuits.iter().all(|c| c.conductor_qty == Some(2.0))
+    {
+        30.0
+    } else {
+        60.0
+    })
 }
 
 #[cfg(test)]

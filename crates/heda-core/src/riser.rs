@@ -6,7 +6,7 @@
 //! prints it, so both show the same diagram.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow, Motor};
+use crate::load_schedule::{self, load_row, LoadRow, Motor};
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
@@ -129,6 +129,8 @@ pub struct RiserTree<'a> {
     pub branch_motor: Option<Motor>,
     /// Its Appendix A symbol (`RiserBox::symbol`).
     pub symbol: Option<&'static str>,
+    /// The 2.30.6.10 least combined rating of the disconnects, when this is the service.
+    pub service_minimum: Option<f64>,
 }
 
 /// The tree under `id` from the computed rows.
@@ -180,6 +182,7 @@ pub fn riser_tree<'a>(
         branch_area,
         branch_motor,
         symbol: (node.node_type == "panel").then(|| panel_symbol(on_supply, lighting)),
+        service_minimum: load_schedule::service_minimum_rating(graph, node),
     })
 }
 
@@ -411,6 +414,17 @@ fn source_lines(
     if source.is_service != Some(false) && disconnects > 6 {
         // 2.30.6.2(A): not more than six switches or sets of circuit breakers per service.
         lines.push(format!("Service disconnects: {disconnects}, over 6"));
+    }
+    // 2.30.6.11: the combined rating of the mains and the circuits wired straight on the
+    // service; a first panel is raised to the minimum, circuits alone are not.
+    let combined = tree.panels.iter().map(|p| p.circuit.row.at).sum::<f64>()
+        + tree.branch_ats.iter().sum::<f64>();
+    if let Some(minimum) = tree.service_minimum.filter(|minimum| combined < *minimum) {
+        lines.push(format!(
+            "Service disconnects: {} A, under {} A",
+            num(combined),
+            num(minimum)
+        ));
     }
     if source.small_dwelling == Some(true) {
         lines.extend(single_circuit_line(tree));

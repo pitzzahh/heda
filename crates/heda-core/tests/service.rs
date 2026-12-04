@@ -398,3 +398,41 @@ fn the_single_dwelling_circuit_follows_later_edits() {
     session.put(vec![dwelling]).unwrap();
     assert_eq!(at(&mut session), 15.0);
 }
+
+/// 2.30.6.10 (PDF 102, printed 79): "In no case shall the rating be lower than" (A)-(E);
+/// 2.30.6.11: the combined ratings of all the service disconnects count. Three 15 A
+/// circuits wired straight on the service, with no panel to raise, are 45 A of the 60 A
+/// (E) requires; two 2-wire ones are the 30 A (C) requires.
+#[test]
+fn circuits_straight_on_the_service_meet_its_minimum_2_30_6_10() {
+    let under = |line: &String| line.contains("under");
+    let three = vec![
+        root(None),
+        load("a", "root", 1.0, 2.0),
+        load("b", "root", 2.0, 2.0),
+        load("c", "root", 3.0, 2.0),
+    ];
+    // The box wraps its lines, so read them as one text.
+    assert!(supply_lines(three.clone())
+        .join(" ")
+        .contains("Service disconnects: 45 A, under 60 A"));
+    let two = vec![
+        root(None),
+        load("a", "root", 1.0, 2.0),
+        load("b", "root", 2.0, 2.0),
+    ];
+    assert!(!supply_lines(two).iter().any(under));
+    // A building supplied by a feeder has no service minimum.
+    let mut feeder = three;
+    feeder[0] = root(Some(false));
+    assert!(!supply_lines(feeder).iter().any(under));
+    // A panel on the service is raised to make up the rest, so nothing is short.
+    let panel_on_service = vec![
+        root(None),
+        panel("P", 1.0),
+        load("a", "P", 1.0, 2.0),
+        load("b", "P", 2.0, 2.0),
+        load("c", "P", 3.0, 2.0),
+    ];
+    assert!(!supply_lines(panel_on_service).iter().any(under));
+}
