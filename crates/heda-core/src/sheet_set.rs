@@ -8,19 +8,18 @@
 //! Sans (SIL Open Font License, `fonts/`).
 
 use crate::arc_flash::{self, Equipment};
+use crate::cells::{self, is_three_phase, phase_labels, supply_description};
 use crate::coordination::{Device, Pair, Status};
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
-use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
+use crate::phases::{supply_phase_of, ALL_PHASES};
 use crate::riser::{
-    phase_label, RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH,
-    TRANSFORMER_HEIGHT,
+    RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH, TRANSFORMER_HEIGHT,
 };
 use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
-use crate::sizing::{Conduit, Egc};
 use crate::text::{Metrics, BOLD, REGULAR};
 use crate::voltage_drop::VoltageDropRow;
 use krilla::geom::{PathBuilder, Point, Transform};
@@ -125,38 +124,6 @@ impl Metrics {
 
 fn num(value: f64) -> String {
     num::display(value)
-}
-
-/// A breaker rating; 0 (none fits, split the load) prints "-", as the schedule shows it.
-fn trip(at: f64) -> String {
-    if at > 0.0 {
-        num(at)
-    } else {
-        "-".into()
-    }
-}
-
-/// -1 is the engine's "none in the PEC table": a dash, as the schedule shows it.
-fn size(value: f64) -> String {
-    if value == -1.0 {
-        "-".into()
-    } else {
-        num(value)
-    }
-}
-
-fn egc(egc: Egc) -> String {
-    match egc {
-        Egc::Size(v) => size(v),
-        Egc::Error => "error".into(),
-    }
-}
-
-fn conduit(conduit: Conduit) -> String {
-    match conduit {
-        Conduit::Size(v) => size(v),
-        Conduit::Text(text) => text.into(),
-    }
 }
 
 /// The app's `dashIfNone`: -1, absent or NaN print as "-".
@@ -522,59 +489,6 @@ fn table(w: &mut Writer, caption: &str, headers: &[Header], rows: &[Row]) {
 // ---------------------------------------------------------------------------------------
 // Schedules of loads, PEC 2017 1.3.2.1(E): the columns the app and the Excel export show
 
-/// Phases (3P-Y) or line pairs (delta) a three-phase panel lists VA under.
-fn phase_labels(panel_phase: Option<&str>) -> &'static [&'static str] {
-    match panel_phase {
-        Some(phases::THREE_PHASE_DELTA) => &PAIRS,
-        _ => &PHASES,
-    }
-}
-
-fn is_three_phase(panel_phase: Option<&str>) -> bool {
-    matches!(
-        panel_phase,
-        Some(phases::THREE_PHASE_WYE | phases::THREE_PHASE_DELTA)
-    )
-}
-
-/// VA a circuit puts on one phase or line pair, as the schedule shows it (`rowPhaseVa`).
-fn phase_va(row: &LoadRow, label: &str) -> String {
-    if row.phase == ALL_PHASES {
-        let share = row
-            .phase_va
-            .and_then(|p| match label {
-                "A" => Some(p.A),
-                "B" => Some(p.B),
-                "C" => Some(p.C),
-                _ => None,
-            })
-            .or_else(|| {
-                row.pair_va.and_then(|p| match label {
-                    "AB" => Some(p.AB),
-                    "BC" => Some(p.BC),
-                    "CA" => Some(p.CA),
-                    _ => None,
-                })
-            });
-        return num(num::round(share.unwrap_or(row.va / 3.0), 2));
-    }
-    if row.phase == label {
-        num(row.va)
-    } else {
-        String::new()
-    }
-}
-
-/// The supply line of the schedule header, e.g. "1P + E, 230V, 60Hz".
-fn supply_description(phase: Option<&str>) -> String {
-    let label = phase_label(phase);
-    if phase == Some(phases::THREE_PHASE_WYE) {
-        format!("{label} + N + E, 400Y/230V, 60Hz")
-    } else {
-        format!("{label} + E, 230V, 60Hz")
-    }
-}
-
 fn schedule_headers(panel_phase: Option<&str>) -> Vec<Header> {
     let mut headers = vec![
         header("CKT NO.", &[]),
@@ -652,22 +566,14 @@ fn schedule_row(
         );
         for label in phase_labels(panel_phase) {
             let cell = if total {
-                let value = match *label {
-                    "A" => row.phase_va.map(|p| p.A),
-                    "B" => row.phase_va.map(|p| p.B),
-                    "C" => row.phase_va.map(|p| p.C),
-                    "AB" => row.pair_va.map(|p| p.AB),
-                    "BC" => row.pair_va.map(|p| p.BC),
-                    _ => row.pair_va.map(|p| p.CA),
-                };
-                num(num::round(value.unwrap_or(0.0), 2))
+                num(num::round(cells::share(row, label).unwrap_or(0.0), 2))
             } else {
-                phase_va(row, label)
+                cells::phase_va(row, label).text()
             };
             push(cell, false);
         }
     }
-    push(trip(row.at), overridden(node.overrided_at));
+    push(cells::trip(row.at).text(), overridden(node.overrided_at));
     push(
         num(row.ampere_frames),
         overridden(node.overrided_ampere_frames),
@@ -677,14 +583,17 @@ fn schedule_row(
     push(or_na(node.conductor_sets.map(num)), false);
     push(or_na(node.conductor_qty.map(num)), false);
     push(
-        size(row.conductor_size),
+        cells::size(row.conductor_size).text(),
         overridden(node.overrided_conductor_size),
     );
     push(or_na(node.conductor_insulation.clone()), false);
-    push(egc(row.egc_size), overridden(node.overrided_egc_size));
+    push(
+        cells::egc(row.egc_size).text(),
+        overridden(node.overrided_egc_size),
+    );
     push(or_na(doc_value(docs, &node.id, "egc_insulation")), false);
     push(
-        conduit(row.conduit_size),
+        cells::conduit(row.conduit_size).text(),
         overridden(node.overrided_conduit_size),
     );
     push(or_na(node.conduit_type.clone()), false);
@@ -946,7 +855,7 @@ fn draw_short_circuits(w: &mut Writer, input: &mut SheetSetInputs) {
                 fault.from_node_name.clone(),
                 fault.to_node_name.clone(),
                 node.conductor_sets.map(num).unwrap_or_default(),
-                size(conductor),
+                cells::size(conductor).text(),
                 node.conduit_type.clone().unwrap_or_default(),
                 num(fault.length),
                 impedance(Some(fault.conductor_z_ohm)),
@@ -1588,7 +1497,7 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
                 .unwrap_or_default();
             format!(
                 "{name}, circuit breaker {} AT / {} AF{pole}",
-                trip(row.at),
+                cells::trip(row.at).text(),
                 num(row.ampere_frames)
             )
         })

@@ -5,13 +5,14 @@
 //! a computed row; this only places text. The app draws it on screen and the sheet set
 //! prints it, so both show the same diagram.
 
+use crate::cells;
 use crate::graph::Graph;
 use crate::load_schedule::{self, load_row, LoadRow, Motor};
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
 use crate::phases::{supply_of, Supply};
-use crate::sizing::{self, Conduit, Egc};
+use crate::sizing;
 use crate::solar;
 use crate::text::Metrics;
 use serde::Serialize;
@@ -237,38 +238,6 @@ fn num(value: f64) -> String {
     num::display(value)
 }
 
-/// Like the Excel export: a breaker rating of 0 (none fits) prints as "-".
-fn trip(at: f64) -> String {
-    if at > 0.0 {
-        num(at)
-    } else {
-        "-".into()
-    }
-}
-
-/// Like the Excel export: -1 (none in the table) prints as "-".
-fn size(value: Option<f64>) -> String {
-    match value {
-        None => "-".into(),
-        Some(-1.0) => "-".into(),
-        Some(v) => num(v),
-    }
-}
-
-fn egc_size(egc: Egc) -> String {
-    match egc {
-        Egc::Size(v) => size(Some(v)),
-        Egc::Error => "error".into(),
-    }
-}
-
-fn conduit_size(conduit: Conduit) -> String {
-    match conduit {
-        Conduit::Size(v) => size(Some(v)),
-        Conduit::Text(text) => text.into(),
-    }
-}
-
 /// The app's short phase labels (`DEFAULT_PHASES`), or the stored value itself.
 pub fn phase_label(phase: Option<&str>) -> String {
     match phase {
@@ -321,10 +290,10 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
             String::new()
         },
         or_dash(node.conductor_qty),
-        size(Some(row.conductor_size)),
+        cells::size(row.conductor_size).text(),
         node.conductor_insulation.as_deref().unwrap_or("")
     );
-    let egc = ["+ 1 ×", &egc_size(row.egc_size), "mm²"]
+    let egc = ["+ 1 ×", &cells::egc(row.egc_size).text(), "mm²"]
         .into_iter()
         .chain(circuit.text("egc_insulation"))
         .chain(["EGC"])
@@ -333,14 +302,14 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
         .join(" ");
     let conduit = format!(
         "in {} mm ø {}",
-        conduit_size(row.conduit_size),
+        cells::conduit(row.conduit_size).text(),
         node.conduit_type.as_deref().unwrap_or("")
     );
     vec![
         format!(
             "CKT {}: {} AT / {} AF, {}P",
             or_dash(node.circuit_number),
-            trip(row.at),
+            cells::trip(row.at).text(),
             num(row.ampere_frames),
             circuit.text("pole").unwrap_or("-")
         ),
@@ -377,7 +346,11 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · "),
-        format!("Main: {} AT / {} AF", trip(row.at), num(row.ampere_frames)),
+        format!(
+            "Main: {} AT / {} AF",
+            cells::trip(row.at).text(),
+            num(row.ampere_frames)
+        ),
     ];
     lines.extend(branch_summary(&tree.branch_ats));
     (title, lines)

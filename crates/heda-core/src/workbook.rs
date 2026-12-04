@@ -7,14 +7,14 @@
 //! fields are written as stored (a text "2" stays text).
 
 use crate::bom::{self, Bom, WireUse};
+use crate::cells::{self, is_three_phase, phase_labels, supply_description};
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
-use crate::phases::{supply_phase_of, ALL_PHASES, PAIRS, PHASES};
+use crate::phases::{supply_phase_of, ALL_PHASES};
 use crate::riser::phase_label;
 use crate::schedule;
-use crate::sizing::{Conduit, Egc};
 use crate::voltage_drop::VoltageDropRow;
 use rust_xlsxwriter::{DocProperties, Format, FormatAlign, FormatBorder, Workbook};
 use serde::Deserialize;
@@ -48,6 +48,16 @@ pub enum Cell {
     Number(f64),
     Text(String),
     Bool(bool),
+}
+
+impl From<cells::Shown> for Cell {
+    fn from(shown: cells::Shown) -> Self {
+        match shown {
+            cells::Shown::Empty => Cell::Empty,
+            cells::Shown::Number(value) => Cell::Number(value),
+            cells::Shown::Text(text) => Cell::text(text),
+        }
+    }
 }
 
 impl Cell {
@@ -552,33 +562,6 @@ fn ordinal(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
-fn is_three_phase(phase: Option<&str>) -> bool {
-    matches!(
-        phase,
-        Some(phases::THREE_PHASE_WYE | phases::THREE_PHASE_DELTA)
-    )
-}
-
-/// Phases (3P-Y) or line pairs (delta) a three-phase panel lists VA under.
-fn phase_labels(phase: Option<&str>) -> &'static [&'static str] {
-    if phase == Some(phases::THREE_PHASE_DELTA) {
-        &PAIRS
-    } else {
-        &PHASES
-    }
-}
-
-/// The supply line of the schedule header, e.g. "1P + E, 230V, 60Hz".
-fn supply_description(phase: Option<&str>) -> String {
-    let label = phase_label(phase);
-    if phase == Some(phases::THREE_PHASE_WYE) {
-        format!("{label} + N + E, 400Y/230V, 60Hz")
-    } else {
-        // 1P and 3P-Δ: no neutral.
-        format!("{label} + E, 230V, 60Hz")
-    }
-}
-
 /// A single-phase panel's columns A–Q; a three-phase one also lists each circuit's phase
 /// and its VA per phase of a 400Y/230 V panel, or per line pair of a 230 V delta one,
 /// after the current. PEC 2017 1.3.2.1(E)(3)(e) asks the schedule for "phase loading
@@ -610,64 +593,6 @@ fn schedule_headers(phase: Option<&str>) -> Vec<Header> {
     headers
 }
 
-/// A breaker rating; 0 (none fits, split the load) shows "-", as the schedule shows it.
-fn trip(at: f64) -> Cell {
-    if at > 0.0 {
-        Cell::num(at)
-    } else {
-        Cell::text("-")
-    }
-}
-
-/// -1 is the engine's "none in the PEC table": a dash, as the schedule shows it.
-fn size(value: f64) -> Cell {
-    if value == -1.0 {
-        Cell::text("-")
-    } else {
-        Cell::num(value)
-    }
-}
-
-fn egc(egc: Egc) -> Cell {
-    match egc {
-        Egc::Size(v) => size(v),
-        Egc::Error => Cell::text("error"),
-    }
-}
-
-fn conduit(conduit: Conduit) -> Cell {
-    match conduit {
-        Conduit::Size(v) => size(v),
-        Conduit::Text(text) => Cell::text(text),
-    }
-}
-
-/// One share of `row`'s phase VA or line-pair VA, if the engine split it.
-fn share(row: &LoadRow, label: &str) -> Option<f64> {
-    let value = match label {
-        "A" => row.phase_va.map(|p| p.A),
-        "B" => row.phase_va.map(|p| p.B),
-        "C" => row.phase_va.map(|p| p.C),
-        "AB" => row.pair_va.map(|p| p.AB),
-        "BC" => row.pair_va.map(|p| p.BC),
-        _ => row.pair_va.map(|p| p.CA),
-    };
-    value.filter(|v| v.is_finite())
-}
-
-/// VA a circuit puts on one phase or line pair: a three-phase circuit's share (a third
-/// when unsplit), a single-phase circuit's VA on its own phase, empty on the others.
-fn phase_va(row: &LoadRow, label: &str) -> Cell {
-    let va = num::finite_or_zero(row.va);
-    if row.phase == ALL_PHASES {
-        Cell::Number(num::round(share(row, label).unwrap_or(va / 3.0), 2))
-    } else if row.phase == label {
-        Cell::Number(va)
-    } else {
-        Cell::text("")
-    }
-}
-
 fn load_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) -> Vec<Cell> {
     let doc = |key: &str| Cell::doc(input.doc(&node.id, key));
     let mut cells = vec![
@@ -679,20 +604,24 @@ fn load_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) -
     ];
     if is_three_phase(phase) {
         cells.push(Cell::text(row.phase.as_str()));
-        cells.extend(phase_labels(phase).iter().map(|l| phase_va(row, l)));
+        cells.extend(
+            phase_labels(phase)
+                .iter()
+                .map(|l| cells::phase_va(row, l).into()),
+        );
     }
     cells.extend([
-        trip(row.at),
+        cells::trip(row.at).into(),
         Cell::num(row.ampere_frames),
         doc("pole"),
         doc("kaic"),
         doc("conductor_sets"),
         doc("conductor_qty"),
-        size(row.conductor_size),
+        cells::size(row.conductor_size).into(),
         doc("conductor_insulation"),
-        egc(row.egc_size),
+        cells::egc(row.egc_size).into(),
         doc("egc_insulation"),
-        conduit(row.conduit_size),
+        cells::conduit(row.conduit_size).into(),
         doc("conduit_type"),
     ]);
     cells
@@ -717,21 +646,21 @@ fn total_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) 
         cells.extend(
             phase_labels(phase)
                 .iter()
-                .map(|l| Cell::Number(num::round(share(row, l).unwrap_or(0.0), 2))),
+                .map(|l| Cell::Number(num::round(cells::share(row, l).unwrap_or(0.0), 2))),
         );
     }
     cells.extend([
-        trip(row.at),
+        cells::trip(row.at).into(),
         Cell::num(row.ampere_frames),
         doc("pole"),
         doc("kaic"),
         doc("conductor_sets"),
         doc("conductor_qty"),
-        size(row.conductor_size),
+        cells::size(row.conductor_size).into(),
         doc("conductor_insulation"),
-        egc(row.egc_size),
+        cells::egc(row.egc_size).into(),
         doc("egc_insulation"),
-        conduit(row.conduit_size),
+        cells::conduit(row.conduit_size).into(),
         doc("conduit_type"),
     ]);
     cells
@@ -961,8 +890,8 @@ mod tests {
     #[test]
     fn a_circuit_without_a_breaker_shows_a_dash() {
         // ampere_trip's 0: no rating fits (2.10.1.11(C), 2.10.2.1), as the schedule shows it.
-        assert_eq!(trip(0.0), Cell::text("-"));
-        assert_eq!(trip(20.0), Cell::num(20.0));
+        assert_eq!(Cell::from(cells::trip(0.0)), Cell::text("-"));
+        assert_eq!(Cell::from(cells::trip(20.0)), Cell::num(20.0));
     }
 
     #[test]
