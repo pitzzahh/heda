@@ -13,7 +13,14 @@ import { DRIVER_URL, waitFor } from './webdriver.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BINARY = join(ROOT, 'src-tauri/target/debug/heda');
-const SOURCES = ['src', 'static', 'src-tauri/src', 'crates/heda-core/src', 'package.json'];
+const SOURCES = [
+	'src',
+	'static',
+	'src-tauri/src',
+	'crates/heda-core/src',
+	'package.json',
+	'vite.config.ts'
+];
 const PORT = Number(new URL(DRIVER_URL).port);
 
 if (!isFresh()) {

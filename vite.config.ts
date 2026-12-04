@@ -17,7 +17,11 @@ export default defineConfig(({ command, mode, isPreview }) => ({
 			preprocess: vitePreprocess(),
 			adapter: adapter(),
 			paths: {
-				base: basePath(command === 'serve' && !isPreview, mode)
+				base: basePath(command === 'serve' && !isPreview, mode),
+				// Root-relative assets: Tauri answers a reload on a deep route
+				// (/workspace/load-schedule/<id>) with the root fallback page, where
+				// `./_app/...` would resolve under that route and get HTML back.
+				relative: false
 			}
 		})
 	],
