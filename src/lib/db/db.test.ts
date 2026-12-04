@@ -103,7 +103,7 @@ describe('db', () => {
 			phase: default_phases.ONE_PHASE
 		});
 		const root = getNode(single!.root_node_id)!;
-		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 4 });
+		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 5 });
 		expect(root.highest_unit_form?.wye_circuit_defaults).toBeUndefined();
 		// The engine completes a root with the defaults every inserted node gets.
 		expect(root).toMatchObject({
@@ -372,6 +372,38 @@ describe('db', () => {
 		// whose next standard rating up is 250 A (2.40.1.4(B)); 60 mm² 136 A a set, 272 A (and
 		// 155 A at its 75 °C terminations). Not derated, 2 × 140 A = 280 A would take 300 A.
 		expect(getNodeById('f')?.conductor_size).toBe(60);
+	});
+
+	it("marks an older file's dryer preset for Table 2.20.3.15 (PEC 2017 2.20.3.15)", async () => {
+		resetData();
+		await loadCurrentProject({
+			project: { id: 'p1', settings: {}, root_node_id: 'root' },
+			nodes: [
+				{
+					id: 'root',
+					node_type: 'root',
+					child_ids: ['d'],
+					highest_unit_form: { phase: default_phases.ONE_PHASE, pec_2017_revision: 4 } as never
+				},
+				{
+					id: 'd',
+					node_type: 'load',
+					circuit_number: 1,
+					parent_id: 'root',
+					child_ids: [],
+					load_data: {
+						load_description: '1 - Clothes Dryer (5000 VA)',
+						quantity: 1,
+						varies: '5000',
+						continuous: true,
+						load_type: 'convenience_outlet',
+						config_preference: 'DEFAULT'
+					} as never
+				}
+			]
+		});
+		await settled();
+		expect(getNodeById('d')?.load_data?.appliance).toBe('dryer');
 	});
 
 	it('rates branch breakers by duty and dwelling circuit (PEC 2017 2.10.2.3(A), 2.10.1.11(C))', async () => {
@@ -1050,7 +1082,7 @@ describe('incremental writes and reads', () => {
 			distribution_unit: 'Transformer',
 			phase: default_phases.ONE_PHASE,
 			pec_2017_sizing: true,
-			pec_2017_revision: 4,
+			pec_2017_revision: 5,
 			...source
 		});
 		expect(await updateShortCircuitSource(a.id, source)).toBeUndefined();

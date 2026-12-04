@@ -370,3 +370,27 @@ fn revision_4_names_default_lighting_presets_in_va() {
     assert_eq!(description("default"), "4 - Lighting Outlet (100 VA)");
     assert_eq!(description("custom"), "4 - Lighting Outlet (100W)");
 }
+
+/// Revision 5: the clothes dryer preset is marked a household dryer (PEC 2017 2.20.3.15),
+/// once; a file already at revision 5 keeps what its user saved.
+#[test]
+fn marks_the_dryer_preset_once() {
+    let mut nodes = legacy_nodes();
+    nodes[0]["highest_unit_form"]["pec_2017_revision"] = json!(4);
+    nodes[2]["load_data"]["load_description"] = json!("1 - Clothes Dryer (5000 VA)");
+    nodes[2]["load_data"]["load_type"] = json!("convenience_outlet");
+    let mut other = nodes[2].clone();
+    other["id"] = json!("other");
+    other["load_data"]["load_description"] = json!("1 - Dryer outlet");
+    nodes.push(other);
+    let mut nodes = migrate(nodes);
+    assert_eq!(nodes[2]["load_data"]["appliance"], "dryer");
+    assert!(by_id(&nodes, "other")["load_data"]
+        .get("appliance")
+        .is_none());
+    nodes[2]["load_data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("appliance");
+    assert!(migrate(nodes)[2]["load_data"].get("appliance").is_none());
+}

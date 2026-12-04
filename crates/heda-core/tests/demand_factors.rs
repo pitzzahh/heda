@@ -170,3 +170,154 @@ fn a_three_phase_feeder_takes_the_demand_off_each_phase() {
     }
     assert_eq!(at(nodes, "P"), 15.0);
 }
+
+fn appliance(
+    id: &str,
+    parent: &str,
+    load_type: &str,
+    units: f64,
+    va: f64,
+    kind: Option<&str>,
+) -> Value {
+    json!({
+        "id": id, "node_type": "load", "parent_id": parent, "circuit_number": 1,
+        "conductor_sets": 1, "conductor_qty": 2,
+        "load_data": { "load_type": load_type, "quantity": units, "varies": va,
+            "continuous": false, "appliance": kind }
+    })
+}
+
+/// The feeder load of panel "P" holding `loads`, in VA at 230 V.
+fn feeder_va(loads: Vec<Value>) -> f64 {
+    let mut nodes = vec![root(), panel("P", "root")];
+    nodes.extend(loads);
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    all.rows["P"].feeder_load.unwrap() * 230.0
+}
+
+/// PEC 2017 Table 2.20.3.15 (PDF p. 80, printed 57), every row.
+#[test]
+fn dryer_demand_factors_follow_table_2_20_3_15() {
+    use heda_core::tables::dryer_demand_factor as f;
+    for (dryers, percent) in [
+        (1.0, 100.0),
+        (4.0, 100.0),
+        (5.0, 85.0),
+        (6.0, 75.0),
+        (7.0, 65.0),
+        (8.0, 60.0),
+        (9.0, 55.0),
+        (10.0, 50.0),
+        (11.0, 47.0),
+        (12.0, 46.0),
+        (23.0, 35.0),
+        (24.0, 34.5),
+        (42.0, 25.5),
+        // "43 and over | 75%" as printed (confirmed on a 200 dpi render), an apparent erratum.
+        (43.0, 75.0),
+        (100.0, 75.0),
+    ] {
+        assert!(
+            (f(dryers) * 100.0 - percent).abs() < 1e-9,
+            "{dryers} dryers"
+        );
+    }
+}
+
+/// PEC 2017 Table 2.20.3.5 (PDF p. 79, printed 56): first 10 kVA at 100 %, the rest 50 %.
+#[test]
+fn non_dwelling_receptacles_follow_table_2_20_3_5() {
+    use heda_core::tables::receptacle_demand;
+    assert_eq!(receptacle_demand(8000.0), 8000.0);
+    assert_eq!(receptacle_demand(10_000.0), 10_000.0);
+    // App. D Ex. D20 (PDF p. 1085, printed 1059): 80 × 180 = 14 400 VA → 12 200 VA.
+    assert_eq!(receptacle_demand(14_400.0), 12_200.0);
+}
+
+/// PEC 2017 Table 2.20.3.16 (PDF p. 81, printed 58), Column C and its Notes 1-3.
+#[test]
+fn cooking_appliances_follow_table_2_20_3_16() {
+    use heda_core::tables::{cooking_column_c_kw as c, CookingTally};
+    for (n, kw) in [
+        (1.0, 8.0),
+        (2.0, 11.0),
+        (5.0, 20.0),
+        (10.0, 25.0),
+        (25.0, 40.0),
+        (26.0, 41.0),
+        (40.0, 55.0),
+        (41.0, 55.75),
+        (61.0, 70.75),
+    ] {
+        assert_eq!(c(n), kw, "{n} appliances");
+    }
+    // App. D Ex. D3 (PDF p. 1073, printed 1047): one 8 kW range at 80 % (Column B, Note 3)
+    // = 6400 VA, less than Column C's 8 kW.
+    assert_eq!(CookingTally::of(1.0, 8000.0).demand(), 6400.0);
+    // Column A: one 3 kW appliance at 80 %; with a 6 kW one in Column B, each column on its
+    // own count (Note 3): 2400 + 4800.
+    let mixed = CookingTally::of(1.0, 3000.0) + CookingTally::of(1.0, 6000.0);
+    assert_eq!(mixed.demand(), 7200.0);
+    // Note 1: three 16 kW ranges, 4 kW over 12 kW: Column C 14 kW × 1.20 = 16.8 kW.
+    assert!((CookingTally::of(3.0, 16_000.0).demand() - 16_800.0).abs() < 1e-6);
+    // Note 2: 10 kW (counted 12) and 15.6 kW: average 13.8 kW, 1.8 → 2 kW: 11 kW × 1.10.
+    let unequal = CookingTally::of(1.0, 10_000.0) + CookingTally::of(1.0, 15_600.0);
+    assert!((unequal.demand() - 12_100.0).abs() < 1e-6);
+    // Ten 9 kW ranges (over 8¾ kW): Column C only, 25 kW.
+    assert_eq!(CookingTally::of(10.0, 9000.0).demand(), 25_000.0);
+    // Over 27 kW or 1¾ kW and less: not in the table.
+    assert_eq!(CookingTally::of(1.0, 28_000.0).demand(), 0.0);
+    assert_eq!(CookingTally::of(1.0, 1750.0).demand(), 0.0);
+}
+
+#[test]
+fn the_feeder_takes_the_appliance_demand_factors() {
+    // D3's range: 8000 VA at 6400 VA on the feeder.
+    let range = appliance("R", "P", "lighting_load", 1.0, 8000.0, Some("cooking"));
+    assert!((feeder_va(vec![range]) - 6400.0).abs() < 1e-6);
+    // Five 5000 VA dryers: 25 000 VA at 85 %. A dryer under 5000 VA counts 5000 (2.20.3.15).
+    let dryers = appliance("D", "P", "convenience_outlet", 5.0, 4000.0, Some("dryer"));
+    assert!((feeder_va(vec![dryers]) - 21_250.0).abs() < 1e-6);
+    // Four fastened-in-place appliances at 75 % (2.20.3.14); three stay at 100 %.
+    let four = appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed"));
+    assert!((feeder_va(vec![four]) - 3000.0).abs() < 1e-6);
+    let three = appliance("F", "P", "lighting_load", 3.0, 1000.0, Some("fixed"));
+    assert!((feeder_va(vec![three]) - 3000.0).abs() < 1e-6);
+}
+
+/// PEC 2017 App. D Ex. D20 (PDF p. 1085-1086, printed 1059-1060), store building on 230 V
+/// single phase: receptacles 14 400 VA → 12 200 VA (Table 2.20.3.5), noncontinuous; general
+/// lighting 270 m² × 24 = 6480 VA, show window 6000 VA and sign 1200 VA, continuous:
+/// 12 200 + 1.25 × 13 680 = 29 300 VA, 127.4 A: a 150 A device and, by 2.40.1.4(B), 50 mm²
+/// Cu at 75 °C (140 A).
+#[test]
+fn app_d_d20_store_feeder() {
+    let mut nodes = vec![root(), panel("P", "root")];
+    for n in 0..4 {
+        nodes.push(appliance(
+            &format!("C{n}"),
+            "P",
+            "convenience_outlet",
+            20.0,
+            180.0,
+            None,
+        ));
+    }
+    nodes.push(json!({
+        "id": "GL", "node_type": "load", "parent_id": "P", "circuit_number": 1,
+        "conductor_sets": 1, "conductor_qty": 2,
+        "load_data": { "load_type": "general_lighting", "quantity": 270, "varies": 24,
+            "continuous": true, "occupancy": "stores" }
+    }));
+    for (id, va) in [("SW", 6000.0), ("SIGN", 1200.0)] {
+        let mut load = appliance(id, "P", "lighting_load", 1.0, va, None);
+        load["load_data"]["continuous"] = json!(true);
+        nodes.push(load);
+    }
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 29_300.0).abs() < 1e-6);
+    assert_eq!(all.rows["P"].at, 150.0);
+    assert_eq!(all.rows["P"].conductor_size, 50.0);
+}

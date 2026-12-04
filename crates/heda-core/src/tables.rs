@@ -544,3 +544,164 @@ pub const PV_VOLTAGE_CORRECTION: [(f64, f64); 13] = [
     (-35.0, 1.23),
     (-40.0, 1.25),
 ];
+
+/// PEC 2017 Table 2.20.3.15 (PDF p. 80 (printed 57)): demand factors for household
+/// electric clothes dryers, by the number of dryers.
+pub fn dryer_demand_factor(dryers: f64) -> f64 {
+    let percent = match dryers {
+        n if n <= 4.0 => 100.0,
+        n if n <= 5.0 => 85.0,
+        n if n <= 6.0 => 75.0,
+        n if n <= 7.0 => 65.0,
+        n if n <= 8.0 => 60.0,
+        n if n <= 9.0 => 55.0,
+        n if n <= 10.0 => 50.0,
+        n if n <= 11.0 => 47.0,
+        n if n <= 23.0 => 47.0 - (n - 11.0),
+        n if n <= 42.0 => 35.0 - 0.5 * (n - 23.0),
+        // As printed, though 42 dryers take 25.5 %: the PEC's 75 % is above every row from
+        // 7 on (NEC 220.54 reads 25 %); heda keeps the printed, larger value.
+        _ => 75.0,
+    };
+    percent / 100.0
+}
+
+/// PEC 2017 Table 2.20.3.5 (PDF p. 79 (printed 56)): non-dwelling receptacle loads, the
+/// first 10 kVA or less at 100 %, the remainder over 10 kVA at 50 %.
+pub fn receptacle_demand(va: f64) -> f64 {
+    va.min(10_000.0) + (va - 10_000.0).max(0.0) * 0.5
+}
+
+/// PEC 2017 Table 2.20.3.16 (PDF p. 81 (printed 58)), by the number of appliances:
+/// `(up_to, column_a_percent, column_b_percent, column_c_kw)`. Column A is for ratings
+/// less than 3½ kW, B for 3½ kW through 8¾ kW, C the maximum demand for ratings not over
+/// 12 kW. Past 25, Column C is 15 kW + 1 kW for each range to 40 and 25 kW + ¾ kW for each
+/// range above (`cooking_column_c_kw`).
+const COOKING_DEMAND: [(f64, f64, f64, f64); 30] = [
+    (1.0, 80.0, 80.0, 8.0),
+    (2.0, 75.0, 65.0, 11.0),
+    (3.0, 70.0, 55.0, 14.0),
+    (4.0, 66.0, 50.0, 17.0),
+    (5.0, 62.0, 45.0, 20.0),
+    (6.0, 59.0, 43.0, 21.0),
+    (7.0, 56.0, 40.0, 22.0),
+    (8.0, 53.0, 36.0, 23.0),
+    (9.0, 51.0, 35.0, 24.0),
+    (10.0, 49.0, 34.0, 25.0),
+    (11.0, 47.0, 32.0, 26.0),
+    (12.0, 45.0, 32.0, 27.0),
+    (13.0, 43.0, 32.0, 28.0),
+    (14.0, 41.0, 32.0, 29.0),
+    (15.0, 40.0, 32.0, 30.0),
+    (16.0, 39.0, 28.0, 31.0),
+    (17.0, 38.0, 28.0, 32.0),
+    (18.0, 37.0, 28.0, 33.0),
+    (19.0, 36.0, 28.0, 34.0),
+    (20.0, 35.0, 28.0, 35.0),
+    (21.0, 34.0, 26.0, 36.0),
+    (22.0, 33.0, 26.0, 37.0),
+    (23.0, 32.0, 26.0, 38.0),
+    (24.0, 31.0, 26.0, 39.0),
+    (25.0, 30.0, 26.0, 40.0),
+    (30.0, 30.0, 24.0, f64::NAN),
+    (40.0, 30.0, 22.0, f64::NAN),
+    (50.0, 30.0, 20.0, f64::NAN),
+    (60.0, 30.0, 18.0, f64::NAN),
+    (f64::INFINITY, 30.0, 16.0, f64::NAN),
+];
+
+/// The Table 2.20.3.16 row of `appliances` appliances.
+fn cooking_row(appliances: f64) -> (f64, f64, f64, f64) {
+    COOKING_DEMAND
+        .into_iter()
+        .find(|(up_to, ..)| appliances <= *up_to)
+        .unwrap_or((f64::INFINITY, 30.0, 16.0, f64::NAN))
+}
+
+/// Table 2.20.3.16 Column C, kW, for `appliances` appliances.
+pub fn cooking_column_c_kw(appliances: f64) -> f64 {
+    match cooking_row(appliances).3 {
+        kw if kw.is_finite() => kw,
+        _ if appliances <= 40.0 => 15.0 + appliances,
+        _ => 25.0 + 0.75 * appliances,
+    }
+}
+
+/// The household cooking appliances of a feeder (2.20.3.16), as Table 2.20.3.16 reads
+/// them: how many, their ratings with 12 kW for any under 12 kW (Note 2's average), and
+/// those of Column A (over 1¾ kW, less than 3½ kW) and Column B (3½ kW through 8¾ kW),
+/// count and VA, for Note 3. Only appliances over 1¾ kW up to 27 kW are tallied (the
+/// table's title; Notes 1, 2).
+// shortcut: 2.20.3.16's "twice the maximum number connected between any two phases" for
+// single-phase ranges on a 3-phase 4-wire feeder is not applied (heda counts them all);
+// Note 4 (branch-circuit load) is not applied, a range's branch circuit carries its
+// nameplate; Note 5 (instructional programs) only widens where the table applies.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CookingTally {
+    pub units: f64,
+    pub floored_va: f64,
+    pub a_units: f64,
+    pub a_va: f64,
+    pub b_units: f64,
+    pub b_va: f64,
+}
+
+impl std::ops::Add for CookingTally {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        CookingTally {
+            units: self.units + other.units,
+            floored_va: self.floored_va + other.floored_va,
+            a_units: self.a_units + other.a_units,
+            a_va: self.a_va + other.a_va,
+            b_units: self.b_units + other.b_units,
+            b_va: self.b_va + other.b_va,
+        }
+    }
+}
+
+impl CookingTally {
+    /// `units` appliances of `rating` VA each.
+    pub fn of(units: f64, rating: f64) -> Self {
+        if !(units > 0.0 && rating > 1750.0 && rating <= 27_000.0) {
+            return Self::default();
+        }
+        let va = units * rating;
+        let (a, b) = if rating < 3500.0 {
+            ((units, va), (0.0, 0.0))
+        } else if rating <= 8750.0 {
+            ((0.0, 0.0), (units, va))
+        } else {
+            ((0.0, 0.0), (0.0, 0.0))
+        };
+        CookingTally {
+            units,
+            floored_va: units * rating.max(12_000.0),
+            a_units: a.0,
+            a_va: a.1,
+            b_units: b.0,
+            b_va: b.1,
+        }
+    }
+
+    /// The demand VA: Column C ("to be used in all cases except as otherwise permitted in
+    /// Note 3"), raised 5 % for each kilowatt or major fraction thereof by which the
+    /// average rating (12 kW for any under 12 kW) exceeds 12 kW (Notes 1, 2); or, where
+    /// every appliance is over 1¾ kW through 8¾ kW, Note 3's sum of Column A and Column B
+    /// on their own counts, when that is less.
+    pub fn demand(self) -> f64 {
+        if self.units <= 0.0 {
+            return 0.0;
+        }
+        let excess = crate::num::snap(self.floored_va / self.units / 1000.0 - 12.0).max(0.0);
+        let kilowatts = excess.floor() + if excess.fract() > 0.5 { 1.0 } else { 0.0 };
+        let column_c = cooking_column_c_kw(self.units) * 1000.0 * (1.0 + 0.05 * kilowatts);
+        if self.a_units + self.b_units < self.units {
+            return column_c;
+        }
+        let note_3 = self.a_va * cooking_row(self.a_units).1 / 100.0
+            + self.b_va * cooking_row(self.b_units).2 / 100.0;
+        column_c.min(note_3)
+    }
+}

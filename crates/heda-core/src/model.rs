@@ -41,6 +41,18 @@ pub mod occupancies {
     pub const OFFICES: &str = "offices";
 }
 
+/// The household appliance a load is (`LoadData::appliance`), for the demand factors of
+/// PEC 2017 Article 2.20 Part III; absent is none.
+pub mod appliances {
+    /// A household electric clothes dryer (2.20.3.15, Table 2.20.3.15).
+    pub const DRYER: &str = "dryer";
+    /// A household electric range, wall-mounted oven, counter-mounted cooking unit or other
+    /// household cooking appliance (2.20.3.16, Table 2.20.3.16).
+    pub const COOKING: &str = "cooking";
+    /// An appliance fastened in place in a dwelling (2.20.3.14).
+    pub const FIXED: &str = "fixed";
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -173,6 +185,10 @@ pub struct LoadData {
     /// Whether the circuit runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
     #[serde(default, deserialize_with = "boolean")]
     pub near_roof: Option<bool>,
+    /// The household appliance the load is (`appliances`), whose feeder demand factor
+    /// Article 2.20 Part III sets; absent is none.
+    #[serde(default)]
+    pub appliance: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -28,10 +28,17 @@
 	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
-	 * its Table 2.20.2.3 occupancy. */
+	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
+	 * of Article 2.20 Part III. */
 	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
 		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
 			load_data = { ...load_data, occupancy: undefined };
+		if (
+			(load_data.load_type === default_load_types.GENERAL_LIGHTING ||
+				MOTOR_LOAD_TYPES.includes(load_data.load_type)) &&
+			'appliance' in load_data
+		)
+			load_data = { ...load_data, appliance: undefined };
 		if (THREE_PHASE_MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
 		if (MOTOR_LOAD_TYPES.includes(load_data.load_type))
 			return { ...load_data, motor_type: undefined };
@@ -139,6 +146,7 @@
 			motor_type: node_to_edit.load_data.motor_type,
 			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
+			appliance: node_to_edit.load_data.appliance,
 			length: node_to_edit.length
 		};
 	}
@@ -260,7 +268,7 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types, occupancies } = getCatalog();
+	const { motor_types, occupancies, appliances } = getCatalog();
 </script>
 
 <form
@@ -404,6 +412,37 @@
 						</Select.Root>
 						<p class="text-[0.8rem] text-muted-foreground">
 							Its PEC 2017 Table 2.20.2.3 unit load is the least this load may be (2.20.2.3).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
+		{#if !is_motor && !is_general_lighting}
+			<Field of={form} path={['appliance']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Household appliance</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+							disabled={load_type === 'DEFAULT'}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{appliances.find((option) => option.value === field.input)?.label ?? 'None'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">None</Select.Item>
+								{#each appliances as option (option.value)}
+									<Select.Item value={option.value}>{option.label}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Its feeder demand factor (PEC 2017 2.20.3.14-2.20.3.16); receptacles outside a
+							dwelling take Table 2.20.3.5 on their own.
 						</p>
 					</div>
 				{/snippet}

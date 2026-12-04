@@ -35,7 +35,12 @@ import { LOAD_SCHEDULE_ROW_SCHEMA, NODE_BY_ID_RESULT_SCHEMA } from './schedule.j
 import { VOLTAGE_DROP_RESULT_SCHEMA } from './voltage-drop.js';
 import { FILE_EXPORT_SCHEMA, FILE_PROTECTION_FIELD, RECENT_PROJECT_SCHEMA } from './file.js';
 import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
-import { DEFAULT_LOAD_SCHEMA, DWELLING_CIRCUIT_FIELD, NAMEPLATE_CURRENT_FIELD } from './load.js';
+import {
+	APPLIANCE_FIELD,
+	DEFAULT_LOAD_SCHEMA,
+	DWELLING_CIRCUIT_FIELD,
+	NAMEPLATE_CURRENT_FIELD
+} from './load.js';
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import { COORDINATION_REFERENCE_SCHEMA } from './coordination.js';
 import { ARC_FLASH_INPUT_SCHEMA } from './arc-flash.js';
@@ -603,6 +608,13 @@ describe('validators', () => {
 		expect(
 			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.varies
 		).toBe('5000');
+		// ...and is marked a dryer, for Table 2.20.3.15's demand factors on the feeder.
+		expect(
+			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.appliance
+		).toBe('dryer');
+		expect(v.safeParse(APPLIANCE_FIELD, 'cooking').success).toBe(true);
+		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'va').success).toBe(false);
 	});

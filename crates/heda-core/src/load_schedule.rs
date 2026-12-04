@@ -2,8 +2,8 @@
 //! schedule and, the same values, in the node's own sidebar entry and page header.
 
 use crate::graph::Graph;
-use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING};
-use crate::model::{occupancies, Node};
+use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, HEATING_EQUIPMENT};
+use crate::model::{appliances, occupancies, Node};
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
@@ -61,6 +61,10 @@ pub struct LoadRow {
     pub min_poles: u8,
     #[serde(skip)]
     pub feeder: FeederShare,
+    /// A panel's feeder load, A (2.15.1.2(A)(1) with Article 2.20's demand factors and
+    /// 4.30.2.4's motor load), which its main is sized on; `None` for a load.
+    #[serde(skip)]
+    pub feeder_load: Option<f64>,
 }
 
 /// A circuit's share of its panel's feeder load, PEC 2017 2.15.1.2(A)(1) and 4.30.2.4:
@@ -81,17 +85,30 @@ pub struct FeederShare {
     /// above it carries its imbalance.
     pub phase_va: Option<PhaseVa>,
     pub pair_va: Option<PairVa>,
-    /// The general lighting in it of each `tables::LIGHTING_DEMAND_FACTORS` occupancy, at
-    /// 100 %: each feeder above takes Table 2.20.3.3 on all of it (2.20.3.3).
-    pub lighting: [Lighting; tables::LIGHTING_DEMAND_FACTORS.len()],
+    /// The loads in it of each demand group (`DemandGroup`), at 100 %: each feeder above
+    /// takes the group's demand factors on all of it together (Article 2.20 Part III).
+    pub lighting: [Lighting; GROUPS],
 }
 
-/// General lighting of one Table 2.20.3.3 occupancy in a feeder share: its `connected` VA,
-/// which the table's bands read, and the share it adds (`va`, `current` and a three-phase
+/// The demand groups of a feeder share: the general lighting of each Table 2.20.3.3
+/// occupancy (`tables::LIGHTING_DEMAND_FACTORS`, by index), then household clothes dryers
+/// (Table 2.20.3.15), household cooking appliances (Table 2.20.3.16), fastened-in-place
+/// dwelling appliances (2.20.3.14) and non-dwelling receptacles (Table 2.20.3.5).
+const DRYERS: usize = tables::LIGHTING_DEMAND_FACTORS.len();
+const COOKING: usize = DRYERS + 1;
+const FIXED: usize = DRYERS + 2;
+const RECEPTACLES: usize = DRYERS + 3;
+const GROUPS: usize = DRYERS + 4;
+
+/// The loads of one demand group in a feeder share: its `connected` VA, which the demand
+/// factors read, how many appliances it holds (`units`; for cooking appliances the
+/// `cooking` tally too), and the share it adds (`va`, `current` and a three-phase
 /// panel's split, as in `FeederShare`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lighting {
     pub connected: f64,
+    pub units: f64,
+    pub cooking: tables::CookingTally,
     pub va: f64,
     pub current: f64,
     pub phase_va: Option<PhaseVa>,
@@ -139,10 +156,14 @@ fn voltage_and_phase(node: &Node, supply: Supply) -> (f64, String) {
 /// VA and current of a node's own load (0 for a panel or the root).
 fn own_load(node: &Node, supply: Supply) -> (f64, f64) {
     let load_data = node.load_data.as_ref();
+    let varies = num::stored(load_data.and_then(|d| d.varies.as_ref())).unwrap_or(0.0);
+    // 2.20.3.15: a household dryer is 5000 VA or its nameplate rating, whichever is larger.
+    let dryer = load_data.and_then(|d| d.appliance.as_deref()) == Some(appliances::DRYER)
+        && !sizing::is_motor(node.load_type());
     let va = sizing::volt_ampere(
         node.load_type(),
         load_data.and_then(|d| d.quantity).unwrap_or(0.0),
-        num::stored(load_data.and_then(|d| d.varies.as_ref())).unwrap_or(0.0),
+        if dryer { varies.max(DRYER_VA) } else { varies },
         supply.line_voltage(),
     );
     let va = num::finite_or_zero(va);
@@ -153,6 +174,9 @@ fn own_load(node: &Node, supply: Supply) -> (f64, f64) {
     };
     (va, current)
 }
+
+/// PEC 2017 2.20.3.15: the least load of a household clothes dryer, VA.
+const DRYER_VA: f64 = 5000.0;
 
 /// `conductor_sets` / `conductor_qty` read `as number`: absent is NaN in the arithmetic.
 fn count(value: Option<f64>) -> f64 {
@@ -393,6 +417,7 @@ pub fn load_row<'g>(
             load_warning: None,
             min_poles,
             feeder: feeder.share.on(label),
+            feeder_load: Some(feeder.load),
         }
     } else {
         LoadRow {
@@ -457,6 +482,7 @@ pub fn load_row<'g>(
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
             // in for all of their full-load currents in the 4.30.5.2(A) ceiling.
             min_poles,
+            feeder_load: None,
             feeder: if motor {
                 FeederShare {
                     va,
@@ -481,11 +507,17 @@ pub fn load_row<'g>(
             } else {
                 // An unknown load type has no factor; it adds its VA as it is.
                 let factor = sizing::load_factor(load_type, continuous).unwrap_or(1.0);
-                let mut lighting: [Lighting; tables::LIGHTING_DEMAND_FACTORS.len()] =
-                    Default::default();
-                if let Some(class) = demand_class(node) {
+                let mut lighting: [Lighting; GROUPS] = Default::default();
+                if let Some(class) = demand_group(graph, node) {
+                    let units = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
                     lighting[class] = Lighting {
                         connected: va,
+                        units,
+                        cooking: if class == COOKING {
+                            tables::CookingTally::of(units, va / units)
+                        } else {
+                            Default::default()
+                        },
                         va: va * factor,
                         current: current * factor,
                         phase_va: None,
@@ -539,7 +571,7 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
             if lighting && general_use && va > 0.0 && at <= 20.0 {
                 return Some("PEC 2017 2.20.2.5(J)(1) puts a dwelling's general-use receptacles of 20 A or less in its general lighting load, with no additional load: this load counts them again".into());
             }
-            let dwelling = data.dwelling_circuit.is_some() || lighting || small_dwelling(graph);
+            let dwelling = in_dwelling(graph, node);
             (!dwelling && varies < RECEPTACLE_VA).then(|| {
                 format!("PEC 2017 2.20.2.5(I) calculates a receptacle outlet at no less than {RECEPTACLE_VA} VA for each single or multiple receptacle on one yoke (90 VA a receptacle for four or more): this load is {} VA an outlet", num::display(varies))
             })
@@ -582,6 +614,25 @@ fn small_dwelling(graph: &Graph) -> bool {
         .and_then(|root| root.highest_unit_form.as_ref())
         .and_then(|form| form.small_dwelling)
         == Some(true)
+}
+
+/// Whether a load is in a dwelling unit, as far as heda can tell: it or a load on the same
+/// panel (one unit's, 2.40.2.4(B)) is a 2.10.1.11(C) dwelling circuit, its panel has a
+/// dwelling's or hotel's general lighting (`has_dwelling_lighting`), or the project is a
+/// small dwelling.
+fn in_dwelling(graph: &Graph, node: &Node) -> bool {
+    let marked = |n: &Node| {
+        n.load_data
+            .as_ref()
+            .is_some_and(|d| d.dwelling_circuit.is_some())
+    };
+    marked(node)
+        || node
+            .parent_id
+            .as_deref()
+            .is_some_and(|parent| graph.children(parent).any(marked))
+        || has_dwelling_lighting(graph, node)
+        || small_dwelling(graph)
 }
 
 /// Whether a general lighting load on the same panel is a dwelling unit's or a hotel's,
@@ -677,7 +728,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
         .iter()
         .filter_map(|(node, _)| dwelling_area(node))
         .sum();
-    let lightings: Vec<[Lighting; tables::LIGHTING_DEMAND_FACTORS.len()]> = circuits
+    let lightings: Vec<[Lighting; GROUPS]> = circuits
         .iter()
         .map(|(node, row)| {
             if unit_area > 150.0 && dwelling_area(node).is_some() {
@@ -687,16 +738,14 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             }
         })
         .collect();
-    // Table 2.20.3.3 on all the lighting of each occupancy below the panel: what it leaves
-    // off each circuit's share, in proportion, so the continuous part keeps its 125 %.
-    let demand: Vec<CircuitTotal> = (0..tables::LIGHTING_DEMAND_FACTORS.len())
+    // Each group's demand factors on all of its loads below the panel (Table 2.20.3.3 on
+    // the lighting of each occupancy, and so on): what they leave off each circuit's
+    // share, in proportion, so the continuous part keeps its 125 %.
+    let demand: Vec<CircuitTotal> = (0..GROUPS)
         .flat_map(|class| {
-            let connected: f64 = lightings
-                .iter()
-                .map(|lighting| lighting[class].connected)
-                .sum();
-            let off = if connected > 0.0 {
-                1.0 - lighting_demand(class, connected) / connected
+            let group = group_total(lightings.iter().map(|lighting| &lighting[class]));
+            let off = if group.connected > 0.0 {
+                1.0 - group_demand(class, &group) / group.connected
             } else {
                 0.0
             };
@@ -772,14 +821,11 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             .collect();
         let totals = phases::panel_totals(panel, &parts);
         Lighting {
-            connected: lightings
-                .iter()
-                .map(|lighting| lighting[class].connected)
-                .sum(),
             va: totals.va,
             current: totals.current,
             phase_va: totals.phase_va,
             pair_va: totals.pair_va,
+            ..group_total(lightings.iter().map(|lighting| &lighting[class]))
         }
     });
     Feeder {
@@ -798,17 +844,62 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     }
 }
 
-/// The `tables::LIGHTING_DEMAND_FACTORS` row of a general lighting load's occupancy, none
-/// for "All others" (100 %). A dwelling unit over 150 m² (2.20.3.23) is the feeder's to
-/// tell, by all its rows (`feeder_load`).
-fn demand_class(node: &Node) -> Option<usize> {
-    if node.load_type() != Some(GENERAL_LIGHTING) {
+/// The demand group (`GROUPS`) of a circuit's load, none where it is taken at 100 %:
+/// - general lighting: the `tables::LIGHTING_DEMAND_FACTORS` row of its occupancy, none
+///   for "All others" (a dwelling unit over 150 m², 2.20.3.23, is the feeder's to tell, by
+///   all its rows, `feeder_load`);
+/// - a household clothes dryer (2.20.3.15) or cooking appliance individually rated over
+///   1.75 kW up to 27 kW (Table 2.20.3.16 and its Notes 1, 2);
+/// - a fastened-in-place appliance other than space heating (2.20.3.14; heda marks no motor
+///   as one, so air-conditioning is never in it);
+/// - a receptacle outlet outside a dwelling unit (2.20.3.5), the same test as
+///   `load_warning`'s for 2.20.2.5(I).
+// shortcut: 2.20.3.15's "twice the maximum number connected between any two phases" for
+// single-phase dryers on a 3-phase 4-wire feeder is not applied: heda counts them all.
+fn demand_group(graph: &Graph, node: &Node) -> Option<usize> {
+    let data = node.load_data.as_ref()?;
+    let load_type = node.load_type()?;
+    if load_type == GENERAL_LIGHTING {
+        let occupancy = data.occupancy.as_deref()?;
+        return tables::LIGHTING_DEMAND_FACTORS
+            .iter()
+            .position(|(row, _)| *row == occupancy);
+    }
+    if sizing::is_motor(Some(load_type)) {
         return None;
     }
-    let occupancy = node.load_data.as_ref()?.occupancy.as_deref()?;
-    tables::LIGHTING_DEMAND_FACTORS
-        .iter()
-        .position(|(row, _)| *row == occupancy)
+    match data.appliance.as_deref() {
+        Some(appliances::DRYER) => Some(DRYERS),
+        Some(appliances::COOKING) => {
+            let rating = num::stored(data.varies.as_ref()).unwrap_or(0.0);
+            (rating > 1750.0 && rating <= 27_000.0).then_some(COOKING)
+        }
+        Some(appliances::FIXED) => (load_type != HEATING_EQUIPMENT).then_some(FIXED),
+        _ => (load_type == CONVENIENCE_OUTLET && !in_dwelling(graph, node)).then_some(RECEPTACLES),
+    }
+}
+
+/// One demand group summed over a panel's circuits: its connected VA and appliances.
+fn group_total<'a>(parts: impl Iterator<Item = &'a Lighting>) -> Lighting {
+    parts.fold(Lighting::default(), |total, part| Lighting {
+        connected: total.connected + part.connected,
+        units: total.units + part.units,
+        cooking: total.cooking + part.cooking,
+        ..total
+    })
+}
+
+/// The demand VA of a group's loads (`group_total`), by its rule.
+fn group_demand(class: usize, group: &Lighting) -> f64 {
+    match class {
+        DRYERS => group.connected * tables::dryer_demand_factor(group.units),
+        COOKING => group.cooking.demand().min(group.connected),
+        // 2.20.3.14: 75 % of the nameplate load of four or more.
+        FIXED if group.units >= 4.0 => group.connected * 0.75,
+        FIXED => group.connected,
+        RECEPTACLES => tables::receptacle_demand(group.connected),
+        _ => lighting_demand(class, group.connected),
+    }
 }
 
 /// Table 2.20.3.3 on `va` of general lighting of the row `class`: each band's factor on
@@ -957,6 +1048,7 @@ mod tests {
             load_warning: None,
             min_poles: 1,
             feeder: FeederShare::default(),
+            feeder_load: None,
         }
     }
 

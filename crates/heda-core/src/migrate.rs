@@ -7,7 +7,7 @@
 //! `pec_2017_revision`), so what the user changes afterwards survives reopening.
 
 use crate::defaults::{self, PEC_2017_REVISION};
-use crate::model::{load_types, occupancies, phases, Node};
+use crate::model::{appliances, load_types, occupancies, phases, Node};
 use crate::num;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -199,6 +199,21 @@ fn dwelling_circuit(node: &mut Value) {
     }
 }
 
+/// The clothes dryer preset in `DEFAULT_LOADS`.
+const DRYER_PRESET: &str = "Clothes Dryer (5000 VA)";
+
+/// Revision 5: a load named after the dryer preset is marked a household dryer, which
+/// takes the demand factors of Table 2.20.3.15 (and at least 5000 VA, 2.20.3.15).
+fn dryer(node: &mut Value) {
+    let load = &node["load_data"];
+    if load.is_object()
+        && !num::is_set(&load["appliance"])
+        && preset_name(load) == Some(DRYER_PRESET)
+    {
+        node["load_data"]["appliance"] = json!(appliances::DRYER);
+    }
+}
+
 /// The general lighting presets in `DEFAULT_LOADS` and their Table 2.20.2.3 occupancy.
 const OCCUPANCY_PRESETS: [(&str, &str); 2] = [
     ("Dwelling Unit", occupancies::DWELLING),
@@ -313,6 +328,9 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         }
         if revision < 2 {
             dwelling_circuit(node);
+        }
+        if revision < 5 {
+            dryer(node);
         }
     }
 }
