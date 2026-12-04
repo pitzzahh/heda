@@ -487,7 +487,7 @@ fn transformer_lines(
     let over = |exceeded: bool| if exceeded { ", OVER" } else { "" };
     let mut lines = vec![format!(
         "Load: {} kVA{}",
-        num((load_kva * 100.0).round() / 100.0),
+        num(num::round(load_kva, 2)),
         over(load_kva > kva)
     )];
     let ocpd = sizing::rated_current(kva, phase)
@@ -613,7 +613,7 @@ fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTr
     // 7.2.1.4(B): the load calculated by Article 2.20, its demand factors on the chosen
     // panels together.
     let load_kva = load_schedule::calculated_va(&standby_circuits(tree, &standby)) / 1000.0;
-    let load = num((load_kva * 100.0).round() / 100.0);
+    let load = num(num::round(load_kva, 2));
     let Some(kva) = kva else {
         return vec![format!("Standby load: {load} kVA")];
     };
@@ -626,7 +626,7 @@ fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTr
         let ampacity = sizing::generator_conductor_ampacity(current);
         lines.push(format!(
             "Gen. conductors ≥ {} A",
-            num(((ampacity * 1e7).round() / 1e6).ceil() / 10.0)
+            num(num::round(ampacity * 10.0, 6).ceil() / 10.0)
         ));
     }
     lines

@@ -172,7 +172,7 @@ fn amperes(value: Option<f64>) -> String {
     let Some(value) = value else {
         return "—".into();
     };
-    let digits = format!("{}", (value + 0.5).floor() as i64);
+    let digits = format!("{}", value.round() as i64);
     let (sign, digits) = digits
         .strip_prefix('-')
         .map_or(("", digits.as_str()), |d| ("-", d));
