@@ -401,15 +401,19 @@ pub fn load_row<'g>(
                 own_sizing,
                 !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
             ),
-            // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply.
-            breaker_warning: (!dwelling_circuit)
-                .then(|| sizing::multioutlet_warning(load_type, outlets, current, continuous, at))
-                .flatten()
-                .or_else(|| {
-                    motor
-                        .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
-                        .flatten()
-                }),
+            // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
+            // past it the load must be split.
+            breaker_warning: if dwelling_circuit {
+                (at <= 0.0)
+                    .then(|| "PEC 2017 2.10.1.11(C) circuits are 20 A: split this load".to_owned())
+            } else {
+                sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
+            }
+            .or_else(|| {
+                motor
+                    .then(|| sizing::motor_breaker_error(at, flc, motors, motor_type))
+                    .flatten()
+            }),
             load_warning: load_warning(graph, node, va, at),
             // One of its motors is the largest for 4.30.2.4's 25 %; its branch device stands
             // in for all of their full-load currents in the 4.30.5.2(A) ceiling.

@@ -610,6 +610,15 @@ fn schedule_headers(phase: Option<&str>) -> Vec<Header> {
     headers
 }
 
+/// A breaker rating; 0 (none fits, split the load) shows "-", as the schedule shows it.
+fn trip(at: f64) -> Cell {
+    if at > 0.0 {
+        Cell::num(at)
+    } else {
+        Cell::text("-")
+    }
+}
+
 /// -1 is the engine's "none in the PEC table": a dash, as the schedule shows it.
 fn size(value: f64) -> Cell {
     if value == -1.0 {
@@ -673,7 +682,7 @@ fn load_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) -
         cells.extend(phase_labels(phase).iter().map(|l| phase_va(row, l)));
     }
     cells.extend([
-        Cell::num(row.at),
+        trip(row.at),
         Cell::num(row.ampere_frames),
         doc("pole"),
         doc("kaic"),
@@ -712,7 +721,7 @@ fn total_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) 
         );
     }
     cells.extend([
-        Cell::num(row.at),
+        trip(row.at),
         Cell::num(row.ampere_frames),
         doc("pole"),
         doc("kaic"),
@@ -947,6 +956,13 @@ mod tests {
         ] {
             assert_eq!(ordinal(n), text);
         }
+    }
+
+    #[test]
+    fn a_circuit_without_a_breaker_shows_a_dash() {
+        // ampere_trip's 0: no rating fits (2.10.1.11(C), 2.10.2.1), as the schedule shows it.
+        assert_eq!(trip(0.0), Cell::text("-"));
+        assert_eq!(trip(20.0), Cell::num(20.0));
     }
 
     #[test]

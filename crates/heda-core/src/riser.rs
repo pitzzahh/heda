@@ -231,6 +231,15 @@ fn num(value: f64) -> String {
     num::display(value)
 }
 
+/// Like the Excel export: a breaker rating of 0 (none fits) prints as "-".
+fn trip(at: f64) -> String {
+    if at > 0.0 {
+        num(at)
+    } else {
+        "-".into()
+    }
+}
+
 /// Like the Excel export: -1 (none in the table) prints as "-".
 fn size(value: Option<f64>) -> String {
     match value {
@@ -325,7 +334,7 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
         format!(
             "CKT {}: {} AT / {} AF, {}P",
             or_dash(node.circuit_number),
-            num(row.at),
+            trip(row.at),
             num(row.ampere_frames),
             circuit.text("pole").unwrap_or("-")
         ),
@@ -362,7 +371,7 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · "),
-        format!("Main: {} AT / {} AF", num(row.at), num(row.ampere_frames)),
+        format!("Main: {} AT / {} AF", trip(row.at), num(row.ampere_frames)),
     ];
     lines.extend(branch_summary(&tree.branch_ats));
     (title, lines)

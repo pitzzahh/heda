@@ -227,6 +227,36 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
             ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
+        // Without a breaker nothing protects a conductor, so none is sized (2.40.1.4: 2.0
+        // mm² is a 15 A conductor, (D)), nor its EGC or conduit, and the row says to split.
+        let row = |load_data: serde_json::Value| {
+            let tree = vec![
+                serde_json::json!({ "id": "root", "node_type": "root",
+                    "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+                serde_json::json!({ "id": "L", "node_type": "load", "parent_id": "root",
+                    "circuit_number": 1, "conductor_sets": 1, "conductor_qty": 2,
+                    "load_data": load_data }),
+            ];
+            let mut session = heda_core::session::Session::default();
+            session.open(serde_json::json!({}), tree).unwrap().rows["L"].clone()
+        };
+        let dwelling = row(
+            serde_json::json!({ "load_type": CONVENIENCE_OUTLET, "quantity": 1,
+            "varies": 4000, "continuous": true, "dwelling_circuit": "small_appliance" }),
+        );
+        assert_eq!(dwelling.at, 0.0);
+        assert_eq!(dwelling.conductor_size, -1.0);
+        assert_eq!(dwelling.egc_size, Egc::Size(-1.0));
+        assert_eq!(dwelling.conduit_size, Conduit::Size(-1.0));
+        assert!(dwelling
+            .breaker_warning
+            .is_some_and(|w| w.contains("2.10.1.11(C) circuits are 20 A: split this load")));
+        // A multioutlet circuit past 2.10.2.1's 50 A: 13000 VA ÷ 230 V = 56.5 A.
+        let multioutlet = row(
+            serde_json::json!({ "load_type": LIGHTING_LOAD, "quantity": 2,
+            "varies": 6500, "continuous": false }),
+        );
+        assert_eq!((multioutlet.at, multioutlet.conductor_size), (0.0, -1.0));
     }
 
     #[test]

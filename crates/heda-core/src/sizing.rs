@@ -452,9 +452,14 @@ pub fn parallel_error(sets: f64, size: f64) -> Option<String> {
 /// The smallest conductor (mm²) of PEC 2017 Table 3.10.2.6(B)(16) that meets both checks
 /// of App. D Ex. D21, the terminations and the conditions of use, for the current each set
 /// carries; -1 when none does (more sets are needed, or the insulation cannot take the
-/// ambient). The table starts at 2.0 mm², the smallest conductor PEC 2017 Table 3.10.3.3(A)
+/// ambient) or a circuit sized on its breaker has none. The table starts at 2.0 mm², the smallest conductor PEC 2017 Table 3.10.3.3(A)
 /// allows, which 4.30.2.2(G) also sets for motors; sets in parallel start at 50 mm².
 pub fn conductor_size(input: ConductorInput) -> f64 {
+    // A circuit without a breaker (ampere_trip's 0) has nothing protecting a conductor
+    // (2.40.1.4), so none is sized until the load is split or the breaker set.
+    if input.sizing.sizes_on_trip() && num::positive(Some(input.at)).is_none() {
+        return -1.0;
+    }
     let required = required_ampacity(input) / input.sets;
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
     let size = COPPER_AMPACITIES

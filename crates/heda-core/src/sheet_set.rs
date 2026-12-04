@@ -127,6 +127,15 @@ fn num(value: f64) -> String {
     num::display(value)
 }
 
+/// A breaker rating; 0 (none fits, split the load) prints "-", as the schedule shows it.
+fn trip(at: f64) -> String {
+    if at > 0.0 {
+        num(at)
+    } else {
+        "-".into()
+    }
+}
+
 /// -1 is the engine's "none in the PEC table": a dash, as the schedule shows it.
 fn size(value: f64) -> String {
     if value == -1.0 {
@@ -658,7 +667,7 @@ fn schedule_row(
             push(cell, false);
         }
     }
-    push(num(row.at), overridden(node.overrided_at));
+    push(trip(row.at), overridden(node.overrided_at));
     push(
         num(row.ampere_frames),
         overridden(node.overrided_ampere_frames),
@@ -1579,7 +1588,7 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
                 .unwrap_or_default();
             format!(
                 "{name}, circuit breaker {} AT / {} AF{pole}",
-                num(row.at),
+                trip(row.at),
                 num(row.ampere_frames)
             )
         })
