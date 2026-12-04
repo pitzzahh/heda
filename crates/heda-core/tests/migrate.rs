@@ -248,6 +248,20 @@ fn marks_dwelling_circuits_only_once() {
         .is_none());
 }
 
+/// The revision-2 dwelling-circuit step runs on files below revision 2 only: a file
+/// already at revision 3 whose user cleared a preset's marker keeps it cleared, and its VA.
+#[test]
+fn a_revision_3_file_keeps_its_dwelling_circuits_as_saved() {
+    let mut nodes = legacy_nodes();
+    nodes[0]["highest_unit_form"]["pec_2017_revision"] = json!(3);
+    nodes[2]["load_data"]["load_description"] = json!("1 - Laundry Circuit Load");
+    nodes[2]["load_data"]["config_preference"] = json!("DEFAULT");
+    nodes[2]["load_data"]["varies"] = json!("2000");
+    let nodes = migrate(nodes);
+    assert!(nodes[2]["load_data"].get("dwelling_circuit").is_none());
+    assert_eq!(nodes[2]["load_data"]["varies"], "2000");
+}
+
 /// Old Appendix C metric designators become the PEC 2017 Table 10.1.1.4 trade sizes.
 #[test]
 fn maps_old_conduit_overrides_to_trade_sizes() {

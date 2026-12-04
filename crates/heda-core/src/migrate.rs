@@ -311,6 +311,8 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
                 node["overrided_conduit_size"] = json!(trade);
             }
         }
-        dwelling_circuit(node);
+        if revision < 2 {
+            dwelling_circuit(node);
+        }
     }
 }
