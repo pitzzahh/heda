@@ -196,14 +196,14 @@ pub struct PvConductor {
 
 /// The smallest copper conductor of Table 3.10.2.6(B)(16), 90 °C column (THHN, THWN-2,
 /// heda's default insulation), that meets 6.90.2.2(B): (1) 125 % of the maximum current
-/// before correction, at the termination ampacity of 1.10.1.14(C) (60 °C up to 100 A, else
+/// before correction, at the termination ampacity of 1.10.1.15(C) (60 °C up to 100 A, else
 /// 75 °C); (2) the maximum current after the ambient correction of Table 3.10.2.6(B)(2)(a)
 /// and the adjustment of Table 3.10.2.6(B)(3)(a), and with no device, the most current
 /// that can reach it (6.90.2.3(A)). With a device, that device protects the conductor at
 /// its allowable ampacity, the lower of the two (2.40.1.4). None when no size does.
 pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
     let least = least_rating(circuit.max_current);
-    // 1.10.1.14(C)(1): the circuit's rating picks the termination column.
+    // 1.10.1.15(C)(1): the circuit's rating picks the termination column.
     let rating = circuit.ocpd.unwrap_or(least);
     let adjustment = adjustment_factor(circuit.conductors);
     let carried = circuit.max_current.max(circuit.available);

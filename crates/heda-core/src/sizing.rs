@@ -330,7 +330,7 @@ pub fn inverse_time_factor(motor_type: Option<&str>) -> f64 {
 }
 
 /// Whether a motor of `motor_type` is marked design B, C or D, whose conductors rated 75 °C
-/// or more may terminate at their 75 °C ampacity (PEC 2017 1.10.1.14(C)(1)(a)(4)).
+/// or more may terminate at their 75 °C ampacity (PEC 2017 1.10.1.15(C)(1)(a)(4)).
 pub fn has_design_letter(motor_type: Option<&str>) -> bool {
     matches!(
         motor_type,
@@ -530,7 +530,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 }
 
 /// The allowable ampacity of `size` as installed, every set together: the lower of the
-/// termination limit (1.10.1.14(C)) and the corrected ampacity (3.10.2.6(B)), the two
+/// termination limit (1.10.1.15(C)) and the corrected ampacity (3.10.2.6(B)), the two
 /// checks `conductor_size` sizes on, to 0.01 A. PEC 2017 1.3.2.1(G)(3)(d) has the one-line
 /// diagram show it over the design load current. `None` where either check has no value
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
@@ -570,11 +570,15 @@ pub fn corrected_ampacity(
     Some(ampacity(size, rating)? * factors[rating.column()]? * adjustment)
 }
 
-/// PEC 2017 1.10.1.14(C)(1): what the terminations allow, uncorrected, which 3.10.2.6(B)
+/// PEC 2017 1.10.1.15(C)(1): what the terminations allow, uncorrected, which 3.10.2.6(B)
 /// caps the corrected ampacity at. Circuits of 100 A or less take the 60 °C column, (a);
 /// over 100 A the 75 °C one, (b), which admits only conductors rated 75 °C or more, so a
 /// TW conductor fits no size there (`None`). A `design_letter` motor's conductors rated
 /// 75 °C or more take the 75 °C column at 100 A or less too, (a)(4).
+///
+/// 1.10.1.15(C) is the printed heading ("Electrical Connections", PDF pp. 44-45, printed
+/// 21-22); the PEC's own cross-references (1.10.1.15(C)(1), 3.10.2.6(A) FPNs, the index)
+/// still call it 1.10.1.14(C), the NEC-derived number.
 pub fn termination_ampacity(
     size: f64,
     rating: Rating,
@@ -605,8 +609,8 @@ fn current_carrying(sets: f64, qty: f64) -> f64 {
     sets * if qty == 4.0 { 3.0 } else { qty }
 }
 
-/// PEC 2017 Table 3.10.2.6(B)(3)(a) (p. 172): adjustment factors for more than three
-/// current-carrying conductors in a raceway.
+/// PEC 2017 Table 3.10.2.6(B)(3)(a) (PDF p. 195 (printed 172)): adjustment factors for
+/// more than three current-carrying conductors in a raceway.
 pub fn adjustment_factor(conductors: f64) -> f64 {
     if conductors <= 3.0 {
         1.0

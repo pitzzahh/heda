@@ -135,7 +135,7 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 
 /// The PEC 2017 sizing revision a file was migrated to. 1: the sizing tables (breaker
 /// ratings, Ch. 10 conduit fill, heating at 125 %), once marked only by `pec_2017_sizing`.
-/// 2: conductors by 3.10.2.6(B) and 1.10.1.14(C), continuous loads, dwelling circuits
+/// 2: conductors by 3.10.2.6(B) and 1.10.1.15(C), continuous loads, dwelling circuits
 /// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15). 4: general
 /// lighting occupancies (Table 2.20.2.3), lighting presets in VA (2.20.2.5(D)).
 fn revision_of(root: &Value) -> u32 {

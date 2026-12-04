@@ -22,7 +22,7 @@ pub mod load_types {
 
 /// A three-phase motor's type (`LoadData::motor_type`), where it sizes differently from a
 /// squirrel-cage motor without a design letter (`SQUIRREL_CAGE`, also what an absent type
-/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.14(C)(1)(a)(4).
+/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.15(C)(1)(a)(4).
 pub mod motor_types {
     pub const SQUIRREL_CAGE: &str = "squirrel_cage";
     pub const DESIGN_B: &str = "design_b";
@@ -161,7 +161,7 @@ pub struct LoadData {
     pub varies: Option<Value>,
     #[serde(default)]
     pub load_type: Option<String>,
-    /// PEC 2017 2.10.2.3(A): whether the load runs 3 hours or more (Article 1.0,
+    /// PEC 2017 2.10.2.3(A): whether the load runs 3 hours or more (Article 1.1,
     /// "Continuous Load"). Absent reads as continuous.
     #[serde(default, deserialize_with = "boolean")]
     pub continuous: Option<bool>,

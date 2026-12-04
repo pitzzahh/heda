@@ -1,4 +1,4 @@
-//! Selective coordination, PEC 2017 only. The PEC defines it (Article 1.0, "Coordination,
+//! Selective coordination, PEC 2017 only. The PEC defines it (Article 1.1, "Coordination,
 //! Selective": the fault localized to the circuit affected, by the devices' ratings or
 //! settings, "for the full range of available overcurrents, from overload to the maximum
 //! available fault current") and requires it of every overcurrent device of these

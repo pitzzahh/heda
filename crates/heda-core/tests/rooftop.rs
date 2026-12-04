@@ -30,7 +30,7 @@ fn rows(near_roof: bool) -> (f64, f64) {
 #[test]
 fn a_rooftop_raceway_adds_33_c_to_branch_circuits_and_feeders() {
     // 4600 VA / 230 V = 20 A on a 20 A breaker, both circuits. At 30 °C: 3.5 mm² (20 A
-    // at 60 °C, 1.10.1.14(C)(1)). At 30 + 33 = 63 °C, Table 3.10.2.6(B)(2)(a) row 61-65
+    // at 60 °C, 1.10.1.15(C)(1)). At 30 + 33 = 63 °C, Table 3.10.2.6(B)(2)(a) row 61-65
     // gives THHN's 90 °C column 0.65: 3.5 mm² is 30 × 0.65 = 19.5 A, under 20 A; 5.5 mm²
     // is 40 × 0.65 = 26 A.
     assert_eq!(rows(false), (3.5, 3.5));

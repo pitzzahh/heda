@@ -332,14 +332,16 @@ pub const ARC_FLASH_PPE_CATEGORIES: [(u8, f64, Option<f64>, &str); 6] = [
 /// interrupting rating, so a breaker with none entered is taken as 5 kA.
 pub const UNMARKED_BREAKER_INTERRUPTING_RATING_KA: f64 = 5.0;
 
-/// PEC 2017 App. D Ex. D14 step 8: average induction motor impedance (per IEEE Std 141),
-/// on the motor's own kVA.
+/// Average induction motor impedance, 0.25 pu on the motor's own kVA: an IEEE Std 141 value,
+/// not a PEC clause, which PEC 2017 App. D Ex. D14 step 8 adopts (its footnote, PDF p. 1080,
+/// printed 1054).
 pub const MOTOR_IMPEDANCE_PU: f64 = 0.25;
 
 /// PEC 2017 Ch. 10 Table 10.1.1.4, Article 3.52 Rigid PVC Conduit, Schedule 80 (PDF p. 959
-/// (printed 934)): raceway
-/// size (mm) and the area (mm²) Table 10.1.1.1 allows for 1 conductor (53 %), 2 (31 %)
-/// and over 2 (40 %), as `(size, one, two, over_two)`.
+/// (printed 934)): raceway size (mm) and the area (mm²) Table 10.1.1.1 allows for 1
+/// conductor (53 %), 2 (31 %) and over 2 (40 %), as `(size, one, two, over_two)`. The
+/// table's "2 Wires" column header misprints 53 %; its areas, and Table 10.1.1.1, are 31 %,
+/// which heda uses.
 pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
     (15.0, 75.0, 44.0, 56.0),
     (20.0, 139.0, 82.0, 105.0),
@@ -355,8 +357,8 @@ pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
     (150.0, 8752.0, 5119.0, 6605.0),
 ];
 
-/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF p. 963 (printed 938)): approximate area (mm²) of
-/// THHN/THWN/THWN-2 conductors.
+/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF pp. 962-963 (printed 937-938)): approximate area
+/// (mm²) of THHN/THWN/THWN-2 conductors.
 // shortcut: the table lists no THHN 175 or 400 mm², so those take the next larger listed
 // size (200, 500); replace with the manufacturer's dimensions if heda ever records them (Note 10).
 pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -384,7 +386,7 @@ pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
 ];
 
 /// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF pp. 961-962 (printed 936-937)): approximate area
-/// (mm²) of TW/TRW/THW/THHW conductors.
+/// (mm²) of TW/THW/THHW conductors.
 // shortcut: the table lists no 175 or 375 mm², so those take the next larger listed
 // size (200, 400).
 pub const TW_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -431,7 +433,8 @@ pub const ONE_PHASE_MOTOR_FLC_230V: [(&str, f64); 12] = [
 
 /// PEC 2017 Table 4.30.14.4 (PDF p. 395 (printed 372)): full-load current of three-phase
 /// induction (squirrel cage and wound rotor) motors, 230 V column (A), for 220–240 V
-/// systems: a 230 V delta supply. 250–500 HP are marked "Based on UL 508".
+/// systems; the PEC heads the column "230 Volts", and heda uses it for 230 V delta supplies.
+/// 250–500 HP are marked "Based on UL 508".
 pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("1/2", 2.2),
     ("3/4", 3.2),
@@ -462,7 +465,9 @@ pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("500", 1180.0),
 ];
 
-/// PEC 2017 Table 4.30.14.4, 400 V column (A): the line voltage of a 400Y/230 V system.
+/// PEC 2017 Table 4.30.14.4, the column headed "400 Volts" (A). The table names no system;
+/// heda uses it for 400Y/230 V wye supplies, a nominal voltage of 2.20.1.5(A) (heda's
+/// inference).
 /// The table prints no 400 V value for 450 HP, so it has no row here.
 pub const THREE_PHASE_MOTOR_FLC_400V: [(&str, f64); 26] = [
     ("1/2", 1.3),

@@ -55,7 +55,7 @@ pub struct Occupancy {
     pub unit_load: f64,
 }
 
-/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
+/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.15(C)(1)(a)(4).
 const MOTOR_TYPES: [Choice; 7] = [
     Choice {
         value: motor_types::SQUIRREL_CAGE,

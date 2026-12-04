@@ -177,7 +177,7 @@ fn an_upsized_feeder_grows_its_egc_pec_2017_2_50_6_13_b() {
         .unwrap();
     let rows = session.snapshot().computed.rows;
     // 60 AT: Table 2.50.6.13 gives 5.5 mm². The 60 A breaker protects the conductor
-    // (2.40.1.4): at 60 °C terminations (1.10.1.14(C)) 14 mm² carries 55 A, and (B) allows
+    // (2.40.1.4): at 60 °C terminations (1.10.1.15(C)) 14 mm² carries 55 A, and (B) allows
     // 60 A as the next standard rating above it.
     assert_eq!(rows["plain"].egc_size, Egc::Size(5.5));
     assert_eq!(rows["plain"].conductor_size, 14.0);

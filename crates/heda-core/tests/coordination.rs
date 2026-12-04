@@ -132,7 +132,7 @@ fn the_engineers_documented_selection_settles_a_pair() {
 
 #[test]
 fn a_downstream_device_rated_at_or_above_its_supply_side_one_is_not_selective() {
-    // By the definition (Article 1.0), selectivity covers overloads: a 100 AT branch on a
+    // By the definition (Article 1.1), selectivity covers overloads: a 100 AT branch on a
     // 100 AT panel main cannot leave the main closed on an overload of the branch.
     let pairs = study(emergency_project(vec![load("big", "EP", 100.0)]));
     assert!(pairs.contains(&pair("EP", "big", Status::NotSelective)));

@@ -55,7 +55,10 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             .unwrap_or((0.0, None));
         // PEC 2017 App. D Ex. D15: VD = k·I·Z, k = 1.732 for three-phase (line to line:
         // 400 V on wye, 230 V on delta) and 2 for single-phase (230 V), over the
-        // circuit's own nominal voltage.
+        // circuit's own nominal voltage. Z by default is Table 10.1.1.9's effective Z at
+        // 0.85 PF (Note 2; 250 mm² in steel 0.050 Ω per 305 m), or Note 2's formula at the
+        // circuit's power factor; D15's own |R + jXL| (0.0561) is reached only through the
+        // Z override.
         let is_three_phase = computed.phase == crate::phases::ALL_PHASES;
         let nominal_voltage = computed.voltage;
         let k = if is_three_phase { SQRT_3 } else { 2.0 };
@@ -71,7 +74,8 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             )
         });
         // Ohms of this run: Table 10.1.1.9 gives Ω per 305 m. D15 carries it unrounded
-        // into VD (1.732 × 295 A × 0.0561 Ω × 15.2 / 305 = 1.428 V); 0.0001 Ω is display only.
+        // into VD (with its overridden 0.0561 Ω: 1.732 × 295 A × 0.0561 × 15.2 / 305 =
+        // 1.428 V); 0.0001 Ω is display only.
         // Parallel sets (3.10.2.1(H)) each carry an equal share, so the run is Z / sets,
         // as in the short-circuit study.
         let sets = num::positive(node.conductor_sets).unwrap_or(1.0);

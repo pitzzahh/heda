@@ -1,4 +1,4 @@
-//! A three-phase motor's type, PEC 2017 Table 4.30.4.2 (PDF p.379) and 1.10.1.14(C)(1)(a)(4)
+//! A three-phase motor's type, PEC 2017 Table 4.30.4.2 (PDF p.379) and 1.10.1.15(C)(1)(a)(4)
 //! (PDF p.45), through the load schedule.
 
 use heda_core::model::load_types::*;

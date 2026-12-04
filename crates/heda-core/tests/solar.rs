@@ -439,7 +439,7 @@ fn feeder_lines(inverter_current: f64, main_at: f64) -> Vec<String> {
 
 fn feeder_lines_on(inverter_current: f64, main_at: f64, busbar_rating: Value) -> Vec<String> {
     // MDP fed by 22 mm² THHN: up to 100 A the terminations take the 60 °C column, 70 A
-    // (Table 3.10.2.6(B)(16), 1.10.1.14(C)); at 90 °C, 30 °C ambient, it carries 95 A.
+    // (Table 3.10.2.6(B)(16), 1.10.1.15(C)); at 90 °C, 30 °C ambient, it carries 95 A.
     let nodes = vec![
         json!({ "id": "root", "node_type": "root", "highest_unit_form": {
             "phase": "one_phase", "solar_pv": { "inverter_current": inverter_current,
@@ -508,7 +508,7 @@ fn dc_conductors_meet_6_90_2_2_b_in_the_corrected_ambient() {
     // 2 strings of Isc 13.9 A, dc wiring at 34 °C (Table 3.10.2.6(B)(2)(a), 31–35 °C, 90 °C:
     // 0.96). Source circuit: 17.375 A, 125 % = 21.72 A, 25 A device; 4 current-carrying
     // conductors in one raceway, 80 % (Table 3.10.2.6(B)(3)(a)). (B)(1) at the 60 °C
-    // terminations (≤ 100 A, 1.10.1.14(C)): 3.5 mm² 20 A < 21.72 A, 5.5 mm² 30 A. (B)(2):
+    // terminations (≤ 100 A, 1.10.1.15(C)): 3.5 mm² 20 A < 21.72 A, 5.5 mm² 30 A. (B)(2):
     // 40 × 0.96 × 0.8 = 30.72 A ≥ 17.375 A. 2.40.1.4: 25 A ≤ 30 A.
     // Output circuit, no device: (B)(1) 43.44 A: 8.0 mm² 40 A, 14 mm² 55 A; (B)(2) 75 × 0.96
     // = 72 A ≥ 34.75 A.

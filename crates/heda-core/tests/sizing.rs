@@ -358,14 +358,14 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
 
 /// Every expectation below is worked by hand from PEC 2017 Table 3.10.2.6(B)(16) (p. 174),
 /// Table 3.10.2.6(B)(2)(a) (p. 170) and Table 3.10.2.6(B)(3)(a) (p. 172): a conductor must
-/// meet its terminations (1.10.1.14(C)(1)) and, separately, its conditions of use
+/// meet its terminations (1.10.1.15(C)(1)) and, separately, its conditions of use
 /// (3.10.2.6(B)), as App. D Ex. D21 sets out.
 mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
     use super::*;
 
     #[test]
     fn circuits_of_100_a_or_less_terminate_on_the_60_c_column() {
-        // 1.10.1.14(C)(1)(a)
+        // 1.10.1.15(C)(1)(a)
         for (at, size) in [
             (15.0, 2.0),
             (20.0, 3.5),
@@ -381,7 +381,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn circuits_over_100_a_terminate_on_the_75_c_column() {
-        // 1.10.1.14(C)(1)(b): 38 mm² is 115 A at 75 °C, 50 mm² 140 A, 60 mm² 155 A.
+        // 1.10.1.15(C)(1)(b): 38 mm² is 115 A at 75 °C, 50 mm² 140 A, 60 mm² 155 A.
         for (at, size) in [
             (110.0, 38.0),
             (125.0, 50.0),
@@ -419,7 +419,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         assert_eq!(conductor_size(motor), 5.5);
     }
 
-    /// PEC 2017 1.10.1.14(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
+    /// PEC 2017 1.10.1.15(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
     /// marked design B, C or D may use conductors rated 75 °C or more at their 75 °C ampacity.
     #[test]
     fn a_design_b_c_or_d_motor_terminates_at_75_c_1_10_1_14_c_1_a_4() {
@@ -463,7 +463,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn tw_cannot_terminate_a_circuit_over_100_a() {
-        // 1.10.1.14(C)(1)(b) takes conductors rated 75 °C or more; THWN gives 38 mm² (115 A).
+        // 1.10.1.15(C)(1)(b) takes conductors rated 75 °C or more; THWN gives 38 mm² (115 A).
         assert_eq!(conductor_size(at_ambient(110.0, Rating::C60, 30.0)), -1.0);
         assert_eq!(conductor_size(at_ambient(110.0, Rating::C75, 30.0)), 38.0);
     }
@@ -786,7 +786,7 @@ mod allowable_ampacity_pec_2017_1_3_2_1_g_3_d {
     #[test]
     fn a_20_a_circuit_is_held_to_the_60_c_termination_column() {
         // 3.5 mm² THHN: Table 3.10.2.6(B)(16) 90 °C 30 A, but at 20 A (≤ 100 A)
-        // 1.10.1.14(C)(1)(a) allows the 60 °C 20 A.
+        // 1.10.1.15(C)(1)(a) allows the 60 °C 20 A.
         assert_eq!(allowable_ampacity(3.5, panel(20.0)), Some(20.0));
     }
 
@@ -795,7 +795,7 @@ mod allowable_ampacity_pec_2017_1_3_2_1_g_3_d {
         // 60 mm² THHN, 2 sets of a 4-wire wye feeder at 35 °C under a 225 A breaker:
         // 2 × 3 = 6 current-carrying conductors → 0.8 (Table 3.10.2.6(B)(3)(a));
         // 35 °C → 0.96 at 90 °C (Table 3.10.2.6(B)(2)(a)): 170 × 0.96 × 0.8 = 130.56 A,
-        // below the 75 °C termination's 155 A (1.10.1.14(C)(1)(b)); × 2 sets = 261.12 A.
+        // below the 75 °C termination's 155 A (1.10.1.15(C)(1)(b)); × 2 sets = 261.12 A.
         let input = ConductorInput {
             sets: 2.0,
             qty: 4.0,

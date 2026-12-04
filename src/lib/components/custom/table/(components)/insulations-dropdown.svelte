@@ -12,7 +12,7 @@
 	const insulations = ['TW-Cu', 'THWN-Cu', 'THWN-2-Cu', 'THHN-Cu'] as const;
 
 	/**
-	 * PEC 2017 1.10.1.14(C)(1)(b): terminations of circuits rated over 100 A take conductors
+	 * PEC 2017 1.10.1.15(C)(1)(b): terminations of circuits rated over 100 A take conductors
 	 * rated 75 °C or more, so TW (60 °C) is not offered there; the engine shows a TW conductor
 	 * already on such a circuit as unsizable. An EGC is not held to this.
 	 */
