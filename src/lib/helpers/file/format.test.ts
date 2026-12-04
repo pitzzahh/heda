@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deriveKey, encryptGcm } from '#lib/helpers/security/index.js';
 import {
 	FileDeviceKeyError,
 	FileLegacyError,
@@ -70,6 +71,29 @@ describe('file format', () => {
 		const raw = await packFileV2({ a: 1 }, 'pw');
 		await expect(decryptFilePayload(raw.slice(0, raw.length - 10), 'pw')).rejects.toBeInstanceOf(
 			FileLegacyError
+		);
+	});
+
+	it('seals the same data differently each time', async () => {
+		const [v3_a, v3_b] = [
+			await packFileV3({ a: 1 }, DEVICE_KEY),
+			await packFileV3({ a: 1 }, DEVICE_KEY)
+		];
+		expect(v3_a).not.toBe(v3_b);
+		const salt = (raw: string) => JSON.parse(raw).salt;
+		const nonce = (raw: string) => JSON.parse(raw).payload.split(':')[0];
+		const [v2_a, v2_b] = [await packFileV2({ a: 1 }, 'pw'), await packFileV2({ a: 1 }, 'pw')];
+		expect(salt(v2_a)).not.toBe(salt(v2_b));
+		expect(nonce(v2_a)).not.toBe(nonce(v2_b));
+	});
+
+	it('opens v2 only under a key of 100 000 PBKDF2 iterations', async () => {
+		const salt = '00112233445566778899aabbccddeeff';
+		const envelope = async (iterations: number) =>
+			`{"v":2,"salt":"${salt}","payload":"${await encryptGcm('{"a":1}', await deriveKey('pw', salt, iterations))}"}`;
+		await expect(decryptFilePayload(await envelope(100_000), 'pw')).resolves.toEqual({ a: 1 });
+		await expect(decryptFilePayload(await envelope(1000), 'pw')).rejects.toBeInstanceOf(
+			FilePasswordError
 		);
 	});
 
