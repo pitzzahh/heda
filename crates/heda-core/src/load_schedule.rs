@@ -715,6 +715,10 @@ pub fn balance_circuit<'a>(
 /// feeder's breaker (4.30.5.2(A), 4.30.5.3), and what it adds to its own panel.
 struct Feeder {
     load: f64,
+    /// The calculated load, VA, of Article 2.20 Part III: the connected load less what the
+    /// demand factors leave off, plus 4.30.2.4's 25 % of the largest motor (2.20.3.11), with
+    /// no 125 % for continuous loads, which sizes conductors and devices (2.15.1.2(A)(1)).
+    calculated_va: f64,
     ceiling: f64,
     share: FeederShare,
 }
@@ -753,14 +757,18 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     // Each group's demand factors on all of its loads below the panel (Table 2.20.3.3 on
     // the lighting of each occupancy, and so on): what they leave off each circuit's
     // share, in proportion, so the continuous part keeps its 125 %.
+    let offs: [(f64, f64); GROUPS] = std::array::from_fn(|class| {
+        let group = group_total(lightings.iter().map(|lighting| &lighting[class]));
+        let off = if group.connected > 0.0 {
+            1.0 - group_demand(class, &group) / group.connected
+        } else {
+            0.0
+        };
+        (off, group.connected)
+    });
     let demand: Vec<CircuitTotal> = (0..GROUPS)
         .flat_map(|class| {
-            let group = group_total(lightings.iter().map(|lighting| &lighting[class]));
-            let off = if group.connected > 0.0 {
-                1.0 - group_demand(class, &group) / group.connected
-            } else {
-                0.0
-            };
+            let off = offs[class].0;
             circuits
                 .iter()
                 .zip(&lightings)
@@ -840,8 +848,19 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             ..group_total(lightings.iter().map(|lighting| &lighting[class]))
         }
     });
+    let calculated_va = circuits
+        .iter()
+        .map(|(_, row)| num::finite_or_zero(row.va))
+        .sum::<f64>()
+        - offs
+            .iter()
+            .filter(|(off, _)| *off > 0.0)
+            .map(|(off, connected)| off * connected)
+            .sum::<f64>()
+        + motor.map_or(0.0, |m| m.va * 0.25);
     Feeder {
         load,
+        calculated_va,
         ceiling: ceiling.max(load),
         share: FeederShare {
             va: circuits.iter().fold(0.0, |va, (_, row)| va + row.feeder.va),
@@ -854,6 +873,14 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             lighting,
         },
     }
+}
+
+/// The calculated load, VA, a source carries for `circuits` (each with its row): Article
+/// 2.20's demand factors on all of them together and 25 % of the largest motor
+/// (`Feeder::calculated_va`), as a feeder over them takes it. PEC 2017 7.2.1.4(B) sizes a
+/// standby generator on it, and the service transformer carries it.
+pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
+    feeder_load(&Node::default(), circuits).calculated_va
 }
 
 /// The demand group (`GROUPS`) of a circuit's load, none where it is taken at 100 %:

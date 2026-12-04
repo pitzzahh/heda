@@ -164,3 +164,33 @@ fn the_riser_reads_table_4_50_1_3_a_for_an_over_1000_v_primary() {
         .lines
         .contains(&"Secondary OCPD ≤ 150 A".to_string()));
 }
+
+/// PEC 2017 7.2.1.4(B) (the standby generator) and the service transformer carry the load
+/// Article 2.20 calculates, its demand factors included (Table 2.20.3.3 on general lighting),
+/// not the connected VA, and without 2.15.1.2(A)(1)'s 125 % for continuous loads.
+#[test]
+fn sources_carry_the_demand_applied_calculated_load() {
+    // 10 000 m² of warehouse at 2 VA/m², continuous: 20 kVA connected; Table 2.20.3.3,
+    // first 12 500 VA at 100 % and the rest at 50 %: 12 500 + 3750 = 16 250 VA.
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root", "highest_unit_form":
+            { "distribution_unit": "Service", "phase": "one_phase", "transformer_kva": 18,
+              "generator_kva": 18, "standby_panels": ["LP"] } }),
+        json!({ "id": "LP", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "panel_data": { "name": "LP", "phase": "one_phase", "ambient_temperature": 30 } }),
+        json!({ "id": "W", "node_type": "load", "parent_id": "LP", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2,
+            "load_data": { "load_type": "general_lighting", "quantity": 10000, "varies": 2,
+                "continuous": true, "occupancy": "warehouses" } }),
+    ];
+    let mut session = Session::default();
+    let computed = session.open(json!({}), nodes).unwrap();
+    assert_eq!(computed.rows["LP"].va, 20_000.0);
+    let lines = &session.riser("root").unwrap().boxes[0].lines;
+    assert!(lines.contains(&"Load: 16.25 kVA".to_string()), "{lines:?}");
+    assert!(
+        lines.contains(&"Standby load: 16.25 kVA".to_string()),
+        "{lines:?}"
+    );
+}
