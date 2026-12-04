@@ -1,0 +1,148 @@
+//! Voltage drop on single-phase and 400Y/230 V systems, by PEC 2017 App. D Ex. D15's
+//! VD = k·I·Z (PDF p. 1083, printed 1057), k = 2 single-phase and 1.732 three-phase, with
+//! Z the effective Z at 0.85 PF of Ch. 10 Table 10.1.1.9 (PDF p. 967, printed 942), PVC
+//! conduit: 3.5 mm² 1.7, 5.5 mm² 1.1, 14 mm² 0.44, 22 mm² 0.29, 80 mm² 0.088 Ω per 305 m.
+//! Each value is worked by hand in its comment.
+
+use heda_core::model::{load_types, phases};
+use heda_core::session::Session;
+use heda_core::voltage_drop::VoltageDropRow;
+use serde_json::{json, Value};
+
+fn merge(mut base: Value, extra: Value) -> Value {
+    let fields = base.as_object_mut().unwrap();
+    fields.extend(extra.as_object().unwrap().clone());
+    base
+}
+
+fn root(phase: &str) -> Value {
+    json!({ "id": "root", "node_type": "root",
+        "highest_unit_form": { "distribution_unit": "Transformer", "phase": phase } })
+}
+
+fn run(size: f64, length: f64) -> Value {
+    json!({ "conductor_sets": 1, "conductor_qty": 3, "conduit_type": "PVC",
+        "overrided_conductor_size": size, "length": length })
+}
+
+fn panel(phase: &str, extra: Value) -> Value {
+    merge(
+        json!({ "id": "P", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+            "panel_data": { "name": "P", "phase": phase, "ambient_temperature": 30 } }),
+        extra,
+    )
+}
+
+fn load(id: &str, circuit: f64, load_type: &str, va: f64, extra: Value) -> Value {
+    merge(
+        json!({ "id": id, "node_type": "load", "parent_id": "P", "circuit_number": circuit,
+            "load_data": { "load_type": load_type, "quantity": 1, "varies": va,
+                "load_description": id, "continuous": false } }),
+        extra,
+    )
+}
+
+fn drops(nodes: Vec<Value>) -> Vec<VoltageDropRow> {
+    let mut session = Session::default();
+    session.open(json!({}), nodes).unwrap();
+    session.voltage_drops()
+}
+
+fn row<'a>(drops: &'a [VoltageDropRow], id: &str) -> &'a VoltageDropRow {
+    drops.iter().find(|d| d.id == id).unwrap()
+}
+
+#[test]
+fn single_phase_runs_take_k_2() {
+    // 2300 VA lighting at 230 V: 10 A on the feeder and the branch.
+    // Feeder, 14 mm², 20 m: 2 × 10 × 0.44 × 20 / 305 = 0.57705 V → 0.577.
+    // Branch, 3.5 mm², 15 m: 2 × 10 × 1.7 × 15 / 305 = 1.67213 V → 1.6721.
+    // Total (0.577 + 1.6721) / 230 = 0.97787 % → 0.9779 %.
+    let drops = drops(vec![
+        root(phases::ONE_PHASE),
+        panel(phases::ONE_PHASE, run(14.0, 20.0)),
+        load("L", 1.0, load_types::LIGHTING_LOAD, 2300.0, run(3.5, 15.0)),
+    ]);
+    let (p, l) = (row(&drops, "P"), row(&drops, "L"));
+    assert_eq!(p.voltage_per_segment, Some(0.577));
+    assert_eq!(l.voltage_per_segment, Some(1.6721));
+    assert_eq!(l.voltage_at_end_circuit, Some(2.2491));
+    assert_eq!(l.percent_voltage_drop, Some(0.9779));
+}
+
+#[test]
+fn a_400y_230_v_feeder_takes_1_732_on_400_v_and_its_one_phase_branch_k_2_on_230_v() {
+    // Wye panel, 22 mm², 50 m: a 20 784 VA three-phase load (20 784 / (400 × 1.732) =
+    // 30 A) and a 2300 VA lighting load on phase A (10 A). The feeder carries its most
+    // loaded phase, (20 784 / 3 + 2300) / 230 = 40.12 A:
+    // 1.732 × 40.12 × 0.29 × 50 / 305 = 3.3035 V on 400 V.
+    // Three-phase branch, 5.5 mm², 30 m: 1.732 × 30 × 1.1 × 30 / 305 = 5.6219 V;
+    // total (3.3035 + 5.6219) / 400 = 2.2314 %.
+    // One-phase branch, 3.5 mm², 15 m, on 230 V: 2 × 10 × 1.7 × 15 / 305 = 1.6721 V after
+    // the feeder's 3.3035 / 400 × 230 = 1.8995 V: 3.5716 / 230 = 1.5529 %.
+    let drops = drops(vec![
+        root(phases::THREE_PHASE_WYE),
+        panel(phases::THREE_PHASE_WYE, run(22.0, 50.0)),
+        load(
+            "M",
+            1.0,
+            load_types::THREE_P_EQUIPMENT,
+            20_784.0,
+            run(5.5, 30.0),
+        ),
+        load("L", 2.0, load_types::LIGHTING_LOAD, 2300.0, run(3.5, 15.0)),
+    ]);
+    let (p, m, l) = (row(&drops, "P"), row(&drops, "M"), row(&drops, "L"));
+    assert_eq!((p.current, p.voltage_per_segment), (40.12, Some(3.3035)));
+    assert_eq!(m.voltage_per_segment, Some(5.6219));
+    assert_eq!(m.percent_voltage_drop, Some(2.2314));
+    assert_eq!(l.voltage_per_segment, Some(1.6721));
+    assert_eq!(l.voltage_at_end_circuit, Some(3.5716));
+    assert_eq!(l.percent_voltage_drop, Some(1.5529));
+}
+
+#[test]
+fn two_parallel_sets_halve_the_run_z() {
+    // 3.10.2.1(H): two sets of 80 mm², 100 m, each carry half. A 138 560 VA three-phase
+    // load: 138 560 / 3 / 230 = 200.81 A on the feeder.
+    // actual Z = 100 × 0.088 / 305 / 2 = 0.014426 Ω → 0.0144.
+    // VD = 1.732 × 200.81 × 0.014426 = 5.0175 V.
+    let drops = drops(vec![
+        root(phases::THREE_PHASE_WYE),
+        panel(
+            phases::THREE_PHASE_WYE,
+            merge(run(80.0, 100.0), json!({ "conductor_sets": 2 })),
+        ),
+        load(
+            "M",
+            1.0,
+            load_types::THREE_P_EQUIPMENT,
+            138_560.0,
+            run(80.0, 10.0),
+        ),
+    ]);
+    let p = row(&drops, "P");
+    assert_eq!(p.actual_z, Some(0.0144));
+    assert_eq!(p.voltage_per_segment, Some(5.0175));
+}
+
+#[test]
+fn actual_z_is_the_runs_ohms() {
+    // Z × length / 305: 14 mm², 20 m: 0.44 × 20 / 305 = 0.028852 Ω → 0.0289; 3.5 mm²,
+    // 15 m: 1.7 × 15 / 305 = 0.083607 Ω → 0.0836. No length, no ohms.
+    let drops = drops(vec![
+        root(phases::ONE_PHASE),
+        panel(phases::ONE_PHASE, run(14.0, 20.0)),
+        load("L", 1.0, load_types::LIGHTING_LOAD, 2300.0, run(3.5, 15.0)),
+        load(
+            "N",
+            2.0,
+            load_types::LIGHTING_LOAD,
+            2300.0,
+            json!({ "overrided_conductor_size": 3.5 }),
+        ),
+    ]);
+    assert_eq!(row(&drops, "P").actual_z, Some(0.0289));
+    assert_eq!(row(&drops, "L").actual_z, Some(0.0836));
+    assert_eq!(row(&drops, "N").actual_z, None);
+}
