@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('InsulationsDropdown', () => {
-	test('bars TW from conductors of circuits over 100 A (PEC 2017 1.10.1.14(C)(1)(b))', () => {
+	test('bars TW from conductors of circuits over 100 A (PEC 2017 1.10.1.15(C)(1)(b))', () => {
 		expect(isTwBarred('conductor', 110)).toBe(true);
 		expect(isTwBarred('conductor', 100)).toBe(false);
 		// The EGC is not a termination of the circuit's conductors.

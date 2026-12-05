@@ -22,7 +22,7 @@ pub mod load_types {
 
 /// A three-phase motor's type (`LoadData::motor_type`), where it sizes differently from a
 /// squirrel-cage motor without a design letter (`SQUIRREL_CAGE`, also what an absent type
-/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.14(C)(1)(a)(4).
+/// means): PEC 2017 Table 4.30.4.2 and 1.10.1.15(C)(1)(a)(4).
 pub mod motor_types {
     pub const SQUIRREL_CAGE: &str = "squirrel_cage";
     pub const DESIGN_B: &str = "design_b";
@@ -30,6 +30,9 @@ pub mod motor_types {
     pub const DESIGN_C: &str = "design_c";
     pub const DESIGN_D: &str = "design_d";
     pub const WOUND_ROTOR: &str = "wound_rotor";
+    /// A synchronous motor of the low-torque, low-speed type (usually 450 rpm or lower)
+    /// that starts unloaded: Table 4.30.4.2 footnote 3.
+    pub const LOW_SPEED_SYNCHRONOUS: &str = "low_speed_synchronous";
 }
 
 /// The occupancies of PEC 2017 Table 2.20.2.3 (`tables::GENERAL_LIGHTING_UNIT_LOADS`)
@@ -39,6 +42,18 @@ pub mod occupancies {
     pub const HOTELS: &str = "hotels";
     pub const BANKS: &str = "banks";
     pub const OFFICES: &str = "offices";
+}
+
+/// The household appliance a load is (`LoadData::appliance`), for the demand factors of
+/// PEC 2017 Article 2.20 Part III; absent is none.
+pub mod appliances {
+    /// A household electric clothes dryer (2.20.3.15, Table 2.20.3.15).
+    pub const DRYER: &str = "dryer";
+    /// A household electric range, wall-mounted oven, counter-mounted cooking unit or other
+    /// household cooking appliance (2.20.3.16, Table 2.20.3.16).
+    pub const COOKING: &str = "cooking";
+    /// An appliance fastened in place in a dwelling (2.20.3.14).
+    pub const FIXED: &str = "fixed";
 }
 
 pub mod phases {
@@ -68,6 +83,10 @@ pub struct Node {
     pub overrided_length: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub overrided_z: Option<f64>,
+    /// The circuit's power factor for its voltage drop (PEC 2017 Table 10.1.1.9 Note 2);
+    /// absent is the table's 0.85.
+    #[serde(default, deserialize_with = "number")]
+    pub power_factor: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub conductor_sets: Option<f64>,
     #[serde(default, deserialize_with = "number")]
@@ -79,6 +98,9 @@ pub struct Node {
     /// TW-Cu, THWN-Cu, THWN-2-Cu or THHN-Cu: the conductor's temperature rating.
     #[serde(default)]
     pub conductor_insulation: Option<String>,
+    /// The EGC's insulation, as `conductor_insulation`; its area counts in the conduit fill.
+    #[serde(default)]
+    pub egc_insulation: Option<String>,
     #[serde(default)]
     pub phase_assignment: Option<String>,
     /// Interrupting rating in kA as typed (`Number(kaic)` in the app).
@@ -139,7 +161,7 @@ pub struct LoadData {
     pub varies: Option<Value>,
     #[serde(default)]
     pub load_type: Option<String>,
-    /// PEC 2017 2.10.2.3(A): whether the load runs 3 hours or more (Article 1.0,
+    /// PEC 2017 2.10.2.3(A): whether the load runs 3 hours or more (Article 1.1,
     /// "Continuous Load"). Absent reads as continuous.
     #[serde(default, deserialize_with = "boolean")]
     pub continuous: Option<bool>,
@@ -170,6 +192,10 @@ pub struct LoadData {
     /// Whether the circuit runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
     #[serde(default, deserialize_with = "boolean")]
     pub near_roof: Option<bool>,
+    /// The household appliance the load is (`appliances`), whose feeder demand factor
+    /// Article 2.20 Part III sets; absent is none.
+    #[serde(default)]
+    pub appliance: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -184,6 +210,10 @@ pub struct HighestUnitForm {
     pub transformer_kva: Option<f64>,
     #[serde(default, deserialize_with = "number")]
     pub transformer_z_percent: Option<f64>,
+    /// Whether the transformer's primary is over 1000 V, so its secondary protection
+    /// follows PEC 2017 Table 4.50.1.3(A), not (B). Absent means 1000 V or less.
+    #[serde(default)]
+    pub transformer_primary_over_1000_v: Option<bool>,
     /// Whether the supply is the utility service, so the panels it feeds hold the
     /// service disconnecting means (PEC 2017 2.30.6.10). Absent means yes.
     #[serde(default)]

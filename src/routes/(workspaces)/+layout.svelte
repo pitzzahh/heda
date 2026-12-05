@@ -39,7 +39,7 @@
 	} from '#lib/assets/icons.js';
 	import { cn } from '#lib/utils/index.js';
 	import { isPreviewVersion } from '#lib/helpers/platform.js';
-	import * as pj from '../../../package.json';
+	import { version } from '#lib/version.js';
 
 	let { data, children } = $props();
 
@@ -123,11 +123,11 @@
 							unbalance={three_phase_schedule.unbalance}
 						/>
 					{/if}
-					{#if isPreviewVersion(pj.version)}
+					{#if isPreviewVersion(version)}
 						<!-- Primary, not amber: beside the amber Unsaved pill it must not read as a save warning. -->
 						<div
 							class="hidden shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary sm:flex"
-							title="Preview v{pj.version}: not production ready. Check results against PEC 2017 before using them."
+							title="Preview v{version}: not production ready. Check results against PEC 2017 before using them."
 						>
 							<FlaskIcon class="size-3.5" />
 							Preview

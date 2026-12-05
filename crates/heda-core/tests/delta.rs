@@ -6,6 +6,7 @@ use heda_core::dispatch::dispatch;
 use heda_core::model::{load_types, phases};
 use heda_core::phases::{delta_line_currents, PairVa};
 use heda_core::session::Session;
+use heda_core::short_circuit::InterruptingRatingStatus;
 use serde_json::{json, Value};
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
@@ -231,15 +232,17 @@ fn d15_voltage_drop_on_a_230_v_three_phase_system() {
     let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
     // D15 Eq. (1), printed to three places; heda shows four.
     // (a) 1.732 × 295 × √(0.029² + 0.048²) × 15.2 / 305 = 1.42797 V: "1.428 volt".
-    assert_eq!(row("P").voltage_per_segment, 1.428);
+    assert_eq!(row("P").voltage_per_segment, Some(1.428));
     // "Voltage at panelboard: V = 230 - 1.428 = 228.572 volts".
-    assert_eq!(row("P").voltage_at_receiving_end, 230.0 - 1.428);
+    assert_eq!(row("P").voltage_at_receiving_end, Some(230.0 - 1.428));
     // (b) 1.732 × 20 × √(1.2² + 0.063²) × 30.5 / 305 = 4.162525 V: "4.163 volts".
-    assert_eq!(row("M").voltage_per_segment, 4.1625);
+    assert_eq!(row("M").voltage_per_segment, Some(4.1625));
     // "(1.428 + 4.163) / 230 × 100 = 2.43 %" at the motor terminals.
     assert_eq!(
-        (row("M").percent_voltage_drop * 100.0).round() / 100.0,
-        2.43
+        row("M")
+            .percent_voltage_drop
+            .map(|p| (p * 100.0).round() / 100.0),
+        Some(2.43)
     );
 }
 
@@ -300,8 +303,8 @@ fn parallel_sets_divide_the_d15_feeder_drop() {
     let drops = session.voltage_drops();
     let p = drops.iter().find(|d| d.id == "P").unwrap();
     // Half of D15's 1.428 V: 0.714 V.
-    assert_eq!(p.voltage_per_segment, (expected * 1e4).round() / 1e4);
-    assert_eq!(p.voltage_per_segment, 0.714);
+    assert_eq!(p.voltage_per_segment, Some((expected * 1e4).round() / 1e4));
+    assert_eq!(p.voltage_per_segment, Some(0.714));
 }
 
 #[test]
@@ -316,7 +319,10 @@ fn d15_without_an_override_reads_the_effective_z_column_of_its_conduit() {
         let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
         assert_eq!(row("P").z, Some(feeder_z), "{conduit}");
         let expected = 1.732 * 295.0 * feeder_z * 15.2 / 305.0;
-        assert_eq!(row("P").voltage_per_segment, (expected * 1e4).round() / 1e4);
+        assert_eq!(
+            row("P").voltage_per_segment,
+            Some((expected * 1e4).round() / 1e4)
+        );
         assert_eq!(row("M").z, Some(1.1), "{conduit}");
     }
 }
@@ -331,14 +337,48 @@ fn d15_by_the_default_method_uses_note_2s_effective_z() {
     let drops = session.voltage_drops();
     let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap();
     // (a) 1.732 × 295 × 0.050 × 15.2 / 305 = 1.27322 V (D15: 1.428 V).
-    assert_eq!(row("P").voltage_per_segment, 1.2732);
+    assert_eq!(row("P").voltage_per_segment, Some(1.2732));
     // (b) 1.732 × 20 × 1.1 × 30.5 / 305 = 3.8104 V (D15: 4.163 V).
-    assert_eq!(row("M").voltage_per_segment, 3.8104);
+    assert_eq!(row("M").voltage_per_segment, Some(3.8104));
     // (1.2732 + 3.8104) / 230 × 100 = 2.21 % at the motor (D15: 2.43 %).
     assert_eq!(
-        (row("M").percent_voltage_drop * 100.0).round() / 100.0,
-        2.21
+        row("M")
+            .percent_voltage_drop
+            .map(|p| (p * 100.0).round() / 100.0),
+        Some(2.21)
     );
+}
+
+/// PEC 2017 Table 10.1.1.9 Note 2 (PDF p. 967, printed 942): "Ze = R × PF + XL
+/// sin[arccos(PF)]" from the table's R and XL for a power factor other than 0.85.
+#[test]
+fn a_circuit_power_factor_takes_note_2s_effective_z() {
+    use heda_core::tables::{effective_z_at, Conduit};
+    // 250 mm² copper in steel conduit, R 0.029, XL 0.048: at 0.8 PF 0.0232 + 0.0288 = 0.052.
+    let at_0_8 = effective_z_at(250.0, Conduit::Steel, Some(0.8)).unwrap();
+    close(at_0_8, 0.052, 5e-4);
+    // At 0.85 the formula gives 0.0499, the table's 0.050 within its rounding; heda reads
+    // the column there, and without a power factor.
+    let (r, x) = heda_core::tables::resistance_reactance(250.0, Conduit::Steel).unwrap();
+    close(r * 0.85 + x * 0.85_f64.acos().sin(), 0.050, 5e-4);
+    assert_eq!(
+        effective_z_at(250.0, Conduit::Steel, Some(0.85)),
+        Some(0.05)
+    );
+    assert_eq!(effective_z_at(250.0, Conduit::Steel, None), Some(0.05));
+    // 5.5 mm² in steel, R 1.2, XL 0.063: the column's 1.1 at 0.85; at 1.0 PF just R.
+    close(
+        effective_z_at(5.5, Conduit::Steel, Some(1.0)).unwrap(),
+        1.2,
+        1e-9,
+    );
+    // A stored power factor sets the run's Z in the drop: D15's feeder at 0.8 PF.
+    let steel = json!({ "overrided_z": null, "overrided_conductor_size": 250.0,
+        "conduit_type": "Steel", "power_factor": 0.8 });
+    let mut session = d15(steel, json!({}));
+    let drops = session.voltage_drops();
+    let p = drops.iter().find(|d| d.id == "P").unwrap();
+    close(p.z.unwrap(), 0.052, 5e-4);
 }
 
 #[test]
@@ -382,7 +422,7 @@ fn the_at_as_current_switch_drives_the_drop_it_shows() {
     let m = drops.iter().find(|d| d.id == "M").unwrap();
     assert_eq!(m.current, 50.0);
     let expected = 1.732 * 50.0 * branch_z * 30.5 / 305.0;
-    assert_eq!(m.voltage_per_segment, (expected * 1e4).round() / 1e4);
+    assert_eq!(m.voltage_per_segment, Some((expected * 1e4).round() / 1e4));
 }
 
 #[test]
@@ -397,6 +437,34 @@ fn d14_fault_at_the_230_v_transformer_bus_is_14_972_a() {
         .unwrap();
     let rows = session.short_circuits();
     assert_eq!(rows[0].supply_fault_current.unwrap().round(), 14_972.0);
+    // Step 9.5 (PDF p. 1081, printed 1055): asymmetrical = symmetrical × 1.25. D14 prints
+    // no asymmetrical value, so this is 14 972 × 1.25 = 18 715 A; the breaker is still
+    // rated on the symmetrical 14 972 A ("not less than 15000 AIC symmetrical", 10.1).
+    assert_eq!(
+        rows[0].supply_fault_current_asymmetrical.unwrap().round(),
+        18_715.0
+    );
+}
+
+#[test]
+fn d14_rates_breakers_on_the_symmetrical_fault_current() {
+    // A 16 kA breaker on D14's bus: at least the symmetrical 14 972 A (10.1), though under
+    // the asymmetrical 18 715 A, so it is rated enough.
+    let mut session = Session::default();
+    let source =
+        json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
+    let breaker = panel(
+        "P",
+        "root",
+        1.0,
+        phases::THREE_PHASE_DELTA,
+        json!({ "kaic": "16" }),
+    );
+    session
+        .open(json!({}), vec![root(source), breaker])
+        .unwrap();
+    let rows = session.short_circuits();
+    assert_eq!(rows[0].status, InterruptingRatingStatus::Ok);
 }
 
 #[test]
@@ -457,6 +525,56 @@ fn d14_system_through_the_engine_faults_b_and_c() {
     close(c, 10_562.0, 10_562.0 * 0.011);
     // Breaker C ≥ 11 000 AIC.
     assert!(c <= 11_000.0);
+}
+
+#[test]
+fn d14_as_described_one_motor_a_feeder_through_the_engine() {
+    // PEC 2017 App. D Ex. D14 (PDF p. 1080-1082, printed 1054-1056) as its text describes
+    // it: one 100 kVA motor on each of w1 and w2, step 8's 0.75 pu. With heda's Table
+    // 10.1.1.9 steel-column Zw = 0.031699 pu (see the test above): 1 / Zb = 1 / 0.0503 +
+    // 2 / (0.031699 + 0.75), Zb = 0.0445648 pu, 753.0877 / 0.0445648 = 16 898.7 A at b;
+    // Zt = Zb + Zw = 0.0762641 pu, 9 874.7 A at c. With D14's own 0.031 pu: 16 900 A and
+    // 9 967 A (tests/short_circuit.rs).
+    let source =
+        json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
+    let run = json!({ "overrided_conductor_size": 250, "length": 30.4, "conduit_type": "Steel" });
+    let motor_amps = 100_000.0 / (1.732 * 230.0);
+    let motor = |id: &str, circuit: f64| {
+        load(
+            id,
+            "root",
+            circuit,
+            load_types::THREE_P_MOTOR_RATED_CURRENT,
+            motor_amps,
+            run.clone(),
+        )
+    };
+    let (mut session, _) = open(vec![
+        root(source),
+        motor("M1", 1.0),
+        motor("M2", 2.0),
+        panel("C", "root", 3.0, phases::THREE_PHASE_DELTA, run.clone()),
+    ]);
+    let rows = session.short_circuits();
+    let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+    close(row("M1").motor_z_pu.unwrap(), 0.75, 1e-9);
+    close(row("C").supply_fault_current.unwrap(), 16_898.7, 0.05);
+    close(row("C").node_fault_current.unwrap(), 9_874.7, 0.05);
+}
+
+/// PEC 2017 App. D Ex. D15 (PDF p. 1083, printed 1057) takes the 5.5 mm² branch in steel
+/// conduit at R 1.2, XL 0.063 Ω per 305 m, Table 10.1.1.9 (PDF p. 967, printed 942): the
+/// engine's table holds them, and |R + jXL| from it gives D15's 4.163 V.
+#[test]
+fn d15_reads_its_5_5_mm2_steel_r_and_x_from_table_10_1_1_9() {
+    use heda_core::tables::{resistance_reactance, Conduit};
+    let (r, x) = resistance_reactance(5.5, Conduit::Steel).unwrap();
+    assert_eq!((r, x), (1.2, 0.063));
+    let mut session = d15(json!({}), json!({ "overrided_z": r.hypot(x) }));
+    let drops = session.voltage_drops();
+    let m = drops.iter().find(|d| d.id == "M").unwrap();
+    // 1.732 × 20 × √(1.2² + 0.063²) × 30.5 / 305 = 4.162525 V.
+    assert_eq!(m.voltage_per_segment, Some(4.1625));
 }
 
 #[test]
@@ -597,4 +715,33 @@ fn line_currents_equal_the_phasor_differences_of_the_pair_currents() {
         close(lines.B, length(bc, ab), 1e-9);
         close(lines.C, length(ca, bc), 1e-9);
     }
+}
+
+#[test]
+fn a_run_without_a_length_leaves_the_totals_below_it_incomplete() {
+    // D15 with the feeder's length removed: the motor's own 4.1625 V still shows, but no
+    // total to the motor does, and the row names the run that lacks it. A negative length
+    // is no length.
+    for feeder in [json!({ "length": null }), json!({ "length": -15.2 })] {
+        let mut session = d15(feeder.clone(), json!({}));
+        let drops = session.voltage_drops();
+        let row = |id: &str| drops.iter().find(|d| d.id == id).unwrap().clone();
+        let (p, m) = (row("P"), row("M"));
+        assert_eq!(p.voltage_per_segment, None, "{feeder}");
+        assert_eq!(m.voltage_per_segment, Some(4.1625));
+        assert!(m.voltage_at_end_circuit.is_none() && m.percent_voltage_drop.is_none());
+        let incomplete = "Total drop unknown: P has no length or listed size";
+        assert!(p.notes.iter().any(|n| n == incomplete), "{:?}", p.notes);
+        assert!(m.notes.iter().any(|n| n == incomplete), "{:?}", m.notes);
+    }
+    // 2.10.2.2(A) FPN No. 4: what is known already past 5 % is still said. 100 m of the
+    // motor branch is 1.732 × 20 × 1.2017 × 100 / 305 = 13.65 V, 5.93 % of 230 V.
+    let mut session = d15(json!({ "length": null }), json!({ "length": 100 }));
+    let drops = session.voltage_drops();
+    let m = drops.iter().find(|d| d.id == "M").unwrap();
+    assert!(
+        m.notes.iter().any(|n| n.starts_with("Total drop over 5 %")),
+        "{:?}",
+        m.notes
+    );
 }

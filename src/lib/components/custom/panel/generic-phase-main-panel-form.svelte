@@ -83,6 +83,8 @@
 		initialInput: buildInitialInput()
 	});
 
+	// The supply is picked outside the form, so a move alone must enable Save too.
+	const is_moved = $derived(!!selected_parent_id && selected_parent_id !== node_to_edit?.parent_id);
 	let taken_circuit_number = $state(0);
 	let submitting = $state(false);
 	const form_id = $props.id();
@@ -189,7 +191,7 @@
 		/>
 		<TerminalTempField
 			{form}
-			hint="Standard (PEC 2017 1.10.1.14(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
+			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />
@@ -204,6 +206,6 @@
 		type="submit"
 		form={form_id}
 		loading={submitting}
-		disabled={action === 'edit' && !form.isDirty}>Save</Button
+		disabled={action === 'edit' && !form.isDirty && !is_moved}>Save</Button
 	>
 </Dialog.Footer>

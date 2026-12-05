@@ -80,7 +80,7 @@ pub fn least_rating(max_current: f64) -> f64 {
 /// listed PV arc-fault circuit interrupter (or equivalent listed components). Checked on
 /// the 6.90.2.1 maximum voltage, the most the dc circuits can see.
 pub fn needs_arc_fault_protection(max_voltage: f64) -> bool {
-    round9(max_voltage) >= 80.0
+    num::snap(max_voltage) >= 80.0
 }
 
 /// 7.5.1.12(B)(2): 125 % of the inverter output current plus the rating of the device
@@ -92,7 +92,7 @@ pub fn busbar_load(inverter_current: f64, main_at: f64) -> f64 {
 /// The inverter's breaker: the next standard rating of Table 2.40.1.6(A) at or above the
 /// 125 % of 6.90.2.3(B)(1).
 pub fn inverter_ocpd(inverter_current: f64) -> f64 {
-    next_rating(round9(least_rating(inverter_current)))
+    next_rating(num::snap(least_rating(inverter_current)))
 }
 
 /// A back-fed panel, for the busbar methods of 7.5.1.12(B)(2)(c).
@@ -160,7 +160,7 @@ pub fn busbar_method(panel: BackFed) -> Busbar {
 /// 2.40.1.6(A) and the fuse-only ratings 2.40.1.6(A) adds (1, 3, 6, 10, 601 A), and whether
 /// only a fuse comes in it. None past the table.
 pub fn standard_device_rating(at: f64) -> Option<(f64, bool)> {
-    let at = round9(at);
+    let at = num::snap(at);
     let breaker = STANDARD_AMPERE_RATINGS.into_iter().find(|r| at <= *r);
     let fuse = FUSE_ONLY_RATINGS.into_iter().find(|r| at <= *r);
     match (breaker, fuse) {
@@ -196,14 +196,14 @@ pub struct PvConductor {
 
 /// The smallest copper conductor of Table 3.10.2.6(B)(16), 90 °C column (THHN, THWN-2,
 /// heda's default insulation), that meets 6.90.2.2(B): (1) 125 % of the maximum current
-/// before correction, at the termination ampacity of 1.10.1.14(C) (60 °C up to 100 A, else
+/// before correction, at the termination ampacity of 1.10.1.15(C) (60 °C up to 100 A, else
 /// 75 °C); (2) the maximum current after the ambient correction of Table 3.10.2.6(B)(2)(a)
 /// and the adjustment of Table 3.10.2.6(B)(3)(a), and with no device, the most current
 /// that can reach it (6.90.2.3(A)). With a device, that device protects the conductor at
 /// its allowable ampacity, the lower of the two (2.40.1.4). None when no size does.
 pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
     let least = least_rating(circuit.max_current);
-    // 1.10.1.14(C)(1): the circuit's rating picks the termination column.
+    // 1.10.1.15(C)(1): the circuit's rating picks the termination column.
     let rating = circuit.ocpd.unwrap_or(least);
     let adjustment = adjustment_factor(circuit.conductors);
     let carried = circuit.max_current.max(circuit.available);
@@ -213,11 +213,14 @@ pub fn conductor_size(circuit: PvConductor) -> Option<f64> {
         .find(|size| {
             let termination = termination_ampacity(*size, Rating::C90, rating, false);
             let corrected = corrected_ampacity(*size, Rating::C90, circuit.ambient, adjustment);
-            round9(termination) >= round9(least)
-                && round9(corrected) >= round9(carried)
+            let (Some(termination), Some(corrected)) = (termination, corrected) else {
+                return false;
+            };
+            num::snap(termination) >= num::snap(least)
+                && num::snap(corrected) >= num::snap(carried)
                 && circuit
                     .ocpd
-                    .is_none_or(|ocpd| protects(ocpd, round9(termination.min(corrected))))
+                    .is_none_or(|ocpd| protects(ocpd, num::snap(termination.min(corrected))))
         })
 }
 
@@ -246,7 +249,7 @@ pub fn source_protection(
 ) -> SourceProtection {
     let max = source_circuit_current(module_isc);
     let others = (strings - 1.0) * max + backfeed;
-    if round9(others) <= 0.0 {
+    if num::snap(others) <= 0.0 {
         return SourceProtection::NotRequired { available: max };
     }
     if module_max_ocpd.is_some_and(|limit| !exceeds(others, limit)) {
@@ -573,16 +576,12 @@ fn size_text(size: Option<f64>) -> String {
 
 /// Whether `value` is over `limit`, past float noise (1.25 × 80 is 100, not 100.000…1).
 fn exceeds(value: f64, limit: f64) -> bool {
-    round9(value) > limit
-}
-
-fn round9(value: f64) -> f64 {
-    (value * 1e9).round() / 1e9
+    num::snap(value) > limit
 }
 
 /// A least value to 0.01, rounded up, so the line never shows less than the PEC asks.
 fn up(value: f64) -> String {
-    show((round9(value) * 100.0).ceil() / 100.0)
+    show((num::snap(value) * 100.0).ceil() / 100.0)
 }
 
 fn show(value: f64) -> String {

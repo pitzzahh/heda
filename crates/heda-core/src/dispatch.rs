@@ -124,8 +124,9 @@ pub fn dispatch_file(session: &mut Session, command: &str, args: Value) -> Resul
                 kind,
                 node_id,
                 title,
+                date,
             } = parse(args)?;
-            session.workbook(kind, &node_id, title)
+            session.workbook(kind, &node_id, title, &date)
         }
         _ => Err(format!("unknown file command: {command}")),
     }
@@ -154,6 +155,8 @@ struct Workbook {
     /// The schedule's top panel; the voltage drop table covers the whole project.
     node_id: String,
     title: String,
+    /// The file's creation date, YYYY-MM-DD: the same export on the same day is the same file.
+    date: String,
 }
 
 #[derive(Deserialize)]

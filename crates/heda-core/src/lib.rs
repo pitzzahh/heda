@@ -8,6 +8,7 @@
 pub mod arc_flash;
 pub mod bom;
 pub mod catalog;
+pub mod cells;
 pub mod coordination;
 pub mod defaults;
 pub mod dispatch;

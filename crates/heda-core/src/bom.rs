@@ -17,6 +17,7 @@
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::Node;
+use crate::num;
 use crate::riser::phase_label;
 use crate::sizing::{self, Conduit, Egc};
 use serde::Serialize;
@@ -257,5 +258,5 @@ fn add_breaker(breakers: &mut Vec<Breaker>, at: f64, af: f64, poles: String) {
 
 /// A sum of lengths to the centimetre, without float noise (0.1 + 0.2).
 fn metres(length: f64) -> f64 {
-    (length * 100.0).round() / 100.0
+    num::round(length, 2)
 }

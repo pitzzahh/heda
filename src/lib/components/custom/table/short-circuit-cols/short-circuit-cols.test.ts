@@ -30,6 +30,7 @@ describe('shortCircuitColumns', () => {
 			'motor_z_pu',
 			'supply_z_pu',
 			'supply_fault_current',
+			'supply_fault_current_asymmetrical',
 			'node_fault_current',
 			'required_interrupting_rating_ka',
 			'interrupting_rating_ka',

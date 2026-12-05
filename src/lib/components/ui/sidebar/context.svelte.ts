@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { IsMobile } from '#lib/hooks/is-mobile.svelte.js';
 import { getContext, setContext } from 'svelte';
 import {
@@ -50,14 +49,14 @@ class SidebarState {
 		}
 	};
 
-	handleMouseDown(e: any) {
+	handleMouseDown(e: MouseEvent) {
 		this.isResizing = true;
 		document.body.style.cursor = 'ew-resize';
 
 		const startX = e.clientX;
 		const startWidth = this.sidebarWidth;
 
-		const onMouseMove = (e: any) => {
+		const onMouseMove = (e: MouseEvent) => {
 			if (this.isResizing) {
 				const newWidth = startWidth + (e.clientX - startX);
 				if (newWidth <= SIDEBAR_MIN_WIDTH) {

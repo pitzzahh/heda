@@ -5,13 +5,14 @@
 //! a computed row; this only places text. The app draws it on screen and the sheet set
 //! prints it, so both show the same diagram.
 
+use crate::cells;
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow, Motor};
+use crate::load_schedule::{self, load_row, LoadRow, Motor};
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
 use crate::phases::{supply_of, Supply};
-use crate::sizing::{self, Conduit, Egc};
+use crate::sizing;
 use crate::solar;
 use crate::text::Metrics;
 use serde::Serialize;
@@ -76,6 +77,10 @@ pub struct Tick {
     pub count: f64,
 }
 
+/// The most cross-lines a feeder draws: a drawing limit, so a file's conductor count
+/// (any number it holds) never stalls an export; the label prints the real count.
+pub const MAX_TICKS: f64 = 8.0;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RiserLayout {
     pub width: f64,
@@ -127,8 +132,12 @@ pub struct RiserTree<'a> {
     pub branch_area: Option<[f64; 3]>,
     /// The branch circuits' motor with the highest full-load current.
     pub branch_motor: Option<Motor>,
+    /// The branch circuits themselves, with their rows, for the calculated load.
+    pub branches: Vec<(&'a Node, LoadRow)>,
     /// Its Appendix A symbol (`RiserBox::symbol`).
     pub symbol: Option<&'static str>,
+    /// The 2.30.6.10 least combined rating of the disconnects, when this is the service.
+    pub service_minimum: Option<f64>,
 }
 
 /// The tree under `id` from the computed rows.
@@ -149,6 +158,7 @@ pub fn riser_tree<'a>(
     let mut branch_va = 0.0;
     let mut branch_area = Some([0.0; 3]);
     let mut branch_motor = None;
+    let mut branches = Vec::new();
     let mut lighting = false;
     let supply = supply_of(Some(node));
     let children: Vec<&Node> = graph.children(id).collect();
@@ -161,6 +171,7 @@ pub fn riser_tree<'a>(
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
             branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            branches.push((child, row));
             lighting |= matches!(
                 child.load_type(),
                 Some(LIGHTING_LOAD | CONVENIENCE_OUTLET | GENERAL_LIGHTING)
@@ -179,7 +190,9 @@ pub fn riser_tree<'a>(
         branch_va,
         branch_area,
         branch_motor,
+        branches,
         symbol: (node.node_type == "panel").then(|| panel_symbol(on_supply, lighting)),
+        service_minimum: load_schedule::service_minimum_rating(graph, node),
     })
 }
 
@@ -203,12 +216,6 @@ fn larger(a: Option<Motor>, b: Option<Motor>) -> Option<Motor> {
     }
 }
 
-/// The Article 2.20 calculated load, kVA, of circuits of `va` whose largest motor is
-/// `motor`: 2.20.3.11 calculates motor loads by 4.30.2.4, which adds 25 % of it once.
-fn calculated_kva(va: f64, motor: Option<Motor>) -> f64 {
-    (va + motor.map_or(0.0, |m| m.va * 0.25)) / 1000.0
-}
-
 /// One ungrounded conductor of every parallel set together, mm², on each line A, B, C the
 /// circuit runs on (every line on a single-phase supply); `None` without a listed size (-1).
 fn set_area(node: &Node, row: &LoadRow, supply: Supply) -> Option<[f64; 3]> {
@@ -229,29 +236,6 @@ fn add(a: Option<[f64; 3]>, b: Option<[f64; 3]>) -> Option<[f64; 3]> {
 
 fn num(value: f64) -> String {
     num::display(value)
-}
-
-/// Like the Excel export: -1 (none in the table) prints as "-".
-fn size(value: Option<f64>) -> String {
-    match value {
-        None => "-".into(),
-        Some(-1.0) => "-".into(),
-        Some(v) => num(v),
-    }
-}
-
-fn egc_size(egc: Egc) -> String {
-    match egc {
-        Egc::Size(v) => size(Some(v)),
-        Egc::Error => "error".into(),
-    }
-}
-
-fn conduit_size(conduit: Conduit) -> String {
-    match conduit {
-        Conduit::Size(v) => size(Some(v)),
-        Conduit::Text(text) => text.into(),
-    }
 }
 
 /// The app's short phase labels (`DEFAULT_PHASES`), or the stored value itself.
@@ -306,10 +290,10 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
             String::new()
         },
         or_dash(node.conductor_qty),
-        size(Some(row.conductor_size)),
+        cells::size(row.conductor_size).text(),
         node.conductor_insulation.as_deref().unwrap_or("")
     );
-    let egc = ["+ 1 ×", &egc_size(row.egc_size), "mm²"]
+    let egc = ["+ 1 ×", &cells::egc(row.egc_size).text(), "mm²"]
         .into_iter()
         .chain(circuit.text("egc_insulation"))
         .chain(["EGC"])
@@ -318,14 +302,14 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
         .join(" ");
     let conduit = format!(
         "in {} mm ø {}",
-        conduit_size(row.conduit_size),
+        cells::conduit(row.conduit_size).text(),
         node.conduit_type.as_deref().unwrap_or("")
     );
     vec![
         format!(
             "CKT {}: {} AT / {} AF, {}P",
             or_dash(node.circuit_number),
-            num(row.at),
+            cells::trip(row.at).text(),
             num(row.ampere_frames),
             circuit.text("pole").unwrap_or("-")
         ),
@@ -362,7 +346,11 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · "),
-        format!("Main: {} AT / {} AF", num(row.at), num(row.ampere_frames)),
+        format!(
+            "Main: {} AT / {} AF",
+            cells::trip(row.at).text(),
+            num(row.ampere_frames)
+        ),
     ];
     lines.extend(branch_summary(&tree.branch_ats));
     (title, lines)
@@ -391,7 +379,8 @@ fn source_lines(
     let mut lines = vec![first];
     if let Some(kva) = num::positive(source.transformer_kva) {
         lines.push(format!("Transformer: {} kVA", num(kva)));
-        lines.extend(transformer_lines(kva, phase, tree));
+        let primary_over_1000_v = source.transformer_primary_over_1000_v == Some(true);
+        lines.extend(transformer_lines(kva, phase, primary_over_1000_v, tree));
     }
     lines.extend(grounding_lines(
         source.is_service != Some(false),
@@ -402,6 +391,17 @@ fn source_lines(
     if source.is_service != Some(false) && disconnects > 6 {
         // 2.30.6.2(A): not more than six switches or sets of circuit breakers per service.
         lines.push(format!("Service disconnects: {disconnects}, over 6"));
+    }
+    // 2.30.6.11: the combined rating of the mains and the circuits wired straight on the
+    // service; a first panel is raised to the minimum, circuits alone are not.
+    let combined = tree.panels.iter().map(|p| p.circuit.row.at).sum::<f64>()
+        + tree.branch_ats.iter().sum::<f64>();
+    if let Some(minimum) = tree.service_minimum.filter(|minimum| combined < *minimum) {
+        lines.push(format!(
+            "Service disconnects: {} A, under {} A",
+            num(combined),
+            num(minimum)
+        ));
     }
     if source.small_dwelling == Some(true) {
         lines.extend(single_circuit_line(tree));
@@ -443,22 +443,28 @@ fn source_lines(
 /// The service transformer checked against what it feeds: the load of the panels and of the
 /// circuits wired straight on the supply (Article 2.20 calculates the load a source must
 /// carry) and the total of the service mains, which
-/// PEC 2017 Table 4.50.1.3(B) Note 2 caps at the largest secondary protection allowed.
-fn transformer_lines(kva: f64, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
-    let panels_va: f64 = tree.panels.iter().map(|p| p.circuit.row.va).sum();
-    let motor = tree
+/// PEC 2017 Table 4.50.1.3(A) or (B) Note 2 caps at the largest secondary protection allowed.
+fn transformer_lines(
+    kva: f64,
+    phase: Option<&str>,
+    primary_over_1000_v: bool,
+    tree: &RiserTree,
+) -> Vec<String> {
+    let circuits: Vec<(&Node, LoadRow)> = tree
         .panels
         .iter()
-        .map(|p| p.circuit.row.feeder.largest_motor)
-        .fold(tree.branch_motor, larger);
-    let load_kva = calculated_kva(panels_va + tree.branch_va, motor);
+        .map(|p| (p.circuit.node, p.circuit.row.clone()))
+        .chain(tree.branches.iter().cloned())
+        .collect();
+    let load_kva = load_schedule::calculated_va(&circuits) / 1000.0;
     let over = |exceeded: bool| if exceeded { ", OVER" } else { "" };
     let mut lines = vec![format!(
         "Load: {} kVA{}",
-        num((load_kva * 100.0).round() / 100.0),
+        num(num::round(load_kva, 2)),
         over(load_kva > kva)
     )];
-    let ocpd = sizing::rated_current(kva, phase).and_then(sizing::transformer_secondary_ocpd);
+    let ocpd = sizing::rated_current(kva, phase)
+        .and_then(|current| sizing::transformer_secondary_ocpd(current, primary_over_1000_v));
     if let Some(ocpd) = ocpd {
         let panels_at: f64 = tree.panels.iter().map(|p| p.circuit.row.at).sum();
         let mains = panels_at + tree.branch_ats.iter().sum::<f64>();
@@ -559,30 +565,28 @@ fn standby_panels(source: &HighestUnitForm) -> Vec<&str> {
 /// another chosen panel counts once, with it), and (B)(2)(a) has an automatically
 /// transferred source carry all of it. 4.45.1.13(A) gives its conductors' least ampacity.
 fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
-    /// The chosen panels' VA and largest motor.
-    fn standby_va(tree: &RiserTree, standby: &[&str]) -> (f64, Option<Motor>) {
+    /// The chosen panels (a panel under a chosen one comes with it), with their rows.
+    fn standby_circuits<'t>(tree: &'t RiserTree, standby: &[&str]) -> Vec<(&'t Node, LoadRow)> {
         tree.panels
             .iter()
-            .map(|panel| {
-                let row = &panel.circuit.row;
+            .flat_map(|panel| {
                 if standby.contains(&panel.circuit.node.id.as_str()) {
-                    (row.va, row.feeder.largest_motor)
+                    vec![(panel.circuit.node, panel.circuit.row.clone())]
                 } else {
-                    standby_va(panel, standby)
+                    standby_circuits(panel, standby)
                 }
             })
-            .fold((0.0, None), |(va, motor), (more, other)| {
-                (va + more, larger(motor, other))
-            })
+            .collect()
     }
     let standby = standby_panels(source);
     let kva = num::positive(source.generator_kva);
     if standby.is_empty() && kva.is_none() {
         return Vec::new();
     }
-    let (va, motor) = standby_va(tree, &standby);
-    let load_kva = calculated_kva(va, motor);
-    let load = num((load_kva * 100.0).round() / 100.0);
+    // 7.2.1.4(B): the load calculated by Article 2.20, its demand factors on the chosen
+    // panels together.
+    let load_kva = load_schedule::calculated_va(&standby_circuits(tree, &standby)) / 1000.0;
+    let load = num(num::round(load_kva, 2));
     let Some(kva) = kva else {
         return vec![format!("Standby load: {load} kVA")];
     };
@@ -595,7 +599,7 @@ fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTr
         let ampacity = sizing::generator_conductor_ampacity(current);
         lines.push(format!(
             "Gen. conductors ≥ {} A",
-            num(((ampacity * 1e7).round() / 1e6).ceil() / 10.0)
+            num(num::round(ampacity * 10.0, 6).ceil() / 10.0)
         ));
     }
     lines
@@ -722,7 +726,7 @@ pub fn layout_riser(
                 self.layout.ticks.push(Tick {
                     x,
                     y: top + TICKS_AT,
-                    count,
+                    count: count.min(MAX_TICKS),
                 });
             }
             self.layout.labels.push(RiserLabel {

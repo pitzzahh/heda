@@ -36,7 +36,7 @@
 	import { isAndroidApp, isPreviewVersion } from '#lib/helpers/platform.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FlaskIcon } from '#lib/assets/icons.js';
-	import * as pj from '../../../../../package.json';
+	import { version } from '#lib/version.js';
 	import { PreferencesSection, ProjectSection, UpdatesSection } from './(components)/index.js';
 
 	const component_state = new PersistedState<Pick<SettingsComponentType, 'active_setting'>>(
@@ -53,7 +53,7 @@
 
 	// The Android app has no in-app updater: it updates through a new APK.
 	const show_updates = !isAndroidApp();
-	const is_preview = isPreviewVersion(pj.version);
+	const is_preview = isPreviewVersion(version);
 	const nav_items = show_updates
 		? settings_links.nav
 		: settings_links.nav.filter((item) => item.name !== 'Updates');
@@ -156,7 +156,7 @@
 							<!-- On every section: preview builds go to testers, never to real designs. -->
 							<Alert.Root variant="warning">
 								<FlaskIcon class="size-4" />
-								<Alert.Title>Preview build · v{pj.version}</Alert.Title>
+								<Alert.Title>Preview build · v{version}</Alert.Title>
 								<Alert.Description>
 									Not production ready. Results can change between previews and may be wrong; check
 									them against PEC 2017 before using them on a real design.

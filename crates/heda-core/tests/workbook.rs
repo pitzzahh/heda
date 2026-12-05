@@ -174,11 +174,27 @@ fn writes_an_xlsx_file() {
     let mut session = Session::default();
     session.open(project(), nodes("one_phase")).unwrap();
     for kind in [Kind::LoadSchedule, Kind::VoltageDrop] {
-        let bytes = session.workbook(kind, "root", "Test".into()).unwrap();
+        let bytes = session
+            .workbook(kind, "root", "Test".into(), "2026-12-04")
+            .unwrap();
         assert!(bytes.starts_with(b"PK"), "{kind:?}: not a zip");
     }
     assert!(session
-        .workbook(Kind::LoadSchedule, "missing", "Test".into())
+        .workbook(Kind::LoadSchedule, "missing", "Test".into(), "2026-12-04")
+        .is_err());
+}
+
+#[test]
+fn the_same_export_on_the_same_day_is_the_same_file() {
+    // The creation date is the day given, not the clock's second, so two exports match.
+    let mut session = Session::default();
+    session.open(project(), nodes("one_phase")).unwrap();
+    let first = session.workbook(Kind::LoadSchedule, "root", "Test".into(), "2026-12-04");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let second = session.workbook(Kind::LoadSchedule, "root", "Test".into(), "2026-12-04");
+    assert_eq!(first, second);
+    assert!(session
+        .workbook(Kind::LoadSchedule, "root", "Test".into(), "not a date")
         .is_err());
 }
 
@@ -197,7 +213,7 @@ fn stops_at_a_looping_parent_chain() {
     let mut session = Session::default();
     session.open(project(), nodes).unwrap();
     assert!(session
-        .workbook(Kind::LoadSchedule, "A", "Test".into())
+        .workbook(Kind::LoadSchedule, "A", "Test".into(), "2026-12-04")
         .is_ok());
 }
 

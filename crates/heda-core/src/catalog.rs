@@ -2,7 +2,7 @@
 //! conductor, EGC and conduit sizes) and the motor horsepower pickers. The app reads
 //! them once at startup (`catalog`), so the tables live only in `tables.rs`.
 
-use crate::model::motor_types;
+use crate::model::{appliances, motor_types};
 use crate::tables;
 use serde::Serialize;
 
@@ -19,6 +19,8 @@ pub struct Catalog {
     pub motor_flc: MotorTables,
     /// A three-phase motor's types (`model::motor_types`), the default first.
     pub motor_types: Vec<Choice>,
+    /// The household appliances of Article 2.20 Part III a load may be (`model::appliances`).
+    pub appliances: Vec<Choice>,
     /// The occupancies of Table 2.20.2.3, with their unit loads (VA/m²).
     pub occupancies: Vec<Occupancy>,
     /// Whole-degree ambients (°C) up to the last row of Table 3.10.2.6(B)(2)(a).
@@ -53,11 +55,11 @@ pub struct Occupancy {
     pub unit_load: f64,
 }
 
-/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.14(C)(1)(a)(4).
-const MOTOR_TYPES: [Choice; 6] = [
+/// PEC 2017 Table 4.30.4.2 (inverse time breaker column) and 1.10.1.15(C)(1)(a)(4).
+const MOTOR_TYPES: [Choice; 7] = [
     Choice {
         value: motor_types::SQUIRREL_CAGE,
-        label: "Squirrel cage or synchronous, no design letter: 250 %",
+        label: "Squirrel cage, or synchronous other than low-speed, no design letter: 250 %",
     },
     Choice {
         value: motor_types::DESIGN_B,
@@ -78,6 +80,27 @@ const MOTOR_TYPES: [Choice; 6] = [
     Choice {
         value: motor_types::WOUND_ROTOR,
         label: "Wound-rotor: 150 %",
+    },
+    Choice {
+        value: motor_types::LOW_SPEED_SYNCHRONOUS,
+        label:
+            "Synchronous, low-torque low-speed (usually 450 rpm or lower), starting unloaded: 200 %",
+    },
+];
+
+/// PEC 2017 2.20.3.14, 2.20.3.15 and 2.20.3.16: the feeder demand of each appliance kind.
+const APPLIANCES: [Choice; 3] = [
+    Choice {
+        value: appliances::DRYER,
+        label: "Household clothes dryer: 5000 VA at least, Table 2.20.3.15",
+    },
+    Choice {
+        value: appliances::COOKING,
+        label: "Household range or cooking appliance over 1.75 kW: Table 2.20.3.16",
+    },
+    Choice {
+        value: appliances::FIXED,
+        label: "Fastened-in-place dwelling appliance: 75 % for four or more, 2.20.3.14",
     },
 ];
 
@@ -103,6 +126,7 @@ pub fn catalog() -> Catalog {
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
         motor_types: MOTOR_TYPES.into(),
+        appliances: APPLIANCES.into(),
         occupancies: tables::GENERAL_LIGHTING_UNIT_LOADS
             .iter()
             .map(|&(value, label, unit_load)| Occupancy {

@@ -12,5 +12,6 @@ export const OVERRIDE_FIELD_TYPE_FIELD = v.picklist([
 	'conduit_size',
 	'ampere_frames',
 	'length',
-	'z'
+	'z',
+	'power_factor'
 ]);

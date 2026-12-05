@@ -1,4 +1,4 @@
-//! Selective coordination, PEC 2017 only. The PEC defines it (Article 1.0, "Coordination,
+//! Selective coordination, PEC 2017 only. The PEC defines it (Article 1.1, "Coordination,
 //! Selective": the fault localized to the circuit affected, by the devices' ratings or
 //! settings, "for the full range of available overcurrents, from overload to the maximum
 //! available fault current") and requires it of every overcurrent device of these
@@ -111,19 +111,12 @@ pub fn coordination(
     let Some(root) = graph.root() else {
         return Vec::new();
     };
-    // At each device's line terminals (1.10.1.9): a panel's main sits at its own bus, the
-    // end of its feeder; a circuit's breaker sits in the panel that feeds it.
+    // At each device's line terminals (1.10.1.9): every breaker, a panel's included, sits
+    // where its conductors receive their supply (2.40.2.1), on the bus above, as the
+    // short-circuit study checks it.
     let fault_at: HashMap<&str, f64> = faults
         .iter()
-        .filter_map(|row| {
-            let is_panel = graph.get(&row.id)?.node_type == "panel";
-            let current = if is_panel {
-                row.node_fault_current
-            } else {
-                row.supply_fault_current
-            };
-            Some((row.id.as_str(), current?))
-        })
+        .filter_map(|row| Some((row.id.as_str(), row.supply_fault_current?)))
         .collect();
     let mut pairs = Vec::new();
     for node in graph.preorder(root) {

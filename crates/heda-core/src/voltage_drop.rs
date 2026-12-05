@@ -5,7 +5,7 @@ use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::num;
 use crate::sizing::SQRT_3;
-use crate::tables::{effective_z, Conduit};
+use crate::tables::{effective_z_at, Conduit};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -15,11 +15,12 @@ pub struct VoltageDropRow {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub z: Option<f64>,
-    pub actual_z: f64,
-    pub voltage_per_segment: f64,
-    pub voltage_at_end_circuit: f64,
-    pub voltage_at_receiving_end: f64,
-    pub percent_voltage_drop: f64,
+    /// The drops are `None` (JSON null) where a run's length or size is unknown.
+    pub actual_z: Option<f64>,
+    pub voltage_per_segment: Option<f64>,
+    pub voltage_at_end_circuit: Option<f64>,
+    pub voltage_at_receiving_end: Option<f64>,
+    pub percent_voltage_drop: Option<f64>,
     pub from_node_name: String,
     pub to_node_name: String,
     /// The breaker rating when the circuit is set to use it as its current.
@@ -39,57 +40,84 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         return Vec::new();
     };
     // Drop at the end of each node's run, as a fraction of that run's nominal voltage,
-    // so a 230 V branch can continue from a 400 V feeder.
-    let mut end_fraction: HashMap<&str, f64> = HashMap::new();
+    // so a 230 V branch can continue from a 400 V feeder: the runs known so far, and the
+    // first run above (or at) the node with no drop to add, which leaves its total unknown.
+    let mut end_fraction: HashMap<&str, (f64, Option<String>)> = HashMap::new();
     let mut rows = Vec::new();
     for node in graph.preorder(root) {
         let computed = load_row(graph, node, memo);
         let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
-        let parent_end_fraction = node
+        // Parents come first in preorder; the root adds nothing.
+        let (parent_end_fraction, parent_unknown) = node
             .parent_id
             .as_deref()
-            .and_then(|id| end_fraction.get(id).copied());
+            .and_then(|id| end_fraction.get(id).cloned())
+            .unwrap_or((0.0, None));
         // PEC 2017 App. D Ex. D15: VD = k·I·Z, k = 1.732 for three-phase (line to line:
         // 400 V on wye, 230 V on delta) and 2 for single-phase (230 V), over the
-        // circuit's own nominal voltage.
+        // circuit's own nominal voltage. Z by default is Table 10.1.1.9's effective Z at
+        // 0.85 PF (Note 2; 250 mm² in steel 0.050 Ω per 305 m), or Note 2's formula at the
+        // circuit's power factor; D15's own |R + jXL| (0.0561) is reached only through the
+        // Z override.
         let is_three_phase = computed.phase == crate::phases::ALL_PHASES;
         let nominal_voltage = computed.voltage;
         let k = if is_three_phase { SQRT_3 } else { 2.0 };
         let conductor_size =
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size);
-        let length = crate::sizing::overridden(node.overrided_length).or(node.length);
-        let z = crate::sizing::overridden(node.overrided_z)
-            .or_else(|| effective_z(conductor_size, Conduit::of(node.conduit_type.as_deref())));
+        let length =
+            num::positive(crate::sizing::overridden(node.overrided_length).or(node.length));
+        let z = crate::sizing::overridden(node.overrided_z).or_else(|| {
+            effective_z_at(
+                conductor_size,
+                Conduit::of(node.conduit_type.as_deref()),
+                node.power_factor,
+            )
+        });
         // Ohms of this run: Table 10.1.1.9 gives Ω per 305 m. D15 carries it unrounded
-        // into VD (1.732 × 295 A × 0.0561 Ω × 15.2 / 305 = 1.428 V); 0.0001 Ω is display only.
+        // into VD (with its overridden 0.0561 Ω: 1.732 × 295 A × 0.0561 × 15.2 / 305 =
+        // 1.428 V); 0.0001 Ω is display only.
         // Parallel sets (3.10.2.1(H)) each carry an equal share, so the run is Z / sets,
         // as in the short-circuit study.
         let sets = num::positive(node.conductor_sets).unwrap_or(1.0);
-        let run_z = (length.unwrap_or(f64::NAN) * z.unwrap_or(f64::NAN)) / 305.0 / sets;
-        let actual_z = num::round(run_z, 4);
+        let run_z = length.zip(z).map(|(length, z)| length * z / 305.0 / sets);
+        let actual_z = run_z.map(|run_z| num::round(run_z, 4));
         // The switch puts the breaker rating in the current column; the drop runs on what it shows.
         let current = if node.is_at_used_as_currents_value == Some(true) {
             computed.at
         } else {
             computed.current
         };
-        let voltage_per_segment = num::round(k * current * run_z, 4);
-        // Parents come first in preorder; the root (and a feeder with no drop) adds nothing.
-        let voltage_at_end_circuit = num::round(
-            parent_end_fraction.unwrap_or(0.0) * nominal_voltage + voltage_per_segment,
+        let voltage_per_segment = run_z.map(|run_z| num::round(k * current * run_z, 4));
+        // A run with no length or listed size has no drop to add: the total below it is
+        // unknown, never the known part shown as the whole.
+        let unknown = parent_unknown.or_else(|| {
+            (length.is_none() || z.is_none()).then(|| {
+                Some(to_node_name(node))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "an unnamed run".into())
+            })
+        });
+        let known_end = num::round(
+            parent_end_fraction * nominal_voltage
+                + voltage_per_segment.map_or(0.0, num::finite_or_zero),
             4,
         );
-        let voltage_at_receiving_end = nominal_voltage - voltage_at_end_circuit;
-        let percent_voltage_drop = num::round(
-            (1.0 - voltage_at_receiving_end / nominal_voltage) * 100.0,
-            4,
-        );
-        end_fraction.insert(&node.id, voltage_at_end_circuit / nominal_voltage);
-        let notes = recommendation_notes(
+        let voltage_at_end_circuit = unknown.is_none().then_some(known_end);
+        let voltage_at_receiving_end = voltage_at_end_circuit.map(|end| nominal_voltage - end);
+        let percent_voltage_drop = voltage_at_receiving_end
+            .map(|receiving| num::round((1.0 - receiving / nominal_voltage) * 100.0, 4));
+        // What is known is a floor of the total, so past 5 % it is said all the same.
+        let mut notes = recommendation_notes(
             node,
-            voltage_per_segment / nominal_voltage * 100.0,
-            percent_voltage_drop,
+            voltage_per_segment.map(|v| v / nominal_voltage * 100.0),
+            known_end / nominal_voltage * 100.0,
         );
+        if let Some(run) = &unknown {
+            notes.push(format!(
+                "Total drop unknown: {run} has no length or listed size"
+            ));
+        }
+        end_fraction.insert(&node.id, (known_end / nominal_voltage, unknown));
         rows.push(VoltageDropRow {
             id: node.id.clone(),
             z,
@@ -113,7 +141,7 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
 /// feeders and branch circuits together to the farthest outlet, gives reasonable efficiency.
 fn recommendation_notes(
     node: &crate::model::Node,
-    segment_percent: f64,
+    segment_percent: Option<f64>,
     total_percent: f64,
 ) -> Vec<String> {
     let (run, fpn) = if node.node_type == "panel" {
@@ -122,7 +150,7 @@ fn recommendation_notes(
         ("Branch circuit", "2.10.2.2(A) FPN No. 4")
     };
     let mut notes = Vec::new();
-    if segment_percent > 3.0 {
+    if segment_percent.is_some_and(|p| p > 3.0) {
         notes.push(format!("{run} drop over 3 % ({fpn})"));
     }
     if total_percent > 5.0 {

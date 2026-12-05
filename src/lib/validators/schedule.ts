@@ -31,7 +31,7 @@ const COMPUTED_CIRCUIT_ENTRIES = {
 	balanced_current: v.optional(v.number()),
 	/** Three-phase panels: largest deviation of the phase (or line pair) VA from their average, in % (NEMA MG-1 14.35; PEC 2017 sets none). */
 	unbalance: v.optional(v.number()),
-	/** Allowable ampacity of the conductors, all sets: the lower of the termination limit (PEC 2017 1.10.1.14(C)) and the corrected ampacity (3.10.2.6(B)); absent where the code gives none. */
+	/** Allowable ampacity of the conductors, all sets: the lower of the termination limit (PEC 2017 1.10.1.15(C)) and the corrected ampacity (3.10.2.6(B)); absent where the code gives none. */
 	ampacity: v.optional(v.number()),
 	/** A motor's largest overload relay rating, from its nameplate current (PEC 2017 4.30.3.2(A)(1)); absent without one. */
 	overload: v.optional(v.number()),

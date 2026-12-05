@@ -760,3 +760,35 @@ fn an_overridden_frame_is_never_below_the_trip() {
     assert_eq!(rows[&load]["at"], 100.0);
     assert_eq!(rows[&load]["ampere_frames"], 100.0);
 }
+
+/// A refused edit leaves the session as it was, byte for byte: every node document and
+/// every computed row of the snapshot, the voltage drops and the short circuits. The frame
+/// refusal is the one that stores the edit, recomputes, then rolls it back
+/// (`Session::commit`, `frame_error`); the pole refusal is planned before anything is stored
+/// (2.40.1.15).
+#[test]
+fn a_refused_edit_leaves_the_whole_snapshot_unchanged() {
+    let set = |id: &str, fields: Value| json!({ "patches": [{ "id": id, "set": fields }] });
+    let mut session = session("one_phase");
+    let load = add_load(&mut session, "P", "lighting_load", 1.0);
+    add_load(&mut session, "P", "convenience_outlet", 2.0);
+    let state = |session: &mut Session| {
+        let snapshot = run(session, "snapshot", json!({})).unwrap().to_string();
+        let drops = serde_json::to_string(&session.voltage_drops()).unwrap();
+        let faults = serde_json::to_string(&session.short_circuits()).unwrap();
+        (snapshot, drops, faults)
+    };
+    let before = state(&mut session);
+    for refused in [
+        // Stored, recomputed (the load's and the panel's rows change), then rolled back.
+        set(
+            &load,
+            json!({ "overrided_at": 100, "overrided_ampere_frames": 50 }),
+        ),
+        // Refused by the plan.
+        set(&load, json!({ "pole": "1" })),
+    ] {
+        assert!(run(&mut session, "patch_nodes", refused).is_err());
+        assert_eq!(state(&mut session), before);
+    }
+}

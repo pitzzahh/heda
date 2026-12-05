@@ -35,6 +35,14 @@ fn table_4_30_14_4_25_hp_motor_round_trips_44_a() {
 }
 
 #[test]
+fn table_4_30_14_4_5_hp_motor_va_is_rounded_to_the_hundredth() {
+    // 5 hp at 400 V is 9.7 A (Table 4.30.14.4, PDF p. 395): 400 × 1.732 × 9.7 = 6 720.16 VA,
+    // not the float product 6 720.159999999999 the schedule used to show.
+    let va = volt_ampere(Some(THREE_P_MOTOR_HORSE_POWER), 1.0, 9.7, WYE_LINE_VOLTAGE);
+    assert_eq!(va, 6_720.16);
+}
+
+#[test]
 fn rated_current_motors_multiply_by_quantity() {
     let va = volt_ampere(
         Some(THREE_P_MOTOR_RATED_CURRENT),

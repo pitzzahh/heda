@@ -95,6 +95,12 @@ export const shortCircuitColumns = <T extends ShortCircuit>(): ColumnDef<T>[] =>
 				accessorKey: 'supply_fault_current',
 				header: () => 'Isc (A)',
 				cell: (info) => formatAmperes(info.getValue<number | null>())
+			},
+			{
+				// PEC 2017 App. D Ex. D14 step 9.5: symmetrical × 1.25; breakers are rated on the symmetrical.
+				accessorKey: 'supply_fault_current_asymmetrical',
+				header: () => 'Asym. (A)',
+				cell: (info) => formatAmperes(info.getValue<number | null>())
 			}
 		]
 	},

@@ -8,26 +8,23 @@ use std::sync::LazyLock;
 
 /// The PEC 2017 sizing revision new files start at; older files migrate up to it once
 /// (`migrate::pec_2017_sizing`).
-pub const PEC_2017_REVISION: u32 = 4;
+pub const PEC_2017_REVISION: u32 = 5;
 
 /// The fields of a new circuit: one set of two THHN copper conductors with a TW
 /// copper EGC in PVC, on a 2-pole breaker of the unmarked 5 kA rating (PEC 2017
 /// 2.40.7.4(C), `tables::UNMARKED_BREAKER_INTERRUPTING_RATING_KA`), sized from its
 /// load rather than its trip.
 pub fn node_defaults() -> Map<String, Value> {
-    let Value::Object(defaults) = json!({
-        "conductor_sets": 1,
-        "conductor_qty": 2,
-        "conductor_insulation": "THHN-Cu",
-        "egc_insulation": "TW-Cu",
-        "conduit_type": "PVC",
-        "pole": "2",
-        "kaic": "5",
-        "is_at_used_as_currents_value": false
-    }) else {
-        unreachable!("a JSON object literal")
-    };
-    defaults
+    Map::from_iter([
+        ("conductor_sets".into(), json!(1)),
+        ("conductor_qty".into(), json!(2)),
+        ("conductor_insulation".into(), json!("THHN-Cu")),
+        ("egc_insulation".into(), json!("TW-Cu")),
+        ("conduit_type".into(), json!("PVC")),
+        ("pole".into(), json!("2")),
+        ("kaic".into(), json!("5")),
+        ("is_at_used_as_currents_value".into(), json!(false)),
+    ])
 }
 
 /// Fills the fields `node` lacks from `node_defaults`; a field it has, even null, stays.

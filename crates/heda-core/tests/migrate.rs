@@ -248,6 +248,20 @@ fn marks_dwelling_circuits_only_once() {
         .is_none());
 }
 
+/// The revision-2 dwelling-circuit step runs on files below revision 2 only: a file
+/// already at revision 3 whose user cleared a preset's marker keeps it cleared, and its VA.
+#[test]
+fn a_revision_3_file_keeps_its_dwelling_circuits_as_saved() {
+    let mut nodes = legacy_nodes();
+    nodes[0]["highest_unit_form"]["pec_2017_revision"] = json!(3);
+    nodes[2]["load_data"]["load_description"] = json!("1 - Laundry Circuit Load");
+    nodes[2]["load_data"]["config_preference"] = json!("DEFAULT");
+    nodes[2]["load_data"]["varies"] = json!("2000");
+    let nodes = migrate(nodes);
+    assert!(nodes[2]["load_data"].get("dwelling_circuit").is_none());
+    assert_eq!(nodes[2]["load_data"]["varies"], "2000");
+}
+
 /// Old Appendix C metric designators become the PEC 2017 Table 10.1.1.4 trade sizes.
 #[test]
 fn maps_old_conduit_overrides_to_trade_sizes() {
@@ -355,4 +369,28 @@ fn revision_4_names_default_lighting_presets_in_va() {
     let description = |id| by_id(&nodes, id)["load_data"]["load_description"].clone();
     assert_eq!(description("default"), "4 - Lighting Outlet (100 VA)");
     assert_eq!(description("custom"), "4 - Lighting Outlet (100W)");
+}
+
+/// Revision 5: the clothes dryer preset is marked a household dryer (PEC 2017 2.20.3.15),
+/// once; a file already at revision 5 keeps what its user saved.
+#[test]
+fn marks_the_dryer_preset_once() {
+    let mut nodes = legacy_nodes();
+    nodes[0]["highest_unit_form"]["pec_2017_revision"] = json!(4);
+    nodes[2]["load_data"]["load_description"] = json!("1 - Clothes Dryer (5000 VA)");
+    nodes[2]["load_data"]["load_type"] = json!("convenience_outlet");
+    let mut other = nodes[2].clone();
+    other["id"] = json!("other");
+    other["load_data"]["load_description"] = json!("1 - Dryer outlet");
+    nodes.push(other);
+    let mut nodes = migrate(nodes);
+    assert_eq!(nodes[2]["load_data"]["appliance"], "dryer");
+    assert!(by_id(&nodes, "other")["load_data"]
+        .get("appliance")
+        .is_none());
+    nodes[2]["load_data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("appliance");
+    assert!(migrate(nodes)[2]["load_data"].get("appliance").is_none());
 }

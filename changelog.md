@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0-9] - 2026-12-05
+
+Files saved by this version are migrated to PEC revision 5 when opened: rows named after the dryer preset are marked as dryers.
+
+### Added
+
+- Conductors are sized on the load where 2.40.1.4(B) allows the next standard breaker rating up (800 A and less)
+- A transformer with a primary over 1000 V protects its secondary by Table 4.50.1.3(A)
+- Article 2.20 demand factors for dryers (Table 2.20.3.15, at least 5000 VA each), cooking appliances (Table 2.20.3.16), four or more fastened-in-place appliances (2.20.3.14) and receptacles outside dwellings (Table 2.20.3.5)
+- A circuit's power factor sets its voltage-drop impedance by Table 10.1.1.9 Note 2
+- Low-speed synchronous motors are protected at 200 % (Table 4.30.4.2 note 3)
+- Short circuit shows the asymmetrical fault current (App. D Ex. D14 step 9.5)
+- THHN in a rooftop raceway is flagged as a wet location (3.0.1.9, 3.10.2.1(C))
+
+### Changed
+
+- Transformer and generator loads on the riser are the demand-applied calculated load
+- Coordination reads every device's fault current at its supply bus (2.40.2.1)
+- The sample projects are PEC-compliant at the current revision
+- PEC 2017 citations corrected throughout, including 1.10.1.15(C) for termination temperatures
+
+### Fixed
+
+- A feeder of one motor got a breaker one rating low on delta and single-phase panels
+- A circuit with no breaker rating no longer gets a 2.0 mm² conductor and conduit, and a dwelling circuit over 20 A says to split the load
+- Conduit fill counts the equipment grounding conductor at its own area
+- The 2.30.6.10 service minimum is checked on every service, including circuits wired straight on it
+- A dwelling over 150 m² keeps lighting at 100 % (2.20.3.23) when its area is split across rows
+- A total voltage drop below a run without a length or listed size is shown as unknown, not left blank
+- The bonding jumper stays at 12.5 % past 4000 mm²
+- A custom load saves without touching Continuous, and a panel or load moves by its supply alone
+- Reloading the window on a schedule page shows the schedule again
+- A motor's VA is rounded to the hundredth
+- The same workbook export on the same day is the same file
+
 ## [2.9.0-8] - 2026-12-02
 
 Files saved by this version are migrated to PEC revision 4 when opened: saved circuits pick up the corrected pole counts and sizes below.

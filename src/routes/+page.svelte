@@ -48,7 +48,7 @@
 	import { getSelectNodesToDeleteState } from '#lib/hooks/select-nodes-to-delete.svelte.js';
 	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
 	import { onMount } from 'svelte';
-	import * as pj from '../../package.json';
+	import { version } from '#lib/version.js';
 
 	const project_state = getProjectState();
 	const select_nodes_to_delete_state = getSelectNodesToDeleteState();
@@ -108,7 +108,7 @@
 					undo_redo_state.setHasUnsavedActions();
 					toast.info('Sizes recalculated with PEC 2017', {
 						description:
-							'Breakers, conductors and conduits now follow PEC 2017: conductors by insulation, ambient and conduit fill (3.10.2.6(B)) and terminal rating (1.10.1.14(C)), 125% only on continuous loads (2.10.2.3(A)), 20 A dwelling circuits (2.10.1.11(C)), motor feeders by 4.30.2.4 and 4.30.5, and a breaker pole on each ungrounded conductor (2.40.1.15). Review the schedule, then save to keep the update.',
+							'Breakers, conductors and conduits now follow PEC 2017: conductors by insulation, ambient and conduit fill (3.10.2.6(B)) and terminal rating (1.10.1.15(C)), 125% only on continuous loads (2.10.2.3(A)), 20 A dwelling circuits (2.10.1.11(C)), motor feeders by 4.30.2.4 and 4.30.5, and a breaker pole on each ungrounded conductor (2.40.1.15). Review the schedule, then save to keep the update.',
 						duration: 15_000
 					});
 				}
@@ -275,7 +275,7 @@
 			<span class="text-sm font-semibold tracking-tight">HEDA</span>
 		</div>
 		<div class="flex items-center gap-2">
-			{#if isPreviewVersion(pj.version)}
+			{#if isPreviewVersion(version)}
 				<span
 					class="flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary"
 					title="Not production ready: check results against PEC 2017 before using them."
@@ -284,7 +284,7 @@
 					Preview
 				</span>
 			{/if}
-			<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{pj.version}</span>
+			<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{version}</span>
 		</div>
 	</header>
 

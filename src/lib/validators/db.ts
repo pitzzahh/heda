@@ -3,9 +3,11 @@ import { ARC_FLASH_EQUIPMENT_FIELD } from './arc-flash.js';
 import {
 	TRANSFORMER_KVA_FIELD,
 	TRANSFORMER_Z_PERCENT_FIELD,
+	TRANSFORMER_PRIMARY_OVER_1000_V_FIELD,
 	UTILITY_SC_KVA_FIELD
 } from './short-circuit.js';
 import { GENERATOR_KVA_FIELD } from './generator.js';
+import { POWER_FACTOR_FIELD } from './voltage-drop.js';
 import { PHASE_ASSIGNMENT_FIELD } from './shared.js';
 import { SOLAR_PV_SCHEMA } from './solar.js';
 import { TITLE_BLOCK_SCHEMA } from './title-block.js';
@@ -45,6 +47,8 @@ export const NODE_DOC_SCHEMA = v.object({
 	length: v.optional(v.number()),
 	overrided_length: v.optional(v.number()),
 	overrided_z: v.optional(v.number()),
+	/** The circuit's power factor for its voltage drop; absent is Table 10.1.1.9's 0.85. */
+	power_factor: v.optional(POWER_FACTOR_FIELD),
 	is_at_used_as_currents_value: v.optional(v.boolean()),
 	/** The engineer's documented selective coordination of this device (PEC 2017 7.0.6.3). */
 	coordination_reference: v.optional(v.string()),
@@ -85,7 +89,9 @@ export const NODE_DOC_SCHEMA = v.object({
 			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
 			motor_type: v.optional(v.string()),
 			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
-			occupancy: v.optional(v.string())
+			occupancy: v.optional(v.string()),
+			/** The household appliance a load is (PEC 2017 2.20.3.14-2.20.3.16); absent is none. */
+			appliance: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(
@@ -95,6 +101,7 @@ export const NODE_DOC_SCHEMA = v.object({
 			utility_sc_kva: v.optional(UTILITY_SC_KVA_FIELD),
 			transformer_kva: v.optional(TRANSFORMER_KVA_FIELD),
 			transformer_z_percent: v.optional(TRANSFORMER_Z_PERCENT_FIELD),
+			transformer_primary_over_1000_v: TRANSFORMER_PRIMARY_OVER_1000_V_FIELD,
 			/** false when the supply is a feeder, not the utility service; absent means service (PEC 2017 2.30.6.10). */
 			is_service: v.optional(v.boolean()),
 			/** A dwelling unit of at most 50 m² (PEC 2017 2.10.1.11(C)(5), 2.30.6.10(B)); absent means no. */

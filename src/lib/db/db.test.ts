@@ -103,7 +103,7 @@ describe('db', () => {
 			phase: default_phases.ONE_PHASE
 		});
 		const root = getNode(single!.root_node_id)!;
-		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 4 });
+		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 5 });
 		expect(root.highest_unit_form?.wye_circuit_defaults).toBeUndefined();
 		// The engine completes a root with the defaults every inserted node gets.
 		expect(root).toMatchObject({
@@ -356,7 +356,7 @@ describe('db', () => {
 					length: 5,
 					conductor_sets: 2,
 					conductor_qty: 2,
-					overrided_at: 250,
+					overrided_at: 300,
 					panel_data: {
 						name: 'LP-F',
 						ambient_temperature: 30,
@@ -367,10 +367,43 @@ describe('db', () => {
 			]
 		});
 		await settled();
-		// 250 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 %, 125 A a set (sets
-		// in parallel are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A,
-		// 60 mm² 136 A (and 155 A at its 75 °C terminations).
+		// 300 A on 2 sets × 2 wires: 4 current-carrying conductors at 80 % (sets in parallel
+		// are 50 mm² and up, 3.10.2.1(H)(1)); 50 mm² THHN is 150 A × 0.8 = 120 A a set, 240 A,
+		// whose next standard rating up is 250 A (2.40.1.4(B)); 60 mm² 136 A a set, 272 A (and
+		// 155 A at its 75 °C terminations). Not derated, 2 × 140 A = 280 A would take 300 A.
 		expect(getNodeById('f')?.conductor_size).toBe(60);
+	});
+
+	it("marks an older file's dryer preset for Table 2.20.3.15 (PEC 2017 2.20.3.15)", async () => {
+		resetData();
+		await loadCurrentProject({
+			project: { id: 'p1', settings: {}, root_node_id: 'root' },
+			nodes: [
+				{
+					id: 'root',
+					node_type: 'root',
+					child_ids: ['d'],
+					highest_unit_form: { phase: default_phases.ONE_PHASE, pec_2017_revision: 4 } as never
+				},
+				{
+					id: 'd',
+					node_type: 'load',
+					circuit_number: 1,
+					parent_id: 'root',
+					child_ids: [],
+					load_data: {
+						load_description: '1 - Clothes Dryer (5000 VA)',
+						quantity: 1,
+						varies: '5000',
+						continuous: true,
+						load_type: 'convenience_outlet',
+						config_preference: 'DEFAULT'
+					} as never
+				}
+			]
+		});
+		await settled();
+		expect(getNodeById('d')?.load_data?.appliance).toBe('dryer');
 	});
 
 	it('rates branch breakers by duty and dwelling circuit (PEC 2017 2.10.2.3(A), 2.10.1.11(C))', async () => {
@@ -1049,7 +1082,7 @@ describe('incremental writes and reads', () => {
 			distribution_unit: 'Transformer',
 			phase: default_phases.ONE_PHASE,
 			pec_2017_sizing: true,
-			pec_2017_revision: 4,
+			pec_2017_revision: 5,
 			...source
 		});
 		expect(await updateShortCircuitSource(a.id, source)).toBeUndefined();
@@ -1589,15 +1622,17 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		expect(getNode(mdp.id)!.child_ids).not.toContain(a.id);
 	});
 
-	it('keeps the drop of loads under feeders that drop nothing', async () => {
+	it('leaves the total unknown under feeders with no length, and names them', async () => {
+		// A run of 0 m is a length never entered: its drop is unknown, so no total below it
+		// is shown as complete (2.10.2.2(A) FPN No. 4's 5 % is on the whole run).
 		const { mdp, lp1, lp1_load } = await buildWyeTree();
 		await patchNode(mdp.id, { length: 0 });
 		await patchNode(lp1.id, { length: 0 });
 		const rows = new Map((await getComputedVoltageDropsAsync()).map((row) => [row.id, row]));
-		expect(rows.get(lp1.id)!.voltage_at_end_circuit).toBe(0);
 		const load = rows.get(lp1_load.id)!;
 		expect(load.voltage_per_segment).toBeGreaterThan(0);
-		expect(load.voltage_at_end_circuit).toBe(load.voltage_per_segment);
+		expect(load.voltage_at_end_circuit).toBeNull();
+		expect(load.notes).toContain('Total drop unknown: MDP has no length or listed size');
 	});
 
 	it('undoing a move puts the phase pick back', async () => {

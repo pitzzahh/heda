@@ -4,8 +4,9 @@ use heda_core::model::load_types::*;
 use heda_core::model::motor_types::*;
 use heda_core::sizing::*;
 
-/// A panel ("Main") sizes its conductor from the breaker rating, so `at` is the ampacity
-/// asked for; heda's default conductor is THHN, 90 °C, at 30 °C ambient.
+/// A conductor sized on the breaker rating (no 2.40.1.4(B) next size up, as on a
+/// multioutlet circuit), so `at` is the ampacity asked for; heda's default conductor is
+/// THHN, 90 °C, at 30 °C ambient.
 fn panel(at: f64) -> ConductorInput<'static> {
     ConductorInput {
         sets: 1.0,
@@ -16,6 +17,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         current: 0.0,
         rating: Rating::C90,
         design_letter: false,
+        next_up: false,
     }
 }
 
@@ -227,6 +229,36 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
             ampere_trip(16.0, Some(CONVENIENCE_OUTLET), true, true, 1.0),
             20.0
         );
+        // Without a breaker nothing protects a conductor, so none is sized (2.40.1.4: 2.0
+        // mm² is a 15 A conductor, (D)), nor its EGC or conduit, and the row says to split.
+        let row = |load_data: serde_json::Value| {
+            let tree = vec![
+                serde_json::json!({ "id": "root", "node_type": "root",
+                    "highest_unit_form": { "phase": "one_phase", "is_service": false } }),
+                serde_json::json!({ "id": "L", "node_type": "load", "parent_id": "root",
+                    "circuit_number": 1, "conductor_sets": 1, "conductor_qty": 2,
+                    "load_data": load_data }),
+            ];
+            let mut session = heda_core::session::Session::default();
+            session.open(serde_json::json!({}), tree).unwrap().rows["L"].clone()
+        };
+        let dwelling = row(
+            serde_json::json!({ "load_type": CONVENIENCE_OUTLET, "quantity": 1,
+            "varies": 4000, "continuous": true, "dwelling_circuit": "small_appliance" }),
+        );
+        assert_eq!(dwelling.at, 0.0);
+        assert_eq!(dwelling.conductor_size, -1.0);
+        assert_eq!(dwelling.egc_size, Egc::Size(-1.0));
+        assert_eq!(dwelling.conduit_size, Conduit::Size(-1.0));
+        assert!(dwelling
+            .breaker_warning
+            .is_some_and(|w| w.contains("2.10.1.11(C) circuits are 20 A: split this load")));
+        // A multioutlet circuit past 2.10.2.1's 50 A: 13000 VA ÷ 230 V = 56.5 A.
+        let multioutlet = row(
+            serde_json::json!({ "load_type": LIGHTING_LOAD, "quantity": 2,
+            "varies": 6500, "continuous": false }),
+        );
+        assert_eq!((multioutlet.at, multioutlet.conductor_size), (0.0, -1.0));
     }
 
     #[test]
@@ -326,14 +358,14 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
 
 /// Every expectation below is worked by hand from PEC 2017 Table 3.10.2.6(B)(16) (p. 174),
 /// Table 3.10.2.6(B)(2)(a) (p. 170) and Table 3.10.2.6(B)(3)(a) (p. 172): a conductor must
-/// meet its terminations (1.10.1.14(C)(1)) and, separately, its conditions of use
+/// meet its terminations (1.10.1.15(C)(1)) and, separately, its conditions of use
 /// (3.10.2.6(B)), as App. D Ex. D21 sets out.
 mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
     use super::*;
 
     #[test]
     fn circuits_of_100_a_or_less_terminate_on_the_60_c_column() {
-        // 1.10.1.14(C)(1)(a)
+        // 1.10.1.15(C)(1)(a)
         for (at, size) in [
             (15.0, 2.0),
             (20.0, 3.5),
@@ -349,7 +381,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn circuits_over_100_a_terminate_on_the_75_c_column() {
-        // 1.10.1.14(C)(1)(b): 38 mm² is 115 A at 75 °C, 50 mm² 140 A, 60 mm² 155 A.
+        // 1.10.1.15(C)(1)(b): 38 mm² is 115 A at 75 °C, 50 mm² 140 A, 60 mm² 155 A.
         for (at, size) in [
             (110.0, 38.0),
             (125.0, 50.0),
@@ -387,7 +419,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         assert_eq!(conductor_size(motor), 5.5);
     }
 
-    /// PEC 2017 1.10.1.14(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
+    /// PEC 2017 1.10.1.15(C)(1)(a)(4) (PDF p.45): on a circuit of 100 A or less, a motor
     /// marked design B, C or D may use conductors rated 75 °C or more at their 75 °C ampacity.
     #[test]
     fn a_design_b_c_or_d_motor_terminates_at_75_c_1_10_1_14_c_1_a_4() {
@@ -431,7 +463,7 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
 
     #[test]
     fn tw_cannot_terminate_a_circuit_over_100_a() {
-        // 1.10.1.14(C)(1)(b) takes conductors rated 75 °C or more; THWN gives 38 mm² (115 A).
+        // 1.10.1.15(C)(1)(b) takes conductors rated 75 °C or more; THWN gives 38 mm² (115 A).
         assert_eq!(conductor_size(at_ambient(110.0, Rating::C60, 30.0)), -1.0);
         assert_eq!(conductor_size(at_ambient(110.0, Rating::C75, 30.0)), 38.0);
     }
@@ -463,7 +495,8 @@ mod conductor_size_pec_2017_3_10_2_6_b_and_1_10_1_14_c_1 {
         // D9 (p. 1052): 34 A × 1.25 = 42 A on a 100 A ITD breaker; "Use three 14 mm² THW
         // wires. Ampacity of 14 mm² THW at 40°C ambient is 65 Amperes x 0.88 = 57.2 Amperes."
         // THW is in the 75 °C column. 8.0 mm² fails at its 60 °C terminations (40 A).
-        assert!((corrected_ampacity(14.0, Rating::C75, 40.0, 1.0) - 57.2).abs() < 1e-9);
+        assert!(corrected_ampacity(14.0, Rating::C75, 40.0, 1.0)
+            .is_some_and(|a| (a - 57.2).abs() < 1e-9));
         let motor = ConductorInput {
             sizing: Sizing::Load(THREE_P_MOTOR_RATED_CURRENT),
             current: 34.0,
@@ -599,42 +632,63 @@ mod conduit_size_pec_2017_ch_10_tables_10_1_1_1_10_1_1_4_and_10_1_1_5 {
     #[test]
     fn three_2_0_mm2_fit_15_mm() {
         // 3 × 6.2 = 18.6 mm² ≤ 56 mm² (40 % of 15 mm)
-        assert_eq!(conduit_size(2.0, 3.0, Rating::C90), Conduit::Size(15.0));
+        assert_eq!(
+            conduit_size(2.0, 3.0, Rating::C90, None),
+            Conduit::Size(15.0)
+        );
     }
 
     #[test]
     fn two_3_5_mm2_use_the_31_percent_column() {
-        assert_eq!(conduit_size(3.5, 2.0, Rating::C90), Conduit::Size(15.0));
+        assert_eq!(
+            conduit_size(3.5, 2.0, Rating::C90, None),
+            Conduit::Size(15.0)
+        );
     }
 
     #[test]
     fn one_conductor_uses_the_53_percent_column() {
         // 236 / 254.5 = 0.93 ≥ 0.8 → 125 mm² in 25 mm; 236 / 298.6 = 0.79 → 150 mm² needs 32 mm
-        assert_eq!(conduit_size(125.0, 1.0, Rating::C90), Conduit::Size(25.0));
-        assert_eq!(conduit_size(150.0, 1.0, Rating::C90), Conduit::Size(32.0));
+        assert_eq!(
+            conduit_size(125.0, 1.0, Rating::C90, None),
+            Conduit::Size(25.0)
+        );
+        assert_eq!(
+            conduit_size(150.0, 1.0, Rating::C90, None),
+            Conduit::Size(32.0)
+        );
     }
 
     #[test]
     fn five_and_six_14_mm2() {
-        assert_eq!(conduit_size(14.0, 5.0, Rating::C90), Conduit::Size(25.0));
-        assert_eq!(conduit_size(14.0, 6.0, Rating::C90), Conduit::Size(32.0));
+        assert_eq!(
+            conduit_size(14.0, 5.0, Rating::C90, None),
+            Conduit::Size(25.0)
+        );
+        assert_eq!(
+            conduit_size(14.0, 6.0, Rating::C90, None),
+            Conduit::Size(32.0)
+        );
     }
 
     #[test]
     fn four_100_mm2_need_65_mm() {
         // 742 / 208.7 = 3.56 → 3 (50 mm too small); 1064 / 208.7 = 5.1 → 65 mm
-        assert_eq!(conduit_size(100.0, 4.0, Rating::C90), Conduit::Size(65.0));
+        assert_eq!(
+            conduit_size(100.0, 4.0, Rating::C90, None),
+            Conduit::Size(65.0)
+        );
     }
 
     #[test]
     fn sizes_missing_from_table_10_1_1_5_take_the_next_larger_area() {
         assert_eq!(
-            conduit_size(175.0, 4.0, Rating::C90),
-            conduit_size(200.0, 4.0, Rating::C90)
+            conduit_size(175.0, 4.0, Rating::C90, None),
+            conduit_size(200.0, 4.0, Rating::C90, None)
         );
         assert_eq!(
-            conduit_size(400.0, 4.0, Rating::C90),
-            conduit_size(500.0, 4.0, Rating::C90)
+            conduit_size(400.0, 4.0, Rating::C90, None),
+            conduit_size(500.0, 4.0, Rating::C90, None)
         );
     }
 
@@ -642,23 +696,85 @@ mod conduit_size_pec_2017_ch_10_tables_10_1_1_1_10_1_1_4_and_10_1_1_5 {
     fn tw_insulated_conductors_use_the_tw_areas() {
         // TW 5.5 mm² is 15.9 mm²; 4 conductors = 63.6 mm² > the 56 mm² a 15 mm PVC 80
         // carries for over two, so 20 mm; THHN, 13.9 mm² each, needs only 15 mm.
-        assert_eq!(conduit_size(5.5, 4.0, Rating::C60), Conduit::Size(20.0));
-        assert_eq!(conduit_size(5.5, 4.0, Rating::C90), Conduit::Size(15.0));
-        assert_eq!(conduit_size(2.0, 1.0, Rating::C60), Conduit::Size(15.0));
-        assert_eq!(conduit_size(500.0, 8.0, Rating::C60), Conduit::Size(-1.0));
+        assert_eq!(
+            conduit_size(5.5, 4.0, Rating::C60, None),
+            Conduit::Size(20.0)
+        );
+        assert_eq!(
+            conduit_size(5.5, 4.0, Rating::C90, None),
+            Conduit::Size(15.0)
+        );
+        assert_eq!(
+            conduit_size(2.0, 1.0, Rating::C60, None),
+            Conduit::Size(15.0)
+        );
+        assert_eq!(
+            conduit_size(500.0, 8.0, Rating::C60, None),
+            Conduit::Size(-1.0)
+        );
+    }
+
+    /// Ch. 10 Table 10.1.1.1 (PDF 957, printed 932) Note 3: the EGC counts with its actual
+    /// dimensions; Note 6: different sizes take actual areas; Note 7 rounds only a set all
+    /// of the same size. Three 5.5 mm² THHN and a 5.5 mm² TW EGC (Table 10.1.1.5) fill
+    /// 3 × 13.9 + 15.9 = 57.6 mm², past the 56 mm² of 15 mm Schedule 80 (Table 10.1.1.4,
+    /// over 2 at 40 %): 20 mm. Four THHN of one area (13.9 each, 55.6 mm²) still fit 15 mm.
+    #[test]
+    fn the_egc_counts_with_its_own_area() {
+        use heda_core::tables::{CONDUIT_FILL_AREAS, THHN_CONDUCTOR_AREAS, TW_CONDUCTOR_AREAS};
+        let area = |table: &[(f64, f64)]| table.iter().find(|(s, _)| *s == 5.5).unwrap().1;
+        let fill = 3.0 * area(&THHN_CONDUCTOR_AREAS) + area(&TW_CONDUCTOR_AREAS);
+        assert!(fill > CONDUIT_FILL_AREAS[0].3 && fill <= CONDUIT_FILL_AREAS[1].3);
+        let egc = |size, rating| Some((size, rating));
+        assert_eq!(
+            conduit_size(5.5, 3.0, Rating::C90, egc(5.5, Rating::C60)),
+            Conduit::Size(20.0)
+        );
+        assert_eq!(
+            conduit_size(5.5, 3.0, Rating::C90, egc(5.5, Rating::C90)),
+            Conduit::Size(15.0)
+        );
+        // A smaller EGC: 3 × 13.9 + 9.1 (2.0 mm² TW) = 50.8 mm², 15 mm.
+        assert_eq!(
+            conduit_size(5.5, 3.0, Rating::C90, egc(2.0, Rating::C60)),
+            Conduit::Size(15.0)
+        );
+        // On a row: the EGC's own size and insulation (TW-Cu, defaults.rs, on every opened node).
+        let row = |egc_insulation: &str| {
+            let mut circuit = serde_json::json!({ "id": "L", "node_type": "load",
+                "parent_id": "root", "circuit_number": 1, "conductor_sets": 1,
+                "conductor_qty": 3, "overrided_conductor_size": 5.5, "overrided_egc_size": 5.5,
+                "load_data": { "load_type": THREE_P_EQUIPMENT, "quantity": 1, "varies": 5000 } });
+            circuit["egc_insulation"] = serde_json::json!(egc_insulation);
+            let tree = vec![
+                serde_json::json!({ "id": "root", "node_type": "root",
+                    "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+                circuit,
+            ];
+            let mut session = heda_core::session::Session::default();
+            session.open(serde_json::json!({}), tree).unwrap().rows["L"].conduit_size
+        };
+        assert_eq!(row("TW-Cu"), Conduit::Size(20.0));
+        assert_eq!(row("THHN-Cu"), Conduit::Size(15.0));
     }
 
     #[test]
     fn too_many_and_unknown_sizes() {
         // 6605 / 870.9 = 7.58 → 7 conductors of 500 mm² at most
-        assert_eq!(conduit_size(500.0, 7.0, Rating::C90), Conduit::Size(150.0));
-        assert_eq!(conduit_size(500.0, 8.0, Rating::C90), Conduit::Size(-1.0));
         assert_eq!(
-            conduit_size(300.0, 4.0, Rating::C90),
+            conduit_size(500.0, 7.0, Rating::C90, None),
+            Conduit::Size(150.0)
+        );
+        assert_eq!(
+            conduit_size(500.0, 8.0, Rating::C90, None),
+            Conduit::Size(-1.0)
+        );
+        assert_eq!(
+            conduit_size(300.0, 4.0, Rating::C90, None),
             Conduit::Text("Invalid conductor size")
         );
         assert_eq!(
-            conduit_size(600.0, 4.0, Rating::C90),
+            conduit_size(600.0, 4.0, Rating::C90, None),
             Conduit::Text("Error")
         );
     }
@@ -670,7 +786,7 @@ mod allowable_ampacity_pec_2017_1_3_2_1_g_3_d {
     #[test]
     fn a_20_a_circuit_is_held_to_the_60_c_termination_column() {
         // 3.5 mm² THHN: Table 3.10.2.6(B)(16) 90 °C 30 A, but at 20 A (≤ 100 A)
-        // 1.10.1.14(C)(1)(a) allows the 60 °C 20 A.
+        // 1.10.1.15(C)(1)(a) allows the 60 °C 20 A.
         assert_eq!(allowable_ampacity(3.5, panel(20.0)), Some(20.0));
     }
 
@@ -679,7 +795,7 @@ mod allowable_ampacity_pec_2017_1_3_2_1_g_3_d {
         // 60 mm² THHN, 2 sets of a 4-wire wye feeder at 35 °C under a 225 A breaker:
         // 2 × 3 = 6 current-carrying conductors → 0.8 (Table 3.10.2.6(B)(3)(a));
         // 35 °C → 0.96 at 90 °C (Table 3.10.2.6(B)(2)(a)): 170 × 0.96 × 0.8 = 130.56 A,
-        // below the 75 °C termination's 155 A (1.10.1.14(C)(1)(b)); × 2 sets = 261.12 A.
+        // below the 75 °C termination's 155 A (1.10.1.15(C)(1)(b)); × 2 sets = 261.12 A.
         let input = ConductorInput {
             sets: 2.0,
             qty: 4.0,
@@ -829,5 +945,68 @@ mod override_checks {
             .breaker_warning
             .is_some_and(|w| w.contains("4.30.4.2(C)(1)")));
         assert_eq!(row(motor(60)).breaker_warning, None);
+    }
+}
+
+/// PEC 2017 2.40.1.4(B) (PDF p. 106-107, printed 83-84): where a conductor's ampacity is no
+/// standard rating, the next higher standard rating is permitted up to 800 A (not on a
+/// multioutlet circuit supplying receptacles); (C) over 800 A the ampacity must reach the
+/// rating. The conductor then carries the load, not the breaker rating.
+mod next_size_up_pec_2017_2_40_1_4_b {
+    use super::*;
+
+    /// The circuit of App. D's examples: a load of `current` A on a breaker of `at`, the
+    /// conductor allowed the next rating up.
+    fn load(current: f64, at: f64) -> ConductorInput<'static> {
+        ConductorInput {
+            sizing: Sizing::Load(THREE_P_EQUIPMENT),
+            current,
+            next_up: true,
+            ..panel(at)
+        }
+    }
+
+    #[test]
+    fn app_d_d12_takes_14_mm2_on_a_60_a_breaker() {
+        // App. D Ex. D12 (PDF p. 1080, printed 1054): 30 kVA regulator, 50 A full load, 14 mm²
+        // THW on a 60 A breaker: 14 mm² is 55 A at 60 °C, and 60 A is the next rating up.
+        assert_eq!(conductor_size(load(50.0, 60.0)), 14.0);
+        // Sized on the breaker, 60 A needs 22 mm² (70 A).
+        assert_eq!(conductor_size(panel(60.0)), 22.0);
+    }
+
+    #[test]
+    fn app_d_d20_takes_50_mm2_on_a_150_a_breaker() {
+        // App. D Ex. D20 (PDF p. 1086, printed 1060): 127 A feeder, 150 A device, 50 mm² Cu at
+        // 75 °C terminations, 140 A, to which 150 A is the next rating up.
+        assert_eq!(conductor_size(load(127.4, 150.0)), 50.0);
+        assert_eq!(conductor_size(panel(150.0)), 60.0);
+    }
+
+    #[test]
+    fn the_breaker_stays_within_the_next_rating_above_the_ampacity() {
+        // A 110 A breaker on a 50 A load terminates at 75 °C (over 100 A): 30 mm² is 100 A,
+        // a standard rating with no next size up; 38 mm² is 115 A.
+        assert_eq!(conductor_size(load(50.0, 110.0)), 38.0);
+        // (D): 2.0 mm² is protected at 15 A at most, whatever its ampacity.
+        assert_eq!(conductor_size(load(14.0, 20.0)), 3.5);
+    }
+
+    #[test]
+    fn over_800_a_the_ampacity_reaches_the_rating() {
+        // (C): 1000 A on a 700 A load needs 1000 A of conductors: 3 sets of 250 mm² at
+        // 75 °C (3 × 335 = 1005 A, within 3.10.2.6(B)(16)), not the 700 A two sets carry.
+        let three_sets = ConductorInput {
+            sets: 3.0,
+            ..load(700.0, 1000.0)
+        };
+        let sized = conductor_size(three_sets);
+        assert_eq!(
+            allowable_ampacity(sized, three_sets).map(|a| a >= 1000.0),
+            Some(true)
+        );
+        assert!(
+            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), true).is_none()
+        );
     }
 }

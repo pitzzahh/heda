@@ -93,28 +93,28 @@ pub const COPPER_AMPACITIES: [(f64, [f64; 3]); 21] = [
 pub const SMALL_CONDUCTOR_PROTECTION: [(f64, f64); 3] = [(2.0, 15.0), (3.5, 20.0), (5.5, 30.0)];
 
 /// A dash in Table 3.10.2.6(B)(2)(a): the conductor may not be used at that ambient.
-const NO_FACTOR: f64 = f64::NAN;
+const NO_FACTOR: Option<f64> = None;
 
 /// PEC 2017 Table 3.10.2.6(B)(2)(a) (PDF p. 193 (printed 170)): ambient temperature
 /// correction factors based on 30 °C, as `(up_to_celsius, [60 °C, 75 °C, 90 °C])`; past
 /// 85 °C no conductor qualifies.
-pub const AMBIENT_CORRECTION_FACTORS: [(f64, [f64; 3]); 16] = [
-    (10.0, [1.29, 1.2, 1.15]),
-    (15.0, [1.22, 1.15, 1.12]),
-    (20.0, [1.15, 1.11, 1.08]),
-    (25.0, [1.08, 1.05, 1.04]),
-    (30.0, [1.0, 1.0, 1.0]),
-    (35.0, [0.91, 0.94, 0.96]),
-    (40.0, [0.82, 0.88, 0.91]),
-    (45.0, [0.71, 0.82, 0.87]),
-    (50.0, [0.58, 0.75, 0.82]),
-    (55.0, [0.41, 0.67, 0.76]),
-    (60.0, [NO_FACTOR, 0.58, 0.71]),
-    (65.0, [NO_FACTOR, 0.47, 0.65]),
-    (70.0, [NO_FACTOR, 0.33, 0.58]),
-    (75.0, [NO_FACTOR, NO_FACTOR, 0.5]),
-    (80.0, [NO_FACTOR, NO_FACTOR, 0.41]),
-    (85.0, [NO_FACTOR, NO_FACTOR, 0.29]),
+pub const AMBIENT_CORRECTION_FACTORS: [(f64, [Option<f64>; 3]); 16] = [
+    (10.0, [Some(1.29), Some(1.2), Some(1.15)]),
+    (15.0, [Some(1.22), Some(1.15), Some(1.12)]),
+    (20.0, [Some(1.15), Some(1.11), Some(1.08)]),
+    (25.0, [Some(1.08), Some(1.05), Some(1.04)]),
+    (30.0, [Some(1.0), Some(1.0), Some(1.0)]),
+    (35.0, [Some(0.91), Some(0.94), Some(0.96)]),
+    (40.0, [Some(0.82), Some(0.88), Some(0.91)]),
+    (45.0, [Some(0.71), Some(0.82), Some(0.87)]),
+    (50.0, [Some(0.58), Some(0.75), Some(0.82)]),
+    (55.0, [Some(0.41), Some(0.67), Some(0.76)]),
+    (60.0, [NO_FACTOR, Some(0.58), Some(0.71)]),
+    (65.0, [NO_FACTOR, Some(0.47), Some(0.65)]),
+    (70.0, [NO_FACTOR, Some(0.33), Some(0.58)]),
+    (75.0, [NO_FACTOR, NO_FACTOR, Some(0.5)]),
+    (80.0, [NO_FACTOR, NO_FACTOR, Some(0.41)]),
+    (85.0, [NO_FACTOR, NO_FACTOR, Some(0.29)]),
 ];
 
 /// PEC 2017 Table 2.50.6.13 (PDF p. 147 (printed 124)): minimum copper equipment grounding
@@ -223,6 +223,30 @@ pub fn effective_z(size: f64, conduit: Conduit) -> Option<f64> {
     lookup(&EFFECTIVE_Z, size).map(|row| row[conduit as usize])
 }
 
+/// Table 10.1.1.9's resistance and reactance of `size` in `conduit`, ohms to neutral per
+/// 305 m, as `(R, XL)`; None for a size the table does not list.
+pub fn resistance_reactance(size: f64, conduit: Conduit) -> Option<(f64, f64)> {
+    let row = lookup(&CONDUCTOR_RESISTANCE_REACTANCE, size)?;
+    Some(match conduit {
+        Conduit::Steel => (row.r_steel, row.xl_steel),
+        Conduit::Aluminum => (row.r_aluminum, row.xl),
+        Conduit::Pvc => (row.r_pvc, row.xl),
+    })
+}
+
+/// The effective Z of `size` in `conduit` at a circuit power factor `pf`: Table 10.1.1.9
+/// Note 2, "Ze = R × PF + XL sin[arccos(PF)]" from the table's R and XL. The table's own
+/// column is that at 0.85, so `pf` of 0.85 (or none) reads the column.
+pub fn effective_z_at(size: f64, conduit: Conduit, pf: Option<f64>) -> Option<f64> {
+    match pf.filter(|pf| *pf > 0.0 && *pf <= 1.0 && *pf != 0.85) {
+        Some(pf) => {
+            let (r, x) = resistance_reactance(size, conduit)?;
+            Some(r * pf + x * pf.acos().sin())
+        }
+        None => effective_z(size, conduit),
+    }
+}
+
 /// One row of PEC 2017 Ch. 10 Table 10.1.1.9, ohms to neutral per 305 m.
 pub struct ResistanceReactance {
     pub xl: f64,
@@ -308,14 +332,16 @@ pub const ARC_FLASH_PPE_CATEGORIES: [(u8, f64, Option<f64>, &str); 6] = [
 /// interrupting rating, so a breaker with none entered is taken as 5 kA.
 pub const UNMARKED_BREAKER_INTERRUPTING_RATING_KA: f64 = 5.0;
 
-/// PEC 2017 App. D Ex. D14 step 8: average induction motor impedance (per IEEE Std 141),
-/// on the motor's own kVA.
+/// Average induction motor impedance, 0.25 pu on the motor's own kVA: an IEEE Std 141 value,
+/// not a PEC clause, which PEC 2017 App. D Ex. D14 step 8 adopts (its footnote, PDF p. 1080,
+/// printed 1054).
 pub const MOTOR_IMPEDANCE_PU: f64 = 0.25;
 
 /// PEC 2017 Ch. 10 Table 10.1.1.4, Article 3.52 Rigid PVC Conduit, Schedule 80 (PDF p. 959
-/// (printed 934)): raceway
-/// size (mm) and the area (mm²) Table 10.1.1.1 allows for 1 conductor (53 %), 2 (31 %)
-/// and over 2 (40 %), as `(size, one, two, over_two)`.
+/// (printed 934)): raceway size (mm) and the area (mm²) Table 10.1.1.1 allows for 1
+/// conductor (53 %), 2 (31 %) and over 2 (40 %), as `(size, one, two, over_two)`. The
+/// table's "2 Wires" column header misprints 53 %; its areas, and Table 10.1.1.1, are 31 %,
+/// which heda uses.
 pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
     (15.0, 75.0, 44.0, 56.0),
     (20.0, 139.0, 82.0, 105.0),
@@ -331,8 +357,8 @@ pub const CONDUIT_FILL_AREAS: [(f64, f64, f64, f64); 12] = [
     (150.0, 8752.0, 5119.0, 6605.0),
 ];
 
-/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF p. 963 (printed 938)): approximate area (mm²) of
-/// THHN/THWN/THWN-2 conductors.
+/// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF pp. 962-963 (printed 937-938)): approximate area
+/// (mm²) of THHN/THWN/THWN-2 conductors.
 // shortcut: the table lists no THHN 175 or 400 mm², so those take the next larger listed
 // size (200, 500); replace with the manufacturer's dimensions if heda ever records them (Note 10).
 pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -360,7 +386,7 @@ pub const THHN_CONDUCTOR_AREAS: [(f64, f64); 21] = [
 ];
 
 /// PEC 2017 Ch. 10 Table 10.1.1.5 (PDF pp. 961-962 (printed 936-937)): approximate area
-/// (mm²) of TW/TRW/THW/THHW conductors.
+/// (mm²) of TW/THW/THHW conductors.
 // shortcut: the table lists no 175 or 375 mm², so those take the next larger listed
 // size (200, 400).
 pub const TW_CONDUCTOR_AREAS: [(f64, f64); 21] = [
@@ -407,7 +433,8 @@ pub const ONE_PHASE_MOTOR_FLC_230V: [(&str, f64); 12] = [
 
 /// PEC 2017 Table 4.30.14.4 (PDF p. 395 (printed 372)): full-load current of three-phase
 /// induction (squirrel cage and wound rotor) motors, 230 V column (A), for 220–240 V
-/// systems: a 230 V delta supply. 250–500 HP are marked "Based on UL 508".
+/// systems; the PEC heads the column "230 Volts", and heda uses it for 230 V delta supplies.
+/// 250–500 HP are marked "Based on UL 508".
 pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("1/2", 2.2),
     ("3/4", 3.2),
@@ -438,7 +465,9 @@ pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("500", 1180.0),
 ];
 
-/// PEC 2017 Table 4.30.14.4, 400 V column (A): the line voltage of a 400Y/230 V system.
+/// PEC 2017 Table 4.30.14.4, the column headed "400 Volts" (A). The table names no system;
+/// heda uses it for 400Y/230 V wye supplies, a nominal voltage of 2.20.1.5(A) (heda's
+/// inference).
 /// The table prints no 400 V value for 450 HP, so it has no row here.
 pub const THREE_PHASE_MOTOR_FLC_400V: [(&str, f64); 26] = [
     ("1/2", 1.3),
@@ -544,3 +573,164 @@ pub const PV_VOLTAGE_CORRECTION: [(f64, f64); 13] = [
     (-35.0, 1.23),
     (-40.0, 1.25),
 ];
+
+/// PEC 2017 Table 2.20.3.15 (PDF p. 80 (printed 57)): demand factors for household
+/// electric clothes dryers, by the number of dryers.
+pub fn dryer_demand_factor(dryers: f64) -> f64 {
+    let percent = match dryers {
+        n if n <= 4.0 => 100.0,
+        n if n <= 5.0 => 85.0,
+        n if n <= 6.0 => 75.0,
+        n if n <= 7.0 => 65.0,
+        n if n <= 8.0 => 60.0,
+        n if n <= 9.0 => 55.0,
+        n if n <= 10.0 => 50.0,
+        n if n <= 11.0 => 47.0,
+        n if n <= 23.0 => 47.0 - (n - 11.0),
+        n if n <= 42.0 => 35.0 - 0.5 * (n - 23.0),
+        // As printed, though 42 dryers take 25.5 %: the PEC's 75 % is above every row from
+        // 7 on (NEC 220.54 reads 25 %); heda keeps the printed, larger value.
+        _ => 75.0,
+    };
+    percent / 100.0
+}
+
+/// PEC 2017 Table 2.20.3.5 (PDF p. 79 (printed 56)): non-dwelling receptacle loads, the
+/// first 10 kVA or less at 100 %, the remainder over 10 kVA at 50 %.
+pub fn receptacle_demand(va: f64) -> f64 {
+    va.min(10_000.0) + (va - 10_000.0).max(0.0) * 0.5
+}
+
+/// PEC 2017 Table 2.20.3.16 (PDF p. 81 (printed 58)), by the number of appliances:
+/// `(up_to, column_a_percent, column_b_percent, column_c_kw)`. Column A is for ratings
+/// less than 3½ kW, B for 3½ kW through 8¾ kW, C the maximum demand for ratings not over
+/// 12 kW. Past 25, Column C is 15 kW + 1 kW for each range to 40 and 25 kW + ¾ kW for each
+/// range above (`cooking_column_c_kw`).
+const COOKING_DEMAND: [(f64, f64, f64, f64); 30] = [
+    (1.0, 80.0, 80.0, 8.0),
+    (2.0, 75.0, 65.0, 11.0),
+    (3.0, 70.0, 55.0, 14.0),
+    (4.0, 66.0, 50.0, 17.0),
+    (5.0, 62.0, 45.0, 20.0),
+    (6.0, 59.0, 43.0, 21.0),
+    (7.0, 56.0, 40.0, 22.0),
+    (8.0, 53.0, 36.0, 23.0),
+    (9.0, 51.0, 35.0, 24.0),
+    (10.0, 49.0, 34.0, 25.0),
+    (11.0, 47.0, 32.0, 26.0),
+    (12.0, 45.0, 32.0, 27.0),
+    (13.0, 43.0, 32.0, 28.0),
+    (14.0, 41.0, 32.0, 29.0),
+    (15.0, 40.0, 32.0, 30.0),
+    (16.0, 39.0, 28.0, 31.0),
+    (17.0, 38.0, 28.0, 32.0),
+    (18.0, 37.0, 28.0, 33.0),
+    (19.0, 36.0, 28.0, 34.0),
+    (20.0, 35.0, 28.0, 35.0),
+    (21.0, 34.0, 26.0, 36.0),
+    (22.0, 33.0, 26.0, 37.0),
+    (23.0, 32.0, 26.0, 38.0),
+    (24.0, 31.0, 26.0, 39.0),
+    (25.0, 30.0, 26.0, 40.0),
+    (30.0, 30.0, 24.0, f64::NAN),
+    (40.0, 30.0, 22.0, f64::NAN),
+    (50.0, 30.0, 20.0, f64::NAN),
+    (60.0, 30.0, 18.0, f64::NAN),
+    (f64::INFINITY, 30.0, 16.0, f64::NAN),
+];
+
+/// The Table 2.20.3.16 row of `appliances` appliances.
+fn cooking_row(appliances: f64) -> (f64, f64, f64, f64) {
+    COOKING_DEMAND
+        .into_iter()
+        .find(|(up_to, ..)| appliances <= *up_to)
+        .unwrap_or((f64::INFINITY, 30.0, 16.0, f64::NAN))
+}
+
+/// Table 2.20.3.16 Column C, kW, for `appliances` appliances.
+pub fn cooking_column_c_kw(appliances: f64) -> f64 {
+    match cooking_row(appliances).3 {
+        kw if kw.is_finite() => kw,
+        _ if appliances <= 40.0 => 15.0 + appliances,
+        _ => 25.0 + 0.75 * appliances,
+    }
+}
+
+/// The household cooking appliances of a feeder (2.20.3.16), as Table 2.20.3.16 reads
+/// them: how many, their ratings with 12 kW for any under 12 kW (Note 2's average), and
+/// those of Column A (over 1¾ kW, less than 3½ kW) and Column B (3½ kW through 8¾ kW),
+/// count and VA, for Note 3. Only appliances over 1¾ kW up to 27 kW are tallied (the
+/// table's title; Notes 1, 2).
+// shortcut: 2.20.3.16's "twice the maximum number connected between any two phases" for
+// single-phase ranges on a 3-phase 4-wire feeder is not applied (heda counts them all);
+// Note 4 (branch-circuit load) is not applied, a range's branch circuit carries its
+// nameplate; Note 5 (instructional programs) only widens where the table applies.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CookingTally {
+    pub units: f64,
+    pub floored_va: f64,
+    pub a_units: f64,
+    pub a_va: f64,
+    pub b_units: f64,
+    pub b_va: f64,
+}
+
+impl std::ops::Add for CookingTally {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        CookingTally {
+            units: self.units + other.units,
+            floored_va: self.floored_va + other.floored_va,
+            a_units: self.a_units + other.a_units,
+            a_va: self.a_va + other.a_va,
+            b_units: self.b_units + other.b_units,
+            b_va: self.b_va + other.b_va,
+        }
+    }
+}
+
+impl CookingTally {
+    /// `units` appliances of `rating` VA each.
+    pub fn of(units: f64, rating: f64) -> Self {
+        if !(units > 0.0 && rating > 1750.0 && rating <= 27_000.0) {
+            return Self::default();
+        }
+        let va = units * rating;
+        let (a, b) = if rating < 3500.0 {
+            ((units, va), (0.0, 0.0))
+        } else if rating <= 8750.0 {
+            ((0.0, 0.0), (units, va))
+        } else {
+            ((0.0, 0.0), (0.0, 0.0))
+        };
+        CookingTally {
+            units,
+            floored_va: units * rating.max(12_000.0),
+            a_units: a.0,
+            a_va: a.1,
+            b_units: b.0,
+            b_va: b.1,
+        }
+    }
+
+    /// The demand VA: Column C ("to be used in all cases except as otherwise permitted in
+    /// Note 3"), raised 5 % for each kilowatt or major fraction thereof by which the
+    /// average rating (12 kW for any under 12 kW) exceeds 12 kW (Notes 1, 2); or, where
+    /// every appliance is over 1¾ kW through 8¾ kW, Note 3's sum of Column A and Column B
+    /// on their own counts, when that is less.
+    pub fn demand(self) -> f64 {
+        if self.units <= 0.0 {
+            return 0.0;
+        }
+        let excess = crate::num::snap(self.floored_va / self.units / 1000.0 - 12.0).max(0.0);
+        let kilowatts = excess.floor() + if excess.fract() > 0.5 { 1.0 } else { 0.0 };
+        let column_c = cooking_column_c_kw(self.units) * 1000.0 * (1.0 + 0.05 * kilowatts);
+        if self.a_units + self.b_units < self.units {
+            return column_c;
+        }
+        let note_3 = self.a_va * cooking_row(self.a_units).1 / 100.0
+            + self.b_va * cooking_row(self.b_units).2 / 100.0;
+        column_c.min(note_3)
+    }
+}

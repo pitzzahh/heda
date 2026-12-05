@@ -77,6 +77,20 @@ mod d14_simplified_fault_current {
         assert!(current <= 19_000.0);
     }
 
+    // D14 as described: step 8's 0.75 pu for one 100 kVA motor on each feeder, not the
+    // diagram's 0.375. 1 / Zb = 1 / 0.0503 + 2 / (0.031 + 0.75) = 19.88072 + 2.56082 =
+    // 22.44154, Zb = 0.0445602 pu: 753.0877 / 0.0445602 = 16 900 A at b; at c, Zt =
+    // 0.0445602 + 0.031 = 0.0755602 pu: 753.0877 / 0.0755602 = 9 967 A.
+    #[test]
+    fn as_described_one_motor_a_feeder_faults_16_900_a_at_b_and_9_967_a_at_c() {
+        let zm = motor_impedance_pu(BASE_KVA, 100.0);
+        assert_eq!(zm, 0.75);
+        let zb = 1.0 / (1.0 / 0.0503 + 2.0 / (0.031 + zm));
+        close(zb, 0.0445602, 5e-8);
+        assert_eq!(three_phase(zb).round(), 16_900.0);
+        assert_eq!(three_phase(zb + 0.031).round(), 9_967.0);
+    }
+
     // The book prints "1100 amperes"; its own formula gives 10 562 A, which matches
     // its "say 11 000 A" and breaker C ≥ 11 000 AIC.
     #[test]

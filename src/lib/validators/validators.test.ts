@@ -32,10 +32,15 @@ import {
 	PHASE_VA_SCHEMA
 } from './shared.js';
 import { LOAD_SCHEDULE_ROW_SCHEMA, NODE_BY_ID_RESULT_SCHEMA } from './schedule.js';
-import { VOLTAGE_DROP_RESULT_SCHEMA } from './voltage-drop.js';
+import { POWER_FACTOR_FIELD, VOLTAGE_DROP_RESULT_SCHEMA } from './voltage-drop.js';
 import { FILE_EXPORT_SCHEMA, FILE_PROTECTION_FIELD, RECENT_PROJECT_SCHEMA } from './file.js';
 import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
-import { DEFAULT_LOAD_SCHEMA, DWELLING_CIRCUIT_FIELD, NAMEPLATE_CURRENT_FIELD } from './load.js';
+import {
+	APPLIANCE_FIELD,
+	DEFAULT_LOAD_SCHEMA,
+	DWELLING_CIRCUIT_FIELD,
+	NAMEPLATE_CURRENT_FIELD
+} from './load.js';
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import { COORDINATION_REFERENCE_SCHEMA } from './coordination.js';
 import { ARC_FLASH_INPUT_SCHEMA } from './arc-flash.js';
@@ -311,12 +316,18 @@ describe('validators', () => {
 		expect(
 			v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, { ...d14, transformer_z_percent: 100 }).success
 		).toBe(true);
+		// PEC 2017 Table 4.50.1.3(A) for a primary over 1000 V; absent is (B).
+		expect(
+			v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, { ...d14, transformer_primary_over_1000_v: true })
+				.success
+		).toBe(true);
 		for (const invalid of [
 			{ ...d14, utility_sc_kva: 0 },
 			{ ...d14, transformer_kva: -300 },
 			{ ...d14, transformer_z_percent: 0 },
 			{ ...d14, transformer_z_percent: 100.1 },
 			{ ...d14, transformer_kva: '300' },
+			{ ...d14, transformer_primary_over_1000_v: 'yes' },
 			{ utility_sc_kva: 1_000_000, transformer_kva: 300 }
 		]) {
 			expect(v.safeParse(SHORT_CIRCUIT_SOURCE_SCHEMA, invalid).success).toBe(false);
@@ -411,6 +422,8 @@ describe('validators', () => {
 			motor_z_pu: null,
 			supply_z_pu: 0.0251,
 			supply_fault_current: 17_322,
+			// App. D Ex. D14 step 9.5: × 1.25.
+			supply_fault_current_asymmetrical: 21_652.5,
 			node_fault_current: 2_959,
 			interrupting_rating_ka: 5,
 			status: 'under_rated'
@@ -597,7 +610,22 @@ describe('validators', () => {
 		expect(
 			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.varies
 		).toBe('5000');
+		// ...and is marked a dryer, for Table 2.20.3.15's demand factors on the feeder.
+		expect(
+			DEFAULT_LOADS.find((preset) => preset.description.startsWith('Clothes Dryer'))?.appliance
+		).toBe('dryer');
+		expect(v.safeParse(APPLIANCE_FIELD, 'cooking').success).toBe(true);
+		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
+		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'power_factor').success).toBe(true);
+		// PEC 2017 Table 10.1.1.9 Note 2: a power factor is above 0 and at most 1.
+		for (const pf of [0.8, 0.85, 1]) {
+			expect(v.safeParse(POWER_FACTOR_FIELD, pf).success).toBe(true);
+		}
+		for (const pf of [0, -0.8, 1.2, '0.8']) {
+			expect(v.safeParse(POWER_FACTOR_FIELD, pf).success).toBe(false);
+		}
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'va').success).toBe(false);
 	});
 

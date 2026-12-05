@@ -7,7 +7,7 @@
 //! `pec_2017_revision`), so what the user changes afterwards survives reopening.
 
 use crate::defaults::{self, PEC_2017_REVISION};
-use crate::model::{load_types, occupancies, phases, Node};
+use crate::model::{appliances, load_types, occupancies, phases, Node};
 use crate::num;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -135,7 +135,7 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 
 /// The PEC 2017 sizing revision a file was migrated to. 1: the sizing tables (breaker
 /// ratings, Ch. 10 conduit fill, heating at 125 %), once marked only by `pec_2017_sizing`.
-/// 2: conductors by 3.10.2.6(B) and 1.10.1.14(C), continuous loads, dwelling circuits
+/// 2: conductors by 3.10.2.6(B) and 1.10.1.15(C), continuous loads, dwelling circuits
 /// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15). 4: general
 /// lighting occupancies (Table 2.20.2.3), lighting presets in VA (2.20.2.5(D)).
 fn revision_of(root: &Value) -> u32 {
@@ -196,6 +196,21 @@ fn dwelling_circuit(node: &mut Value) {
     node["load_data"]["dwelling_circuit"] = json!(circuit);
     if is_default {
         node["load_data"]["varies"] = json!(varies);
+    }
+}
+
+/// The clothes dryer preset in `DEFAULT_LOADS`.
+const DRYER_PRESET: &str = "Clothes Dryer (5000 VA)";
+
+/// Revision 5: a load named after the dryer preset is marked a household dryer, which
+/// takes the demand factors of Table 2.20.3.15 (and at least 5000 VA, 2.20.3.15).
+fn dryer(node: &mut Value) {
+    let load = &node["load_data"];
+    if load.is_object()
+        && !num::is_set(&load["appliance"])
+        && preset_name(load) == Some(DRYER_PRESET)
+    {
+        node["load_data"]["appliance"] = json!(appliances::DRYER);
     }
 }
 
@@ -311,6 +326,11 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
                 node["overrided_conduit_size"] = json!(trade);
             }
         }
-        dwelling_circuit(node);
+        if revision < 2 {
+            dwelling_circuit(node);
+        }
+        if revision < 5 {
+            dryer(node);
+        }
     }
 }

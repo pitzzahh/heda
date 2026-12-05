@@ -14,7 +14,8 @@ const FIELD_TYPE_MAPPING: Record<FieldType, string> = {
 	conduit_size: 'overrided_conduit_size',
 	ampere_frames: 'overrided_ampere_frames',
 	length: 'overrided_length',
-	z: 'overrided_z'
+	z: 'overrided_z',
+	power_factor: 'power_factor'
 };
 
 /** Sets or (with `unoverride` and no value) clears the user's override of a sized field. */

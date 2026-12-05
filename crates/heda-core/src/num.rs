@@ -4,12 +4,20 @@
 use serde_json::Value;
 
 /// `value` to `digits` decimals: the decimal nearest the stored `f64`, as `{:.N}` prints
-/// it (an exact tie rounds to even). Non-finite values pass through.
+/// it (an exact tie rounds to even), and 0 for a value that rounds to -0. Non-finite
+/// values pass through.
 pub fn round(value: f64, digits: usize) -> f64 {
     if !value.is_finite() {
         return value;
     }
-    format!("{value:.digits$}").parse().unwrap_or(value)
+    // + 0.0 turns -0.0 into 0.0 and leaves every other value as it is.
+    format!("{value:.digits$}").parse().unwrap_or(value) + 0.0
+}
+
+/// `value` to 1e-9, so float noise does not cross a limit: 20 A × 115 % is 23 A and a
+/// ceiling summed through phase totals is 90 A, not 22.999… or 89.999….
+pub fn snap(value: f64) -> f64 {
+    (value * 1e9).round() / 1e9
 }
 
 /// A number in its shortest form (30, 2.5, 0.0245), never "-0".
@@ -40,13 +48,15 @@ pub fn text(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-/// A number as a document stores it: a JSON number or numeric text ("400", " 2.5 ").
+/// A number as a document stores it: a JSON number or numeric text ("400", " 2.5 "); none
+/// for text that parses to an infinity or NaN ("inf", "1e400").
 pub fn stored(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse().ok(),
         _ => None,
     }
+    .filter(|number: &f64| number.is_finite())
 }
 
 /// Whether a stored flag is set: true, a nonzero number, non-empty text, a list or object.
@@ -73,6 +83,13 @@ mod tests {
         assert_eq!(round(1.005, 2), 1.0);
         assert_eq!(round(-2.345_67, 2), -2.35);
         assert!(round(f64::NAN, 2).is_nan());
+    }
+
+    #[test]
+    fn snaps_float_noise_to_the_nearest_billionth() {
+        assert_eq!(snap(20.0 * 115.0 / 100.0), 23.0);
+        assert_eq!(snap(89.999_999_999_999_99), 90.0);
+        assert_eq!(snap(1.25), 1.25);
     }
 
     #[test]
@@ -112,5 +129,16 @@ mod tests {
         assert_eq!(stored(Some(&json!("abc"))), None);
         assert_eq!(stored(Some(&json!(null))), None);
         assert_eq!(stored(None), None);
+        // Text parses past JSON's numbers: no infinity or NaN gets in that way (a crafted
+        // kaic of "inf" would pass every 1.10.1.9 interrupting check).
+        assert_eq!(stored(Some(&json!("inf"))), None);
+        assert_eq!(stored(Some(&json!("NaN"))), None);
+        assert_eq!(stored(Some(&json!("1e400"))), None);
+    }
+
+    #[test]
+    fn rounds_to_zero_not_negative_zero() {
+        assert!(round(-0.000_01, 2).is_sign_positive());
+        assert!(round(-0.0, 2).is_sign_positive());
     }
 }

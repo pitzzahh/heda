@@ -29,6 +29,8 @@ vi.stubGlobal(
 	}
 );
 
+import { default_phases } from '#lib/constants.js';
+import type { Node } from '#lib/types/db.js';
 import PanelFormFixture from './generic-phase-main-panel-form.fixture.svelte';
 import PanelForm1pFixture from './generic-phase-main-panel-form-1p.fixture.svelte';
 
@@ -91,5 +93,34 @@ describe('GenericPhaseMainPanelForm', () => {
 		expect(toast_error).toHaveBeenCalledWith('Form is invalid');
 		expect(addNode).not.toHaveBeenCalled();
 		unmount(component);
+	});
+	test('editing a panel saves a new supply alone', () => {
+		const node_to_edit = {
+			id: 'panel-2',
+			parent_id: 'panel-0',
+			circuit_number: 2,
+			length: 10,
+			panel_data: { name: 'LP-2', phase: default_phases.THREE_PHASE_WYE }
+		} as unknown as Node;
+		const save = () =>
+			[...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+				button.textContent?.trim().startsWith('Save')
+			);
+		const same = mount(PanelFormFixture, {
+			target: document.body,
+			props: { action: 'edit', node_to_edit, selected_parent_id: 'panel-0' }
+		});
+		flushSync();
+		expect(save()?.disabled).toBe(true);
+		unmount(same);
+		document.body.innerHTML = '';
+		// The supply is not a form field: picking another one must count as a change.
+		const moved = mount(PanelFormFixture, {
+			target: document.body,
+			props: { action: 'edit', node_to_edit, selected_parent_id: 'panel-1' }
+		});
+		flushSync();
+		expect(save()?.disabled).toBe(false);
+		unmount(moved);
 	});
 });

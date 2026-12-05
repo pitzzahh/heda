@@ -134,6 +134,24 @@ describe('GenericPhaseMainLoadForm', () => {
 		unmount(component);
 	});
 
+	test('a custom load left not continuous starts as false, not missing', async () => {
+		const component = mount(LoadFormFixture, { target: document.body });
+		flushSync();
+		click_button('Custom');
+		document
+			.querySelector('form')
+			?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		flushSync();
+		const label = [...document.querySelectorAll('label')].find(
+			(element) => element.textContent?.trim() === 'Continuous'
+		);
+		// The box shows unticked, so the form must hold false: no error on it.
+		expect(label?.classList.contains('text-destructive')).toBe(false);
+		expect(label?.parentElement?.querySelector('[role="alert"]')).toBeNull();
+		unmount(component);
+	});
+
 	test('a load that stops being a motor drops its nameplate (PEC 2017 4.30.3.2(A)(1))', () => {
 		const nameplate = { nameplate_current: 31.6, nameplate_marked: true };
 		const typed = { ...nameplate, motor_type: 'wound_rotor' };

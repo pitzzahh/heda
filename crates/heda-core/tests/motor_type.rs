@@ -1,4 +1,4 @@
-//! A three-phase motor's type, PEC 2017 Table 4.30.4.2 (PDF p.379) and 1.10.1.14(C)(1)(a)(4)
+//! A three-phase motor's type, PEC 2017 Table 4.30.4.2 (PDF p.379) and 1.10.1.15(C)(1)(a)(4)
 //! (PDF p.45), through the load schedule.
 
 use heda_core::model::load_types::*;
@@ -63,5 +63,18 @@ fn only_a_three_phase_motor_has_a_type() {
     assert_eq!(
         row(ONE_P_MOTOR_RATED_CURRENT, Some(DESIGN_B)),
         row(ONE_P_MOTOR_RATED_CURRENT, None)
+    );
+}
+
+/// PEC 2017 Table 4.30.4.2 footnote 3 (PDF p. 379, printed 356): "Synchronous motors of the
+/// low-torque, low-speed type (usually 450 rpm or lower) ... that start unloaded, do not
+/// require a fuse rating or circuit-breaker setting in excess of 200 percent of full-load
+/// current."
+#[test]
+fn a_low_speed_synchronous_motor_takes_200_percent() {
+    // 34 A × 200 % = 68 A → 70 A (Exception No. 1's next rating up); 14 mm² as before.
+    assert_eq!(
+        row(THREE_P_MOTOR_RATED_CURRENT, Some(LOW_SPEED_SYNCHRONOUS)),
+        (70.0, 14.0)
     );
 }

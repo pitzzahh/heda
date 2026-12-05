@@ -202,6 +202,27 @@ fn a_row_of_two_motors_is_two_motors_on_one_branch_circuit() {
     assert_eq!(all.rows["P"].at, 60.0);
 }
 
+/// PEC 2017 2.20.3.11 (PDF 79, printed 56) and 4.30.2.4(1)-(2) (PDF 368, printed 345):
+/// 125 % of "the highest rated motor" plus the sum of "all the other motors". Two 20 A
+/// single-phase motors tied for the largest add the 25 % once: 1.25 × 20 + 20 = 45 A, not
+/// 1.25 × 20 × 2 = 50 A. Breaker: one motor's 50 A (250 % of 20 A) + the other's 20 A = 70 A
+/// (4.30.5.2(A)), a standard rating.
+#[test]
+fn two_motors_tied_for_the_largest_add_25_percent_once() {
+    let motor = |id, circuit| load(id, circuit, "one_phase_motor_rated_current", 20.0, true);
+    let nodes = vec![
+        root("one_phase"),
+        panel("one_phase"),
+        motor("a", 1.0),
+        motor("b", 2.0),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    let p = &all.rows["P"];
+    assert!((p.feeder_load.unwrap() - 45.0).abs() < 1e-9);
+    assert_eq!(p.at, 70.0);
+}
+
 /// 4.30.4.3(C)(4) applies to an overridden breaker as well: 4.30.4.2(C)(1) Exception No.
 /// 2(c) for the largest motor (400 % of 18 A = 72 A) + the other's 18 A = 90 A.
 #[test]
@@ -218,4 +239,36 @@ fn an_overridden_breaker_on_several_motors_is_capped_on_the_largest() {
     assert!(row(100.0)
         .breaker_warning
         .is_some_and(|w| w.contains("90 A")));
+}
+
+/// 4.30.5.2(A), 4.30.5.3 (PDF 381, printed 358): a feeder of one motor may take its branch
+/// breaker. A 34 A motor's is 90 A (250 %, 85 A → 90 A) and a 22 A one's 60 A (55 A →
+/// 60 A); the delta and single-phase phase totals give the ceiling as 89.999…, which must
+/// still take 90 A, not one rating less.
+#[test]
+fn a_feeder_of_one_motor_takes_its_branch_breaker_on_every_supply() {
+    let one = |phase: &str, load_type: &str, flc: f64| {
+        let nodes = vec![
+            root(phase),
+            panel(phase),
+            load("m", 1.0, load_type, flc, true),
+        ];
+        rows(nodes).0
+    };
+    assert_eq!(
+        one("three_phase_delta", "three_phase_motor_rated_current", 34.0),
+        90.0
+    );
+    assert_eq!(
+        one("three_phase_delta", "three_phase_motor_rated_current", 22.0),
+        60.0
+    );
+    assert_eq!(
+        one("one_phase", "one_phase_motor_rated_current", 22.0),
+        60.0
+    );
+    assert_eq!(
+        one("three_phase_wye", "three_phase_motor_rated_current", 34.0),
+        90.0
+    );
 }

@@ -133,6 +133,7 @@
 					current_ampere_frames={node.overrided_ampere_frames || node.ampere_frames}
 					current_z={node.overrided_z || (isVoltageDrop(node) && node.z) || 0}
 					current_length={(node.overrided_length || node.length) as number}
+					current_power_factor={node.power_factor}
 					overridden_fields={{
 						egc_size: !!node.overrided_egc_size,
 						at: !!node.overrided_at,
@@ -140,7 +141,8 @@
 						conduit_size: !!node.overrided_conduit_size,
 						ampere_frames: !!node.overrided_ampere_frames,
 						z: !!node.overrided_z,
-						length: !!node.overrided_length
+						length: !!node.overrided_length,
+						power_factor: node.power_factor != null
 					}}
 					{is_in_vd_table}
 				/>

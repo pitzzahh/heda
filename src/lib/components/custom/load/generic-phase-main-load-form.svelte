@@ -28,10 +28,17 @@
 	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
-	 * its Table 2.20.2.3 occupancy. */
+	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
+	 * of Article 2.20 Part III. */
 	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
 		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
 			load_data = { ...load_data, occupancy: undefined };
+		if (
+			(load_data.load_type === default_load_types.GENERAL_LIGHTING ||
+				MOTOR_LOAD_TYPES.includes(load_data.load_type)) &&
+			'appliance' in load_data
+		)
+			load_data = { ...load_data, appliance: undefined };
 		if (THREE_PHASE_MOTOR_LOAD_TYPES.includes(load_data.load_type)) return load_data;
 		if (MOTOR_LOAD_TYPES.includes(load_data.load_type))
 			return { ...load_data, motor_type: undefined };
@@ -109,8 +116,9 @@
 	let collapsibles = getCollapsiblesState();
 
 	function buildInitialInput() {
+		// The Continuous box shows unticked, so the form starts at false (v.boolean() needs one).
 		if (action !== 'edit')
-			return { circuit_number: (latest_circuit_node?.circuit_number ?? 0) + 1 };
+			return { circuit_number: (latest_circuit_node?.circuit_number ?? 0) + 1, continuous: false };
 		if (!node_to_edit || !node_to_edit.load_data) {
 			// TODO: Log system error
 			toast.warning('Failed to identify the load to edit', {
@@ -139,6 +147,7 @@
 			motor_type: node_to_edit.load_data.motor_type,
 			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
+			appliance: node_to_edit.load_data.appliance,
 			length: node_to_edit.length
 		};
 	}
@@ -148,6 +157,8 @@
 		initialInput: buildInitialInput()
 	});
 
+	// The supply is picked outside the form, so a move alone must enable Save too.
+	const is_moved = $derived(!!selected_parent_id && selected_parent_id !== node_to_edit?.parent_id);
 	let taken_circuit_number = $state(0);
 	let submitting = $state(false);
 	const is_circuit_number_taken = $derived(
@@ -260,7 +271,7 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types, occupancies } = getCatalog();
+	const { motor_types, occupancies, appliances } = getCatalog();
 </script>
 
 <form
@@ -297,7 +308,7 @@
 		/>
 		<TerminalTempField
 			{form}
-			hint="Standard (PEC 2017 1.10.1.14(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
+			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />
@@ -344,7 +355,7 @@
 		type="submit"
 		form={form_id}
 		loading={submitting}
-		disabled={action === 'edit' && !form.isDirty}>Save</Button
+		disabled={action === 'edit' && !form.isDirty && !is_moved}>Save</Button
 	>
 </Dialog.Footer>
 
@@ -372,6 +383,7 @@
 						<p class="text-[0.8rem] text-muted-foreground">
 							Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
 						</p>
+						<FieldErrors errors={field.errors} />
 					</div>
 				{/snippet}
 			</Field>
@@ -404,6 +416,37 @@
 						</Select.Root>
 						<p class="text-[0.8rem] text-muted-foreground">
 							Its PEC 2017 Table 2.20.2.3 unit load is the least this load may be (2.20.2.3).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
+		{#if !is_motor && !is_general_lighting}
+			<Field of={form} path={['appliance']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Household appliance</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+							disabled={load_type === 'DEFAULT'}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{appliances.find((option) => option.value === field.input)?.label ?? 'None'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">None</Select.Item>
+								{#each appliances as option (option.value)}
+									<Select.Item value={option.value}>{option.label}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Its feeder demand factor (PEC 2017 2.20.3.14-2.20.3.16); receptacles outside a
+							dwelling take Table 2.20.3.5 on their own.
 						</p>
 					</div>
 				{/snippet}
@@ -476,7 +519,7 @@
 								<p class="text-[0.8rem] text-muted-foreground">
 									As marked on the nameplate: the inverse time breaker takes PEC 2017 Table
 									4.30.4.2's percentage; design B, C and D may terminate at 75 °C
-									(1.10.1.14(C)(1)(a)(4)).
+									(1.10.1.15(C)(1)(a)(4)).
 								</p>
 							</div>
 						{/snippet}
