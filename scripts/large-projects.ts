@@ -13,7 +13,7 @@
  * conductor, so the incoming sections carry the sizes a drawing would state
  * instead.
  */
-import type { Circuit, PanelSpec, SampleSpec } from './sample-types.js';
+import type { Circuit, LoadSpec, PanelSpec, SampleSpec } from './sample-types.js';
 
 /** A seeded generator, so every run writes the same project. */
 function mulberry32(seed: number): () => number {
@@ -33,6 +33,23 @@ function between(rng: () => number, min: number, max: number): number {
 
 function pick<T>(rng: () => number, options: readonly T[]): T {
 	return options[Math.floor(rng() * options.length) % options.length];
+}
+
+/**
+ * `count` EV chargers of 2200 VA, continuous, each on its own branch circuit from `first`
+ * (PEC 2017 6.25.3.1: "Each outlet installed for the purpose of charging electric vehicles
+ * shall be supplied by an individual branch circuit.").
+ */
+function evChargers(first: number, count: number, length: number): LoadSpec[] {
+	return Array.from({ length: count }, (_, i) => ({
+		circuit: first + i,
+		description: `Electric Vehicle Charger ${i + 1}`,
+		quantity: 1,
+		varies: '2200',
+		load_type: 'convenience_outlet',
+		continuous: true,
+		length
+	}));
 }
 
 /** The circuits of one dwelling unit. */
@@ -64,6 +81,9 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 			quantity: between(rng, 1, 3),
 			varies: '1500',
 			load_type: 'convenience_outlet',
+			// Noncontinuous, so up to 3 × 1500 VA (19.57 A) stays on its 20 A circuit
+			// (PEC 2017 2.10.1.11(C)(1)); continuous, 125 % would be past 20 A (2.10.2.3(A)).
+			continuous: false,
 			length: between(rng, 8, 16)
 		},
 		{
@@ -258,17 +278,10 @@ function buildCondominium(): SampleSpec {
 						continuous: false,
 						length: 42
 					},
+					// PEC 2017 6.25.3.1: each EV charging outlet on an individual branch circuit.
+					...evChargers(4, 8, 55),
 					{
-						circuit: 4,
-						description: 'Electric Vehicle Charger',
-						quantity: 8,
-						varies: '2200',
-						load_type: 'convenience_outlet',
-						continuous: true,
-						length: 55
-					},
-					{
-						circuit: 5,
+						circuit: 12,
 						description: 'Sump Pump',
 						quantity: 2,
 						varies: '8',
@@ -952,17 +965,8 @@ function buildBusinessPark(): SampleSpec {
 		phase: 'three_phase_wye',
 		length: 35,
 		conductor_qty: 3,
-		children: [
-			{
-				circuit: 1,
-				description: 'Electric Vehicle Charger',
-				quantity: 24,
-				varies: '2200',
-				load_type: 'convenience_outlet',
-				continuous: true,
-				length: 50
-			}
-		]
+		// PEC 2017 6.25.3.1: each EV charging outlet on an individual branch circuit.
+		children: evChargers(1, 24, 50)
 	};
 
 	const security: PanelSpec = {
@@ -971,10 +975,21 @@ function buildBusinessPark(): SampleSpec {
 		phase: 'one_phase',
 		length: 40,
 		children: [
+			// Two circuits of 30 outlets: 60 on one (46.96 A, 125 % continuous) are past the
+			// 50 A of a multioutlet branch circuit (PEC 2017 2.10.2.1, 2.10.2.3(A)).
 			{
 				circuit: 1,
-				description: 'CCTV and Perimeter Lighting',
-				quantity: 60,
+				description: 'CCTV and Perimeter Lighting (North)',
+				quantity: 30,
+				varies: '180',
+				load_type: 'convenience_outlet',
+				continuous: true,
+				length: 45
+			},
+			{
+				circuit: 3,
+				description: 'CCTV and Perimeter Lighting (South)',
+				quantity: 30,
 				varies: '180',
 				load_type: 'convenience_outlet',
 				continuous: true,

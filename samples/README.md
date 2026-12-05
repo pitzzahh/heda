@@ -5,8 +5,11 @@ build: the web build compiles `src/`, and the desktop bundle takes only the
 icons.
 
 Open any of them with the password **`heda-sample-2026`**. They are sealed
-with the file password, so they open on any machine. They are written in the
-data shape the app stores today, so opening one converts nothing.
+with the file password, so they open on any machine. All six are written at
+the engine's current PEC 2017 revision, in the data shape the app stores
+today, so opening one converts nothing: the script refuses to write a file
+that opening would still migrate. When the engine's revision moves on, rerun
+the script (below) or the samples open as recalculated and unsaved.
 
 | File                            | Project                        | Size                         |
 | ------------------------------- | ------------------------------ | ---------------------------- |
@@ -14,8 +17,8 @@ data shape the app stores today, so opening one converts nothing.
 | `maple-street-residence.heda`   | Maple Street Residence         | 2 panels, 12 circuits        |
 | `meridian-office-building.heda` | Meridian Office Building       | 4 panels, 11 circuits        |
 | `northpoint-cold-storage.heda`  | Northpoint Cold Storage        | 3 panels, 10 circuits        |
-| `harborview-residences.heda`    | Harborview Residences, Tower A | 282 panels, 1,269 circuits   |
-| `meridian-business-park.heda`   | Meridian Business Park         | 1,270 panels, 6,259 circuits |
+| `harborview-residences.heda`    | Harborview Residences, Tower A | 282 panels, 1,276 circuits   |
+| `meridian-business-park.heda`   | Meridian Business Park         | 1,270 panels, 6,283 circuits |
 
 The last two are the large ones: a residential tower and an office campus,
 drawn the way an electrical engineer would draw them, with incoming
@@ -33,7 +36,12 @@ gives every file a new salt and therefore new bytes.
 Every board in the samples stays inside what the app can size: its
 conductor table stops at 500 mm², so feeders past one set (the Harborview
 risers, the Business Park data centre and its UPS panel) run in parallel
-sets, and its trip ratings stop at 6,000 A.
+sets, and its trip ratings stop at 6,000 A. Every circuit has a breaker
+and so a conductor, as PEC 2017 asks: each EV charger is on its own branch
+circuit (6.25.3.1), a dwelling's small-appliance circuit is noncontinuous so
+up to 3 × 1500 VA stays on its 20 A circuit (2.10.1.11(C)(1)), and no
+multioutlet circuit passes the 50 A of 2.10.2.1. The script stops on any
+row whose voltage drop the engine cannot compute.
 
 ## Short-circuit data
 
