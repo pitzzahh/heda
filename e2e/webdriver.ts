@@ -57,7 +57,11 @@ export class Session {
 		const { sessionId } = await command<{ sessionId: string }>('POST', '/session', {
 			capabilities: { alwaysMatch: { 'tauri:options': { application, args } } }
 		});
-		return new Session(sessionId);
+		const session = new Session(sessionId);
+		// Xvfb has no window manager to size the window: give it a desktop size, so the
+		// layout (sidebar open) matches a desktop user's.
+		await session.call('POST', '/window/rect', { width: 1440, height: 900 });
+		return session;
 	}
 
 	private call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object) {

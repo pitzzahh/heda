@@ -38,7 +38,11 @@ const env = {
 	HOME: home,
 	XDG_DATA_HOME: join(home, 'data'),
 	XDG_CONFIG_HOME: join(home, 'config'),
-	XDG_CACHE_HOME: join(home, 'cache')
+	XDG_CACHE_HOME: join(home, 'cache'),
+	// Its own X display (xvfb-run below): the user's desktop can't take the window's focus.
+	GDK_BACKEND: 'x11',
+	WAYLAND_DISPLAY: '',
+	WEBKIT_DISABLE_DMABUF_RENDERER: '1'
 };
 for (const dir of ['data', 'config', 'cache', 'files']) mkdirSync(join(home, dir));
 process.env.E2E_APP = BINARY;
@@ -53,8 +57,19 @@ if (await fetch(`${DRIVER_URL}/status`).catch(() => undefined)) {
 	process.exit(1);
 }
 const driver = spawn(
-	'dbus-run-session',
-	['--', 'tauri-driver', '--port', String(PORT), '--native-port', String(PORT + 1)],
+	'xvfb-run',
+	[
+		'-a',
+		'-s',
+		'-screen 0 1920x1080x24',
+		'dbus-run-session',
+		'--',
+		'tauri-driver',
+		'--port',
+		String(PORT),
+		'--native-port',
+		String(PORT + 1)
+	],
 	{ env, stdio: ['ignore', log, log], detached: true }
 );
 
