@@ -289,20 +289,23 @@ impl Writer {
         });
     }
 
-    /// A heading line at the cursor.
+    /// A heading line at the cursor, wrapped between words to the sheet's width: notes
+    /// (the general notes, a row's warnings) run longer than one line.
     fn heading(&mut self, text: &str, bold: bool) {
         let font = self.font;
-        self.fit(font * 2.0);
-        self.y += font * 1.6;
-        let (x, y) = (self.left(), self.y);
-        self.text(
-            x,
-            y,
-            text,
-            font * if bold { 1.2 } else { 1.0 },
-            bold,
-            Align::Left,
-        );
+        let size = font * if bold { 1.2 } else { 1.0 };
+        let mut lines = self
+            .metrics
+            .wrap(text, self.right() - self.left(), size, bold);
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        for line in lines {
+            self.fit(font * 2.0);
+            self.y += font * 1.6;
+            let (x, y) = (self.left(), self.y);
+            self.text(x, y, &line, size, bold, Align::Left);
+        }
     }
 }
 
@@ -1927,4 +1930,42 @@ pub fn build(input: SheetSetInputs) -> Result<Vec<u8>, String> {
         page.finish();
     }
     document.finish().map_err(|error| format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A note longer than the sheet is wide breaks between words, every line inside the
+    /// border (A3, the narrowest sheet, PEC 2017 1.3.1.1(C)).
+    #[test]
+    fn a_long_note_wraps_to_the_sheet_width() {
+        let (width, height) = sheet_size(Some("A3"));
+        let mut w = Writer {
+            width,
+            height,
+            font: 1.8,
+            sheets: Vec::new(),
+            y: 0.0,
+            metrics: Metrics::new(),
+        };
+        w.start("NOTES");
+        let note =
+            "1. No conductor of Table 3.10.2.6(B)(16) carries this load on one set. ".repeat(8);
+        w.heading(note.trim_end(), false);
+        let lines: Vec<String> = w.sheets[0]
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.len() > 1, "{lines:?}");
+        let room = w.right() - w.left();
+        for line in &lines {
+            assert!(w.metrics.width(line, w.font, false) <= room, "{line}");
+        }
+        assert_eq!(lines.join(" "), note.trim_end());
+    }
 }
