@@ -72,7 +72,12 @@ pub fn conduit(conduit: Conduit) -> Shown {
 /// One share of `row`'s phase VA (A, B, C) or line-pair VA (AB, BC, CA), if the engine
 /// split it.
 pub fn share(row: &LoadRow, label: &str) -> Option<f64> {
-    let value = match label {
+    split_share(row, label).filter(|v| v.is_finite())
+}
+
+/// `share` as the engine split it, finite or not.
+fn split_share(row: &LoadRow, label: &str) -> Option<f64> {
+    match label {
         "A" => row.phase_va.map(|p| p.A),
         "B" => row.phase_va.map(|p| p.B),
         "C" => row.phase_va.map(|p| p.C),
@@ -80,18 +85,20 @@ pub fn share(row: &LoadRow, label: &str) -> Option<f64> {
         "BC" => row.pair_va.map(|p| p.BC),
         "CA" => row.pair_va.map(|p| p.CA),
         _ => None,
-    };
-    value.filter(|v| v.is_finite())
+    }
 }
 
 /// VA a circuit puts on one phase or line pair: a three-phase circuit's share (a third
-/// when unsplit), a single-phase circuit's VA on its own phase, "" on the others.
+/// when unsplit), a single-phase circuit's VA on its own phase, "" on the others. A VA or
+/// share that is not a finite number is an empty cell, never 0 or a third of it.
 pub fn phase_va(row: &LoadRow, label: &str) -> Shown {
-    let va = num::finite_or_zero(row.va);
     if row.phase == ALL_PHASES {
-        Shown::Number(num::round(share(row, label).unwrap_or(va / 3.0), 2))
+        Shown::number(num::round(
+            split_share(row, label).unwrap_or(row.va / 3.0),
+            2,
+        ))
     } else if row.phase == label {
-        Shown::Number(va)
+        Shown::number(row.va)
     } else {
         Shown::Text("")
     }
@@ -135,5 +142,53 @@ mod tests {
         assert_eq!(size(f64::NAN), Shown::Empty);
         assert_eq!(egc(Egc::Error).text(), "error");
         assert_eq!(conduit(Conduit::Size(20.0)).text(), "20");
+    }
+
+    fn circuit(phase: &str, va: f64) -> LoadRow {
+        LoadRow {
+            load_description: String::new(),
+            voltage: 400.0,
+            phase: phase.into(),
+            va,
+            at: 20.0,
+            current: 0.0,
+            conductor_size: 3.5,
+            egc_size: Egc::Size(3.5),
+            conduit_size: Conduit::Size(15.0),
+            ampere_frames: 20.0,
+            phase_va: None,
+            pair_va: None,
+            line_current: None,
+            balanced_current: None,
+            unbalance: None,
+            ampacity: None,
+            phase_loads: None,
+            overload: None,
+            conductor_warning: None,
+            breaker_warning: None,
+            load_warning: None,
+            min_poles: 1,
+            feeder: Default::default(),
+            feeder_load: None,
+        }
+    }
+
+    #[test]
+    fn a_non_finite_va_or_share_is_an_empty_phase_cell() {
+        let mut row = circuit(ALL_PHASES, 900.0);
+        assert_eq!(phase_va(&row, "A"), Shown::Number(300.0));
+        row.va = f64::NAN;
+        assert_eq!(phase_va(&row, "A"), Shown::Empty);
+        row.va = 900.0;
+        row.phase_va = Some(crate::phases::PhaseVa {
+            A: f64::INFINITY,
+            B: 450.0,
+            C: 450.0,
+        });
+        assert_eq!(phase_va(&row, "A"), Shown::Empty);
+        assert_eq!(phase_va(&row, "B"), Shown::Number(450.0));
+        let one = circuit("A", f64::NAN);
+        assert_eq!(phase_va(&one, "A"), Shown::Empty);
+        assert_eq!(phase_va(&one, "B"), Shown::Text(""));
     }
 }
