@@ -709,9 +709,23 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
             .collect();
         // The root is the supply, not a panelboard: it has no main of its own to total
         // (the service disconnect is the panel it feeds; 2.30.6.10 sets its minimum rating).
+        let mut rows_of: Vec<&LoadRow> = loads.iter().map(|(_, row)| row).collect();
         if node.node_type != "root" {
             let cells = schedule_row(node, &total, input.docs, panel_phase, true);
             rows.push(extra(cells, "N/A".into(), (None, None)));
+            rows_of.push(&total);
+        }
+        // The rows' warnings, numbered under the schedule and referenced from a last column.
+        let mut notes = schedule::Notes::default();
+        let refs: Vec<String> = rows_of
+            .iter()
+            .map(|row| notes.refs(schedule::warnings(row)))
+            .collect();
+        if !notes.is_empty() {
+            for (row, refs) in rows.iter_mut().zip(refs) {
+                row.cells.push(refs);
+                row.marks.push(false);
+            }
         }
         let mut headers = schedule_headers(panel_phase);
         if overload {
@@ -720,9 +734,25 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
         if outlets {
             headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
         }
+        if !notes.is_empty() {
+            headers.push(header("NOTES", &[]));
+        }
         table(w, &caption, &headers, &rows);
+        draw_notes(w, &notes);
         draw_motors(w, graph, &name, &loads);
     }
+}
+
+/// `notes` under the table just drawn, after a NOTES heading; nothing for none.
+fn draw_notes(w: &mut Writer, notes: &schedule::Notes) {
+    if notes.is_empty() {
+        return;
+    }
+    w.heading("NOTES", true);
+    for line in notes.lines() {
+        w.heading(&line, false);
+    }
+    w.y += w.font;
 }
 
 /// A panel's motors, PEC 2017 1.3.2.1(E)(1) and (G)(2): type, horsepower, phases,
@@ -791,7 +821,10 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
         header("PERCENTAGE VOLTAGE DROP (%)", &[]),
     ]);
     let drops = std::mem::take(&mut input.voltage_drops);
-    let rows: Vec<Row> = drops
+    // 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2 and the unknown totals, numbered
+    // under the table and referenced from a last column.
+    let mut notes = schedule::Notes::default();
+    let mut rows: Vec<Row> = drops
         .iter()
         .filter_map(|drop| {
             let node = graph.get(&drop.id)?;
@@ -822,6 +855,8 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
                 cells.push(cell);
                 marks.push(mark);
             }
+            cells.push(notes.refs(drop.notes.iter().map(String::as_str)));
+            marks.push(false);
             Some(Row {
                 cells,
                 marks,
@@ -832,9 +867,18 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
     if rows.is_empty() {
         return;
     }
+    if notes.is_empty() {
+        for row in &mut rows {
+            row.cells.pop();
+            row.marks.pop();
+        }
+    } else {
+        headers.push(header("NOTES", &[]));
+    }
     w.start("VOLTAGE DROP CALCULATION");
     w.heading("VOLTAGE DROP CALCULATION", true);
     table(w, "VOLTAGE DROP CALCULATION", &headers, &rows);
+    draw_notes(w, &notes);
 }
 
 /// The short circuit table as the app shows it (PEC 2017 App. D Ex. D14, 1.10.1.9).

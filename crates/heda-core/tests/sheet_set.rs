@@ -597,3 +597,62 @@ fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
         pairs.len()
     );
 }
+
+/// The fixture with a 12 000 VA receptacle circuit of two outlets on LP-1 (52.17 A, past a
+/// multioutlet circuit's 50 A, PEC 2017 2.10.2.1) and no length on "Lights"; also the
+/// Shop row's breaker warning.
+fn with_warnings() -> (Session, String) {
+    let mut nodes = nodes(true);
+    nodes.push(json!({
+        "id": "Shop", "node_type": "load", "parent_id": "LP-1", "circuit_number": 3,
+        "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "length": 15,
+        "load_data": { "load_description": "Shop", "load_type": "convenience_outlet",
+            "quantity": 2, "varies": 6000, "continuous": false }
+    }));
+    let lights = nodes.iter_mut().find(|n| n["id"] == "Lights").unwrap();
+    lights.as_object_mut().unwrap().remove("length");
+    let mut session = Session::default();
+    let row = session.open(project("760x1000"), nodes).unwrap().rows["Shop"].clone();
+    let warning = row.breaker_warning.expect("the multioutlet circuit warns");
+    (session, warning)
+}
+
+#[test]
+fn numbers_row_warnings_and_voltage_drop_notes_under_their_tables() {
+    let (mut session, warning) = with_warnings();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-12-10".into())
+        .unwrap();
+    let on = |title: &str| -> Vec<String> {
+        sheets
+            .iter()
+            .filter(|(t, _)| t == title)
+            .flat_map(|(_, texts)| texts.clone())
+            .collect()
+    };
+    let schedules = on("SCHEDULE OF LOADS");
+    let notes_of = |texts: &[String]| -> Vec<String> {
+        texts
+            .iter()
+            .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()) && t.contains(". "))
+            .cloned()
+            .collect()
+    };
+    assert!(schedules.iter().any(|t| t == "NOTES"));
+    // Only LP-1 warns: its one note, numbered from 1 under its schedule.
+    assert_eq!(notes_of(&schedules), [format!("1. {warning}")]);
+    let drops = on("VOLTAGE DROP CALCULATION");
+    assert!(drops.iter().any(|t| t == "NOTES"));
+    assert!(drops
+        .iter()
+        .any(|t| t == "1. Total drop unknown: Lights has no length or listed size"));
+}
+
+#[test]
+fn the_sheet_set_with_notes_is_the_same_file_twice() {
+    let (mut session, _) = with_warnings();
+    let first = session.sheet_set("Sunrise Apartment".into(), "2026-12-10".into());
+    let second = session.sheet_set("Sunrise Apartment".into(), "2026-12-10".into());
+    assert!(first.as_ref().is_ok_and(|bytes| bytes.starts_with(b"%PDF")));
+    assert_eq!(first, second);
+}

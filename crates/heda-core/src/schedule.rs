@@ -134,3 +134,70 @@ pub fn line_currents(row: &LoadRow) -> Option<LineCurrent> {
 pub fn line_currents_text(lines: LineCurrent) -> String {
     format!("A {:.2} A, B {:.2} A, C {:.2} A", lines.A, lines.B, lines.C)
 }
+
+/// A load row's warnings, in the order the app shows them: conductor, breaker, load.
+pub fn warnings(row: &LoadRow) -> impl Iterator<Item = &str> {
+    [
+        &row.conductor_warning,
+        &row.breaker_warning,
+        &row.load_warning,
+    ]
+    .into_iter()
+    .filter_map(|warning| warning.as_deref())
+}
+
+/// The numbered notes under one exported table: the warnings and voltage drop notes its
+/// cells cannot show, each distinct text once, numbered in the order the rows first give it.
+#[derive(Debug, Default)]
+pub struct Notes(Vec<String>);
+
+impl Notes {
+    /// A row's note numbers, "1, 3", numbering the texts not seen yet; empty for none.
+    pub fn refs<'a>(&mut self, texts: impl IntoIterator<Item = &'a str>) -> String {
+        let mut numbers: Vec<usize> = Vec::new();
+        for text in texts {
+            let number = match self.0.iter().position(|seen| seen == text) {
+                Some(index) => index + 1,
+                None => {
+                    self.0.push(text.to_owned());
+                    self.0.len()
+                }
+            };
+            if !numbers.contains(&number) {
+                numbers.push(number);
+            }
+        }
+        numbers
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// "1. text", one line a note.
+    pub fn lines(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(i, text)| format!("{}. {text}", i + 1))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_number_each_text_once() {
+        let mut notes = Notes::default();
+        assert_eq!(notes.refs([]), "");
+        assert_eq!(notes.refs(["a", "b"]), "1, 2");
+        assert_eq!(notes.refs(["b", "c", "c"]), "2, 3");
+        assert_eq!(notes.lines(), ["1. a", "2. b", "3. c"]);
+    }
+}

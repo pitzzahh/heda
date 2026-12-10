@@ -110,6 +110,9 @@ pub enum Style {
     Sub,
     Body,
     Total,
+    /// A numbered note under a table: unformatted, and overflowing to the right instead of
+    /// widening its column.
+    Note,
 }
 
 impl Style {
@@ -121,7 +124,7 @@ impl Style {
                 .set_align(FormatAlign::VerticalCenter)
         };
         match self {
-            Style::Plain => Format::new(),
+            Style::Plain | Style::Note => Format::new(),
             Style::Label => Format::new().set_bold(),
             Style::Group => center().set_border_top(FormatBorder::Thin),
             Style::Tall => center()
@@ -192,7 +195,7 @@ impl Sheet {
     }
 
     /// Each column's width: its longest text, a merged cell's counted in every column it
-    /// spans, and at least `MIN_WIDTH`.
+    /// spans, and at least `MIN_WIDTH`; notes do not count.
     pub fn widths(&self) -> Vec<usize> {
         let columns = self
             .cells
@@ -202,7 +205,10 @@ impl Sheet {
             .unwrap_or(0);
         let mut widths = vec![MIN_WIDTH; columns];
         let mut at: HashMap<(u32, u16), usize> = HashMap::new();
-        for (row, col, cell, _) in &self.cells {
+        for (row, col, cell, style) in &self.cells {
+            if *style == Style::Note {
+                continue;
+            }
             let width = cell.width();
             widths[*col as usize] = widths[*col as usize].max(width);
             at.insert((*row, *col), width);
@@ -319,6 +325,7 @@ pub fn render(layout: &Layout, date: &str) -> Result<Vec<u8>, String> {
         Style::Sub,
         Style::Body,
         Style::Total,
+        Style::Note,
     ];
     let formats: Vec<(Style, Format)> = styles.iter().map(|s| (*s, s.format())).collect();
     let format = |style: Style| &formats.iter().find(|(s, _)| *s == style).unwrap().1;
@@ -345,7 +352,7 @@ pub fn render(layout: &Layout, date: &str) -> Result<Vec<u8>, String> {
                 Cell::Number(v) => worksheet
                     .write_number_with_format(*row, *col, *v, f)
                     .map(|_| ()),
-                Cell::Text(text) if *style == Style::Plain => {
+                Cell::Text(text) if matches!(style, Style::Plain | Style::Note) => {
                     worksheet.write_string(*row, *col, text).map(|_| ())
                 }
                 Cell::Text(text) => worksheet
@@ -458,9 +465,24 @@ impl Schedules<'_> {
         if outlets {
             headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
         }
+        // The rows' warnings, numbered under the schedule and referenced from a last column.
+        let mut notes = schedule::Notes::default();
+        let refs: Vec<String> = loads
+            .iter()
+            .map(|(_, load)| notes.refs(schedule::warnings(load)))
+            .collect();
+        let total_refs = if node.node_type == "root" {
+            String::new()
+        } else {
+            notes.refs(schedule::warnings(&total))
+        };
+        let with_notes = !notes.is_empty();
+        if with_notes {
+            headers.push(header(" ", &["NOTES"]));
+        }
         sheet.headers(start + 4, &headers);
         let mut row = start + 6;
-        for (child, load) in &loads {
+        for ((child, load), refs) in loads.iter().zip(&refs) {
             let mut cells = load_cells(input, child, load, panel_phase);
             if overload {
                 cells.push(load.overload.map_or(Cell::text(""), Cell::num));
@@ -468,6 +490,9 @@ impl Schedules<'_> {
             if outlets {
                 let (lighting, receptacle) = schedule::outlets(child);
                 cells.extend([lighting, receptacle].map(|n| n.map_or(Cell::text(""), Cell::num)));
+            }
+            if with_notes {
+                cells.push(Cell::text(refs.as_str()));
             }
             sheet.put_row(row, cells, Style::Body);
             row += 1;
@@ -482,6 +507,9 @@ impl Schedules<'_> {
             if outlets {
                 cells.extend([Cell::text("N/A"), Cell::text("N/A")]);
             }
+            if with_notes {
+                cells.push(Cell::text(total_refs.as_str()));
+            }
             sheet.put_row(row, cells, Style::Total);
             row += 1;
             // PEC 2017 1.3.2.1(E)(3)(e): "phase loading indicating full load line current".
@@ -494,6 +522,7 @@ impl Schedules<'_> {
                 row += 1;
             }
         }
+        row = notes_rows(sheet, &notes, row);
         row = motor_table(sheet, graph, &loads, row);
         // Two blank rows before the next schedule on this sheet.
         sheet.rows = sheet.rows.max(row + 2);
@@ -505,6 +534,21 @@ impl Schedules<'_> {
         }
         Ok(())
     }
+}
+
+/// `notes` under a table from `row`, after a NOTES label; nothing for none. Returns the
+/// row after them.
+fn notes_rows(sheet: &mut Sheet, notes: &schedule::Notes, row: u32) -> u32 {
+    if notes.is_empty() {
+        return row;
+    }
+    let mut row = row + 1;
+    sheet.put(row, 0, Cell::text("NOTES"), Style::Label);
+    for line in notes.lines() {
+        row += 1;
+        sheet.put(row, 0, Cell::Text(line), Style::Note);
+    }
+    row + 1
 }
 
 /// A panel's motors under its schedule from `row`, PEC 2017 1.3.2.1(E)(1) and (G)(2):
@@ -832,10 +876,21 @@ fn voltage_drop_sheet(
         header("VOLTAGE AT RECEIVING END (V)", &[]),
         header("PERCENTAGE VOLTAGE DROP (%)", &[]),
     ]);
+    // 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2 and the unknown totals, numbered
+    // under the table and referenced from a last column.
+    let mut notes = schedule::Notes::default();
+    let refs: Vec<String> = drops
+        .iter()
+        .map(|drop| notes.refs(drop.notes.iter().map(String::as_str)))
+        .collect();
+    if !notes.is_empty() {
+        headers.push(header(" ", &["NOTES"]));
+    }
     let mut sheet = Sheet::new("Voltage Drop");
     sheet.headers(0, &headers);
     let graph = input.graph;
-    for (i, drop) in drops.iter().enumerate() {
+    let mut last = 1;
+    for ((i, drop), refs) in drops.iter().enumerate().zip(&refs) {
         let Some(node) = graph.get(&drop.id) else {
             continue;
         };
@@ -861,8 +916,13 @@ fn voltage_drop_sheet(
             dash(drop.voltage_at_receiving_end),
             dash(drop.percent_voltage_drop),
         ]);
-        sheet.put_row(2 + i as u32, cells, Style::Body);
+        if !notes.is_empty() {
+            cells.push(Cell::text(refs.as_str()));
+        }
+        last = 2 + i as u32;
+        sheet.put_row(last, cells, Style::Body);
     }
+    notes_rows(&mut sheet, &notes, last + 1);
     sheet
 }
 
