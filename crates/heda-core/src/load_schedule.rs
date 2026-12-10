@@ -1030,10 +1030,11 @@ pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
 /// - general lighting: the `tables::LIGHTING_DEMAND_FACTORS` row of its occupancy, none
 ///   for "All others" (a dwelling unit over 150 m², 2.20.3.23, is the feeder's to tell, by
 ///   all its rows, `feeder_load`);
-/// - a household clothes dryer (2.20.3.15) or cooking appliance individually rated over
-///   1.75 kW up to 27 kW (Table 2.20.3.16 and its Notes 1, 2);
-/// - a fastened-in-place appliance other than space heating (2.20.3.14; heda marks no motor
-///   as one, so air-conditioning is never in it);
+/// - a household clothes dryer in a dwelling unit (2.20.3.15), or a cooking appliance
+///   individually rated over 1.75 kW up to 27 kW anywhere (Table 2.20.3.16, its Notes 1, 2
+///   and 5);
+/// - a fastened-in-place appliance other than space heating in a dwelling (2.20.3.14; heda
+///   marks no motor as one, so air-conditioning is never in it);
 /// - a receptacle outlet outside a dwelling unit (2.20.3.5), the same test as
 ///   `load_warning`'s for 2.20.2.5(I).
 // shortcut: 2.20.3.15's "twice the maximum number connected between any two phases" for
@@ -1051,12 +1052,14 @@ fn demand_group(graph: &Graph, node: &Node) -> Option<usize> {
         return None;
     }
     match data.appliance.as_deref() {
-        Some(appliances::DRYER) => Some(DRYERS),
+        Some(appliances::DRYER) => in_dwelling(graph, node).then_some(DRYERS),
         Some(appliances::COOKING) => {
             let rating = num::stored(data.varies.as_ref()).unwrap_or(0.0);
             (rating > 1750.0 && rating <= 27_000.0).then_some(COOKING)
         }
-        Some(appliances::FIXED) => (load_type != HEATING_EQUIPMENT).then_some(FIXED),
+        Some(appliances::FIXED) => {
+            (load_type != HEATING_EQUIPMENT && in_dwelling(graph, node)).then_some(FIXED)
+        }
         _ => (load_type == CONVENIENCE_OUTLET && !in_dwelling(graph, node)).then_some(RECEPTACLES),
     }
 }

@@ -306,14 +306,38 @@ fn the_feeder_takes_the_appliance_demand_factors() {
     // D3's range: 8000 VA at 6400 VA on the feeder.
     let range = appliance("R", "P", "lighting_load", 1.0, 8000.0, Some("cooking"));
     assert!((feeder_va(vec![range]) - 6400.0).abs() < 1e-6);
+    // Dryers and fastened-in-place appliances take their factors in a dwelling only (PDF 80),
+    // here next to 100 m² of dwelling lighting, 2400 VA, under Table 2.20.3.3's first 3000 VA.
+    let dwelling = |load: Value| {
+        let unit = lighting("L", "P", "dwelling", 100.0, false);
+        feeder_va(vec![unit, load]) - 2400.0
+    };
     // Five 5000 VA dryers: 25 000 VA at 85 %. A dryer under 5000 VA counts 5000 (2.20.3.15).
     let dryers = appliance("D", "P", "convenience_outlet", 5.0, 4000.0, Some("dryer"));
-    assert!((feeder_va(vec![dryers]) - 21_250.0).abs() < 1e-6);
+    assert!((dwelling(dryers) - 21_250.0).abs() < 1e-6);
     // Four fastened-in-place appliances at 75 % (2.20.3.14); three stay at 100 %.
     let four = appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed"));
-    assert!((feeder_va(vec![four]) - 3000.0).abs() < 1e-6);
+    assert!((dwelling(four) - 3000.0).abs() < 1e-6);
     let three = appliance("F", "P", "lighting_load", 3.0, 1000.0, Some("fixed"));
-    assert!((feeder_va(vec![three]) - 3000.0).abs() < 1e-6);
+    assert!((dwelling(three) - 3000.0).abs() < 1e-6);
+}
+
+#[test]
+fn dryer_and_fixed_appliance_factors_apply_in_dwellings_only() {
+    // PEC 2017 2.20.3.14 ("in a one-family, two-family, or multifamily dwelling") and
+    // 2.20.3.15 ("household electric clothes dryers in a dwelling unit(s)"), PDF 80, printed
+    // 57. An office: 150 m² of lighting at 16 VA/m² (2400 VA) and four 1000 VA fixed
+    // appliances stay at 100 %, 6400 VA; the same next to dwelling lighting, 5400 VA.
+    let fixed = || appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed"));
+    let office = lighting("L", "P", "offices", 150.0, false);
+    assert!((feeder_va(vec![office, fixed()]) - 6400.0).abs() < 1e-6);
+    let home = lighting("L", "P", "dwelling", 100.0, false);
+    assert!((feeder_va(vec![home, fixed()]) - 5400.0).abs() < 1e-6);
+    // Five 5000 VA dryers in a laundromat stay at 25 000 VA. Cooking appliances are not
+    // gated: Table 2.20.3.16 Note 5 (PDF 81) applies it to household cooking appliances
+    // used in instructional programs too.
+    let dryers = appliance("D", "P", "convenience_outlet", 5.0, 5000.0, Some("dryer"));
+    assert!((feeder_va(vec![dryers]) - 25_000.0).abs() < 1e-6);
 }
 
 /// PEC 2017 App. D Ex. D20 (PDF p. 1085-1086, printed 1059-1060), store building on 230 V
