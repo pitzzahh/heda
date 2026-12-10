@@ -380,15 +380,16 @@ pub fn motor_breaker_error(
 
 /// Why a breaker of `at` does not protect conductors of `size` mm² whose allowable
 /// ampacity is `ampacity` (all sets), else `None`. PEC 2017 2.40.1.4: at their ampacity;
-/// (B) the next standard rating up, to 800 A, where `next_up` (not on a multioutlet circuit
-/// supplying receptacles, (B)(1), nor a household cooking appliance's, 2.10.2.2(A)(3)); (C) over 800 A no less ampacity than the rating; (D)
+/// (B) the next standard rating up, to 800 A, unless `no_next_up` names the clause that
+/// denies it (a multioutlet circuit supplying receptacles, (B)(1); a household cooking
+/// appliance's, 2.10.2.2(A)(3); transformer secondary conductors, 2.40.2.1(C)); (C) over 800 A no less ampacity than the rating; (D)
 /// small copper conductors at most `SMALL_CONDUCTOR_PROTECTION`. Motor circuits are not
 /// checked here: Table 2.40.1.4(G) sends them to Article 4.30.
 pub fn protection_error(
     at: f64,
     size: f64,
     ampacity: Option<f64>,
-    next_up: bool,
+    no_next_up: Option<&str>,
 ) -> Option<String> {
     if let Some(limit) = lookup(&SMALL_CONDUCTOR_PROTECTION, size).filter(|limit| at > **limit) {
         return Some(format!("A {size} mm² copper conductor is protected at {limit} A at most (PEC 2017 2.40.1.4(D))"));
@@ -400,13 +401,10 @@ pub fn protection_error(
     if at > 800.0 {
         return Some(format!("Over 800 A the conductors' ampacity, {ampacity} A, must be at least the {at} A rating (PEC 2017 2.40.1.4(C))"));
     }
-    if next_up && at <= next_rating(ampacity) {
-        return None;
-    }
-    let rule = if next_up {
-        "2.40.1.4(B): only the next standard rating above it"
-    } else {
-        "2.40.1.4(B)(1), 2.10.2.2(A)(3): no next size up on a circuit of several receptacles or of a household cooking appliance"
+    let rule = match no_next_up {
+        None if at <= next_rating(ampacity) => return None,
+        None => "2.40.1.4(B): only the next standard rating above it".to_owned(),
+        Some(clause) => format!("{clause}: no next size up"),
     };
     Some(format!(
         "The {at} A breaker does not protect conductors of {ampacity} A ampacity (PEC 2017 {rule})"
@@ -526,7 +524,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
                         input.at,
                         *size,
                         Some(termination.min(corrected) * input.sets),
-                        true,
+                        None,
                     )
                     .is_some())
         });

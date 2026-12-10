@@ -194,3 +194,62 @@ fn sources_carry_the_demand_applied_calculated_load() {
         "{lines:?}"
     );
 }
+
+/// PEC 2017 2.40.2.1(C) (PDF p. 111, printed 88): "The provisions of 2.40.1.4(B) shall not
+/// be permitted for transformer secondary conductors." A supply that is not the service but
+/// has a transformer is a premises transformer, so the conductors it feeds carry their
+/// breaker's rating.
+#[test]
+fn transformer_secondary_conductors_take_no_next_rating_up_2_40_2_1_c() {
+    // 12 kW at 230 V = 52.17 A → 60 A (Table 2.40.1.6(A)). With the next rating up, 14 mm²
+    // (55 A at 60 °C, Table 3.10.2.6(B)(16)); on its 60 A rating, 22 mm² (70 A).
+    let sizes = |form: serde_json::Value| {
+        let nodes = vec![
+            json!({ "id": "root", "node_type": "root", "highest_unit_form": form }),
+            json!({ "id": "P", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 2,
+                "panel_data": { "name": "P", "phase": "one_phase", "ambient_temperature": 30 } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "P", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 2,
+                "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 12000,
+                    "continuous": false } }),
+            json!({ "id": "D", "node_type": "load", "parent_id": "root", "circuit_number": 2,
+                "conductor_sets": 1, "conductor_qty": 2,
+                "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 12000,
+                    "continuous": false } }),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        let row = |id: &str| (all.rows[id].at, all.rows[id].conductor_size);
+        (row("P"), row("L"), row("D"))
+    };
+    // A premises transformer: P's feeder and D's circuit are its secondary conductors; L's
+    // circuit is past P's main and keeps the next rating up.
+    assert_eq!(
+        sizes(json!({ "phase": ONE_PHASE, "is_service": false, "transformer_kva": 75 })),
+        ((60.0, 22.0), (60.0, 14.0), (60.0, 22.0))
+    );
+    // Without a transformer, the next rating up stands.
+    assert_eq!(
+        sizes(json!({ "phase": ONE_PHASE, "is_service": false })),
+        ((60.0, 14.0), (60.0, 14.0), (60.0, 14.0))
+    );
+}
+
+#[test]
+fn a_smaller_transformer_secondary_conductor_is_flagged_2_40_2_1_c() {
+    // The same 60 A circuit on an engineer's 14 mm² (55 A): 2.40.1.4(B) would allow it,
+    // 2.40.2.1(C) does not.
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root", "highest_unit_form":
+            { "phase": ONE_PHASE, "is_service": false, "transformer_kva": 75 } }),
+        json!({ "id": "D", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 2, "overrided_conductor_size": 14,
+            "load_data": { "load_type": "lighting_load", "quantity": 1, "varies": 12000,
+                "continuous": false } }),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    let warning = all.rows["D"].conductor_warning.as_deref().unwrap_or("");
+    assert!(warning.contains("2.40.2.1(C)"), "{warning}");
+}

@@ -334,25 +334,25 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn an_overridden_breaker_must_protect_its_conductors_per_2_40_1_4() {
         // 3.5 mm² at 60 °C is 20 A: a 60 A breaker on it is flagged by (D).
-        assert!(protection_error(60.0, 3.5, Some(20.0), true)
+        assert!(protection_error(60.0, 3.5, Some(20.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(D)")));
-        assert_eq!(protection_error(20.0, 3.5, Some(20.0), true), None);
-        assert!(protection_error(20.0, 2.0, Some(25.0), true).is_some_and(|w| w.contains("15 A")));
+        assert_eq!(protection_error(20.0, 3.5, Some(20.0), None), None);
+        assert!(protection_error(20.0, 2.0, Some(25.0), None).is_some_and(|w| w.contains("15 A")));
         // (B): 92 A ampacity is no standard rating; the next one up, 100 A, is allowed,
         // 110 A is not, and none on a multioutlet receptacle circuit.
-        assert_eq!(protection_error(100.0, 30.0, Some(92.0), true), None);
-        assert!(protection_error(110.0, 30.0, Some(92.0), true)
+        assert_eq!(protection_error(100.0, 30.0, Some(92.0), None), None);
+        assert!(protection_error(110.0, 30.0, Some(92.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(B)")));
-        assert!(protection_error(100.0, 30.0, Some(92.0), false).is_some());
+        assert!(protection_error(100.0, 30.0, Some(92.0), Some("2.40.1.4(B)(1)")).is_some());
         // An ampacity that is a standard rating has no next size up: 100 A on 90 A? 90 A is
         // standard, so 100 A is flagged.
-        assert!(protection_error(100.0, 30.0, Some(90.0), true).is_some());
+        assert!(protection_error(100.0, 30.0, Some(90.0), None).is_some());
         // (C): 1000 A on 960 A of conductors is flagged; on 1000 A it is not.
-        assert!(protection_error(1000.0, 500.0, Some(960.0), true)
+        assert!(protection_error(1000.0, 500.0, Some(960.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(C)")));
-        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), true), None);
+        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), None), None);
         // No ampacity to check against: nothing said.
-        assert_eq!(protection_error(60.0, 30.0, None, true), None);
+        assert_eq!(protection_error(60.0, 30.0, None, None), None);
     }
 }
 
@@ -1020,7 +1020,7 @@ mod next_size_up_pec_2017_2_40_1_4_b {
             Some(true)
         );
         assert!(
-            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), true).is_none()
+            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), None).is_none()
         );
     }
 }

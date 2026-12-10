@@ -213,13 +213,13 @@ fn conductor_warning(
     at: f64,
     ampacity: Option<f64>,
     input: ConductorInput,
-    next_up: bool,
+    no_next_up: Option<&str>,
 ) -> Option<String> {
     sizing::parallel_error(input.sets, size).or_else(|| {
         input
             .sizing
             .sizes_on_trip()
-            .then(|| sizing::protection_error(at, size, ampacity, next_up))
+            .then(|| sizing::protection_error(at, size, ampacity, no_next_up))
             .flatten()
     })
 }
@@ -267,11 +267,27 @@ struct Circuit<'g> {
     /// Wound-rotor and design letters B, C, D are polyphase motor types (Table 4.30.4.2 "AC
     /// polyphase motors other than wound-rotor"; Table 4.30.14.5(B)).
     motor_type: Option<&'g str>,
+    /// Fed straight from a premises transformer (a supply that is not the service but has
+    /// a transformer): its conductors are transformer secondary conductors, which PEC 2017
+    /// 2.40.2.1(C) denies 2.40.1.4(B)'s next rating up.
+    transformer_secondary: bool,
 }
+
+/// Why a circuit's conductors may not take 2.40.1.4(B)'s next rating up.
+const SECONDARY: &str = "2.40.2.1(C), transformer secondary conductors";
+const COOKING_CIRCUIT: &str = "2.10.2.2(A)(3), a household cooking appliance";
+const RECEPTACLE_CIRCUIT: &str = "2.40.1.4(B)(1), a circuit of several receptacles";
 
 impl<'g> Circuit<'g> {
     fn of(graph: &'g Graph, node: &'g Node) -> Self {
-        let supply = phases::supply_of(node.parent_id.as_deref().and_then(|id| graph.get(id)));
+        let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
+        let supply = phases::supply_of(parent);
+        let transformer_secondary = parent
+            .filter(|p| p.node_type == "root")
+            .and_then(|p| p.highest_unit_form.as_ref())
+            .is_some_and(|form| {
+                form.is_service == Some(false) && num::positive(form.transformer_kva).is_some()
+            });
         let (voltage, phase) = voltage_and_phase(node, supply);
         let load_type = node.load_type();
         Circuit {
@@ -289,6 +305,7 @@ impl<'g> Circuit<'g> {
                     sizing::is_motor(load_type)
                         && load_type.is_some_and(|t| sizing::THREE_PHASE_LOAD_TYPES.contains(&t))
                 }),
+            transformer_secondary,
         }
     }
 
@@ -309,7 +326,7 @@ impl<'g> Circuit<'g> {
             current,
             rating: Rating::of(self.node.conductor_insulation.as_deref()),
             design_letter: sizing::has_design_letter(self.motor_type),
-            next_up,
+            next_up: next_up && !self.transformer_secondary,
         }
     }
 }
@@ -414,7 +431,7 @@ fn panel_row<'g>(
                 main_at,
                 main_ampacity,
                 main_sizing,
-                true,
+                circuit.transformer_secondary.then_some(SECONDARY),
             )
         }),
         breaker_warning: None,
@@ -518,7 +535,14 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
                 at,
                 ampacity,
                 own_sizing,
-                !cooking && !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
+                if circuit.transformer_secondary {
+                    Some(SECONDARY)
+                } else if cooking {
+                    Some(COOKING_CIRCUIT)
+                } else {
+                    (load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0)
+                        .then_some(RECEPTACLE_CIRCUIT)
+                },
             )
         }),
         // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
