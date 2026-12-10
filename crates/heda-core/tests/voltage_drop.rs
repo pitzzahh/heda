@@ -146,3 +146,41 @@ fn actual_z_is_the_runs_ohms() {
     assert_eq!(row(&drops, "L").actual_z, Some(0.0836));
     assert_eq!(row(&drops, "N").actual_z, None);
 }
+
+#[test]
+fn an_unlisted_size_leaves_the_total_unknown_until_z_is_given() {
+    // 600 mm² is not a size of Table 10.1.1.9 (it stops at 500 mm²): no Z, no drop, and
+    // the total is unknown, never the feeder's drop shown as the whole.
+    let drops_of = |extra: Value| {
+        drops(vec![
+            root(phases::ONE_PHASE),
+            panel(phases::ONE_PHASE, run(14.0, 20.0)),
+            load(
+                "L",
+                1.0,
+                load_types::LIGHTING_LOAD,
+                2300.0,
+                merge(run(600.0, 15.0), extra),
+            ),
+        ])
+    };
+    let drops = drops_of(json!({}));
+    let l = row(&drops, "L");
+    assert_eq!(l.z, None);
+    assert_eq!(l.voltage_per_segment, None);
+    assert_eq!(l.voltage_at_end_circuit, None);
+    assert_eq!(l.percent_voltage_drop, None);
+    assert_eq!(
+        l.notes,
+        ["Total drop unknown: L has no length or listed size"]
+    );
+    // The engineer's Z, 0.05 Ω per 305 m: 2 × 10 × 0.05 × 15 / 305 = 0.04918 V → 0.0492;
+    // end 0.577 + 0.0492 = 0.6262 V, 0.6262 / 230 = 0.27226 % → 0.2723 %.
+    let drops = drops_of(json!({ "overrided_z": 0.05 }));
+    let l = row(&drops, "L");
+    assert_eq!(l.z, Some(0.05));
+    assert_eq!(l.voltage_per_segment, Some(0.0492));
+    assert_eq!(l.voltage_at_end_circuit, Some(0.6262));
+    assert_eq!(l.percent_voltage_drop, Some(0.2723));
+    assert!(l.notes.is_empty());
+}
