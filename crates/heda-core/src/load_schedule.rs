@@ -380,6 +380,12 @@ impl<'g> Circuit<'g> {
             rating: Rating::of(self.node.conductor_insulation.as_deref()),
             design_letter: sizing::has_design_letter(self.motor_type),
             next_up: next_up && !self.transformer_secondary,
+            nonlinear_neutral: self
+                .node
+                .panel_data
+                .as_ref()
+                .and_then(|p| p.nonlinear_loads)
+                .unwrap_or(false),
         }
     }
 }

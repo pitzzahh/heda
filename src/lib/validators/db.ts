@@ -63,6 +63,8 @@ export const NODE_DOC_SCHEMA = v.object({
 			ambient_temperature: v.number(),
 			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
 			near_roof: v.optional(v.boolean()),
+			/** Mostly nonlinear loads: the wye neutral is current-carrying (PEC 2017 3.10.2.6(B)(5)(c)). */
+			nonlinear_loads: v.optional(v.boolean()),
 			phase: v.string(),
 			system: v.optional(v.nullable(v.string()))
 		})

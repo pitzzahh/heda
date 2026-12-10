@@ -18,6 +18,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         rating: Rating::C90,
         design_letter: false,
         next_up: false,
+        nonlinear_neutral: false,
     }
 }
 
@@ -962,6 +963,7 @@ mod next_size_up_pec_2017_2_40_1_4_b {
             sizing: Sizing::Load(THREE_P_EQUIPMENT),
             current,
             next_up: true,
+            nonlinear_neutral: false,
             ..panel(at)
         }
     }

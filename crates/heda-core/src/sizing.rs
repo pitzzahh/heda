@@ -516,6 +516,9 @@ pub struct ConductorInput<'a> {
     /// the breaker is at most the rating next above that ampacity. Not on a multioutlet
     /// circuit, whose conductors carry the circuit rating (2.10.2.2(A)(2), Table 2.10.2.7).
     pub next_up: bool,
+    /// Whether a 4-wire circuit's neutral carries current, its load being mostly nonlinear
+    /// (PEC 2017 3.10.2.6(B)(5)(c)).
+    pub nonlinear_neutral: bool,
 }
 
 /// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
@@ -542,7 +545,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
     }
     // Snapped, as the ampacities below: 170 A × 0.7 is 118.99999999999999, not 119.
     let required = num::snap(required_ampacity(input) / input.sets);
-    let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
+    let adjustment = adjustment_factor(current_carrying(input));
     let size = COPPER_AMPACITIES
         .iter()
         .map(|(size, _)| *size)
@@ -575,7 +578,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 /// diagram show it over the design load current. `None` where either check has no value
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
 pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
-    let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
+    let adjustment = adjustment_factor(current_carrying(input));
     let termination = termination_ampacity(size, input.rating, input.at, input.design_letter)?;
     let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment)?;
     let total = termination.min(corrected) * input.sets;
@@ -641,12 +644,15 @@ fn ampacity(size: f64, rating: Rating) -> Option<f64> {
 
 /// Current-carrying conductors in the raceway, which holds every set of the circuit (the
 /// one conduit heda sizes for it): not the neutral of a three-phase 4-wire wye circuit,
-/// which carries only the unbalanced current (PEC 2017 3.10.2.6(B)(5)(a)), nor the EGC,
-/// which is not in `qty` ((B)(6)).
-// shortcut: a wye neutral whose load is mostly nonlinear counts ((B)(5)(c)); heda has no
-// input for it, so add it if the load form ever records harmonic loads.
-fn current_carrying(sets: f64, qty: f64) -> f64 {
-    sets * if qty == 4.0 { 3.0 } else { qty }
+/// which carries only the unbalanced current (PEC 2017 3.10.2.6(B)(5)(a)) unless its load
+/// is mostly nonlinear ((B)(5)(c)), nor the EGC, which is not in `qty` ((B)(6)).
+fn current_carrying(input: ConductorInput) -> f64 {
+    let qty = if input.qty == 4.0 && !input.nonlinear_neutral {
+        3.0
+    } else {
+        input.qty
+    };
+    input.sets * qty
 }
 
 /// PEC 2017 Table 3.10.2.6(B)(3)(a) (PDF p. 195 (printed 172)): adjustment factors for

@@ -11,7 +11,7 @@ import {
 	QUANTITY_LABEL_FIELD,
 	VARIES_LABEL_FIELD
 } from './load.js';
-import { GENERIC_PHASE_PANEL_SCHEMA } from './panel.js';
+import { GENERIC_PHASE_PANEL_SCHEMA, NONLINEAR_LOADS_FIELD } from './panel.js';
 import { NODE_DOC_SCHEMA, PROJECT_DOC_SCHEMA } from './db.js';
 import { TITLE_BLOCK_SCHEMA } from './title-block.js';
 import { SETTINGS_SCHEMA } from './settings.js';
@@ -626,6 +626,10 @@ describe('validators', () => {
 		}
 		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 1.1).success).toBe(false);
 		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 0).success).toBe(false);
+		// PEC 2017 3.10.2.6(B)(5)(c): a panel of mostly nonlinear loads is an optional flag.
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, true).success).toBe(true);
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, 'yes').success).toBe(false);
 		expect(v.safeParse(EQUIPMENT_FIELD, 'welder').success).toBe(true);
 		expect(v.safeParse(EQUIPMENT_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(EQUIPMENT_FIELD, 3).success).toBe(false);

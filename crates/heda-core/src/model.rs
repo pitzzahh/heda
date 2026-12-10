@@ -166,6 +166,10 @@ pub struct PanelData {
     /// Whether the feeder runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
     #[serde(default, deserialize_with = "boolean")]
     pub near_roof: Option<bool>,
+    /// Whether the major portion of the panel's load is nonlinear, so its wye feeder's
+    /// neutral is a current-carrying conductor (3.10.2.6(B)(5)(c)). Absent means no.
+    #[serde(default, deserialize_with = "boolean")]
+    pub nonlinear_loads: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

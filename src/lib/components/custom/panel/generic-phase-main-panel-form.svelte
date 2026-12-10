@@ -20,6 +20,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import FieldErrors from '#lib/components/custom/field-errors.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { cn } from '#lib/utils/index.js';
@@ -73,6 +74,7 @@
 			phase: node_to_edit.panel_data.phase as Phase,
 			ambient_temperature: node_to_edit.panel_data.ambient_temperature,
 			near_roof: node_to_edit.panel_data.near_roof,
+			nonlinear_loads: node_to_edit.panel_data.nonlinear_loads,
 			length: node_to_edit.length,
 			system: (node_to_edit.panel_data.system ?? null) as CoordinationSystem | null
 		};
@@ -195,6 +197,22 @@
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />
+		{#if getInput(form, { path: ['phase'] }) === default_phases.THREE_PHASE_WYE}
+			<Field of={form} path={['nonlinear_loads']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Mostly nonlinear loads</Label>
+						<div class="flex h-9 items-center">
+							<Checkbox checked={field.input === true} onCheckedChange={(v) => field.onInput(v)} />
+						</div>
+						<p class="text-[0.8rem] text-muted-foreground">
+							LED drivers, computers, drives: on four wires the neutral counts as a current-carrying
+							conductor (PEC 2017 3.10.2.6(B)(5)(c)).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
 		<PanelSystemField {form} />
 	</div>
 </form>
