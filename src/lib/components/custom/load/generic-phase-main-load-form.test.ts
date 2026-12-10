@@ -44,6 +44,8 @@ import { DEFAULT_LOADS } from '#lib/constants.js';
 import LoadFormFixture from './generic-phase-main-load-form.fixture.svelte';
 import { withoutStaleNameplate } from './generic-phase-main-load-form.svelte';
 
+const MOTOR_EQUIPMENT = ['hermetic_compressor', 'elevator', 'fire_pump'];
+
 afterEach(() => {
 	document.body.innerHTML = '';
 	vi.clearAllMocks();
@@ -155,15 +157,18 @@ describe('GenericPhaseMainLoadForm', () => {
 	test('a load that stops being a motor drops its nameplate (PEC 2017 4.30.3.2(A)(1))', () => {
 		const nameplate = { nameplate_current: 31.6, nameplate_marked: true };
 		const typed = { ...nameplate, motor_type: 'wound_rotor' };
-		const lighting = withoutStaleNameplate({ load_type: 'lighting_load', ...typed });
+		const lighting = withoutStaleNameplate(
+			{ load_type: 'lighting_load', ...typed },
+			MOTOR_EQUIPMENT
+		);
 		expect(JSON.parse(JSON.stringify(lighting))).toEqual({ load_type: 'lighting_load' });
 		const motor = { load_type: 'three_phase_motor_rated_current', ...typed };
-		expect(withoutStaleNameplate(motor)).toBe(motor);
+		expect(withoutStaleNameplate(motor, MOTOR_EQUIPMENT)).toBe(motor);
 		// Wound-rotor and design letters are polyphase types (PEC 2017 Table 4.30.4.2).
-		const one_phase = withoutStaleNameplate({
-			load_type: 'one_phase_motor_rated_current',
-			...typed
-		});
+		const one_phase = withoutStaleNameplate(
+			{ load_type: 'one_phase_motor_rated_current', ...typed },
+			MOTOR_EQUIPMENT
+		);
 		expect(JSON.parse(JSON.stringify(one_phase))).toEqual({
 			load_type: 'one_phase_motor_rated_current',
 			...nameplate
@@ -172,8 +177,26 @@ describe('GenericPhaseMainLoadForm', () => {
 
 	test('only general lighting keeps its occupancy (PEC 2017 Table 2.20.2.3)', () => {
 		const office = { load_type: 'general_lighting', occupancy: 'offices' };
-		expect(withoutStaleNameplate(office)).toEqual(office);
-		const outlet = withoutStaleNameplate({ load_type: 'convenience_outlet', occupancy: 'offices' });
+		expect(withoutStaleNameplate(office, MOTOR_EQUIPMENT)).toEqual(office);
+		const outlet = withoutStaleNameplate(
+			{ load_type: 'convenience_outlet', occupancy: 'offices' },
+			MOTOR_EQUIPMENT
+		);
 		expect(JSON.parse(JSON.stringify(outlet))).toEqual({ load_type: 'convenience_outlet' });
+	});
+
+	test('equipment stays only on a load of its kind, motor or not', () => {
+		const compressor = {
+			load_type: 'three_phase_motor_rated_current',
+			equipment: 'hermetic_compressor'
+		};
+		expect(withoutStaleNameplate(compressor, MOTOR_EQUIPMENT)).toBe(compressor);
+		const welder = { load_type: 'heating_equipment', equipment: 'welder' };
+		expect(withoutStaleNameplate(welder, MOTOR_EQUIPMENT)).toEqual(welder);
+		const stale = withoutStaleNameplate(
+			{ load_type: 'three_phase_equipment', equipment: 'hermetic_compressor' },
+			MOTOR_EQUIPMENT
+		);
+		expect(JSON.parse(JSON.stringify(stale))).toEqual({ load_type: 'three_phase_equipment' });
 	});
 });

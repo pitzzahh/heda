@@ -29,8 +29,17 @@
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
 	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
-	 * of Article 2.20 Part III. */
-	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
+	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not. */
+	export function withoutStaleNameplate<T extends { load_type: string; equipment?: string }>(
+		load_data: T,
+		motor_equipment: readonly string[]
+	): T {
+		if (
+			load_data.equipment &&
+			motor_equipment.includes(load_data.equipment) !==
+				MOTOR_LOAD_TYPES.includes(load_data.load_type)
+		)
+			load_data = { ...load_data, equipment: undefined };
 		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
 			load_data = { ...load_data, occupancy: undefined };
 		if (
@@ -148,6 +157,7 @@
 			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
 			appliance: node_to_edit.load_data.appliance,
+			equipment: node_to_edit.load_data.equipment,
 			length: node_to_edit.length
 		};
 	}
@@ -193,19 +203,22 @@
 
 			if (load_type) {
 				const load_description = `${data.quantity} - ${data.load_description}`;
-				const load_data = withoutStaleNameplate({
-					...data,
-					load_description,
-					config_preference: load_type,
+				const load_data = withoutStaleNameplate(
+					{
+						...data,
+						load_description,
+						config_preference: load_type,
 
-					// Motors picked by horsepower are sized by their full-load current: PEC 2017
-					// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
-					// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
-					...(horsepowerTable(data.load_type, supply_phase) && {
-						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
-						horsepower: data.varies
-					})
-				}) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
+						// Motors picked by horsepower are sized by their full-load current: PEC 2017
+						// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
+						// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
+						...(horsepowerTable(data.load_type, supply_phase) && {
+							varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
+							horsepower: data.varies
+						})
+					},
+					motor_equipment
+				) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
 				// The engine refuses a load its panel cannot supply (heda's supply rules).
 				if (action === 'add') {
 					const parent_id = panel_id_from_tree as string;
@@ -271,7 +284,9 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types, occupancies, appliances } = getCatalog();
+	const { motor_types, occupancies, appliances, equipment } = getCatalog();
+	const motor_equipment = equipment.filter((option) => option.motor).map((option) => option.value);
+	const equipment_choices = $derived(equipment.filter((option) => option.motor === is_motor));
 </script>
 
 <form
@@ -447,6 +462,36 @@
 						<p class="text-[0.8rem] text-muted-foreground">
 							Its feeder demand factor (PEC 2017 2.20.3.14-2.20.3.16); receptacles outside a
 							dwelling take Table 2.20.3.5 on their own.
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
+		{#if !is_general_lighting}
+			<Field of={form} path={['equipment']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Equipment</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{equipment_choices.find((option) => option.value === field.input)?.label ??
+										'None'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">None</Select.Item>
+								{#each equipment_choices as option (option.value)}
+									<Select.Item value={option.value}>{option.label}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Equipment its own PEC 2017 article sizes, not Article 4.30 or 2.10.
 						</p>
 					</div>
 				{/snippet}

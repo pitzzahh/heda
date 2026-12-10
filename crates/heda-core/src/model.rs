@@ -56,6 +56,24 @@ pub mod appliances {
     pub const FIXED: &str = "fixed";
 }
 
+/// Equipment whose branch circuit its own PEC 2017 article sizes, not Article 4.30 or
+/// 2.10 (`LoadData::equipment`); absent is none. The first three are motors
+/// (`catalog::EQUIPMENT` offers them on motor loads only), the others any other load.
+pub mod equipment {
+    /// A hermetic refrigerant motor-compressor, sized on its rated-load current (Article 4.40).
+    pub const HERMETIC_COMPRESSOR: &str = "hermetic_compressor";
+    /// An elevator, dumbwaiter, escalator or moving walk motor (6.20.2.3).
+    pub const ELEVATOR: &str = "elevator";
+    /// A fire pump motor (Article 6.95).
+    pub const FIRE_PUMP: &str = "fire_pump";
+    /// A capacitor or capacitor bank (Article 4.60).
+    pub const CAPACITOR: &str = "capacitor";
+    /// An arc welder, its current the rated primary current I1max (Article 6.30).
+    pub const WELDER: &str = "welder";
+    /// X-ray equipment (Article 6.60).
+    pub const XRAY: &str = "xray";
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -196,6 +214,9 @@ pub struct LoadData {
     /// Article 2.20 Part III sets; absent is none.
     #[serde(default)]
     pub appliance: Option<String>,
+    /// The equipment the load is (`equipment`), which its own article sizes; absent is none.
+    #[serde(default)]
+    pub equipment: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

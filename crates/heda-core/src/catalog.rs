@@ -2,7 +2,7 @@
 //! conductor, EGC and conduit sizes) and the motor horsepower pickers. The app reads
 //! them once at startup (`catalog`), so the tables live only in `tables.rs`.
 
-use crate::model::{appliances, motor_types};
+use crate::model::{appliances, equipment, motor_types};
 use crate::tables;
 use serde::Serialize;
 
@@ -21,6 +21,8 @@ pub struct Catalog {
     pub motor_types: Vec<Choice>,
     /// The household appliances of Article 2.20 Part III a load may be (`model::appliances`).
     pub appliances: Vec<Choice>,
+    /// The equipment its own article sizes (`model::equipment`); `motor` ones are motor loads.
+    pub equipment: Vec<EquipmentChoice>,
     /// The occupancies of Table 2.20.2.3, with their unit loads (VA/m²).
     pub occupancies: Vec<Occupancy>,
     /// Whole-degree ambients (°C) up to the last row of Table 3.10.2.6(B)(2)(a).
@@ -45,6 +47,14 @@ pub struct MotorTables {
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
+}
+
+/// One kind of equipment: the stored value, its label, and whether it is a motor load.
+#[derive(Debug, Serialize)]
+pub struct EquipmentChoice {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub motor: bool,
 }
 
 /// A general lighting load's occupancy and its Table 2.20.2.3 unit load.
@@ -104,6 +114,40 @@ const APPLIANCES: [Choice; 3] = [
     },
 ];
 
+/// Equipment its own PEC 2017 article sizes; a motor one's current is its nameplate's.
+const EQUIPMENT: [EquipmentChoice; 6] = [
+    EquipmentChoice {
+        value: equipment::HERMETIC_COMPRESSOR,
+        label: "Hermetic refrigerant motor-compressor, current = rated-load current: 4.40.3.2",
+        motor: true,
+    },
+    EquipmentChoice {
+        value: equipment::ELEVATOR,
+        label: "Elevator motor, continuous rated: 6.20.2.3, Table 4.30.2.2(E)",
+        motor: true,
+    },
+    EquipmentChoice {
+        value: equipment::FIRE_PUMP,
+        label: "Fire pump motor: 6.95.1.4",
+        motor: true,
+    },
+    EquipmentChoice {
+        value: equipment::CAPACITOR,
+        label: "Capacitor: 4.60.1.8",
+        motor: false,
+    },
+    EquipmentChoice {
+        value: equipment::WELDER,
+        label: "Arc welder, current = rated primary current I1max: 6.30.2",
+        motor: false,
+    },
+    EquipmentChoice {
+        value: equipment::XRAY,
+        label: "X-ray equipment: 6.60.1.6",
+        motor: false,
+    },
+];
+
 pub fn catalog() -> Catalog {
     let mut egc_sizes: Vec<f64> = tables::AMPERE_TRIP_TO_COPPER
         .iter()
@@ -127,6 +171,7 @@ pub fn catalog() -> Catalog {
         },
         motor_types: MOTOR_TYPES.into(),
         appliances: APPLIANCES.into(),
+        equipment: EQUIPMENT.into(),
         occupancies: tables::GENERAL_LIGHTING_UNIT_LOADS
             .iter()
             .map(|&(value, label, unit_load)| Occupancy {

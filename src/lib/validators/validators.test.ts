@@ -38,6 +38,7 @@ import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
 import {
 	APPLIANCE_FIELD,
 	DEFAULT_LOAD_SCHEMA,
+	EQUIPMENT_FIELD,
 	DWELLING_CIRCUIT_FIELD,
 	NAMEPLATE_CURRENT_FIELD
 } from './load.js';
@@ -617,6 +618,28 @@ describe('validators', () => {
 		expect(v.safeParse(APPLIANCE_FIELD, 'cooking').success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
+		// Equipment its own article sizes (PEC 2017 4.40, 4.60, 6.20, 6.30, 6.60, 6.95), kept in a saved file.
+		expect(v.safeParse(EQUIPMENT_FIELD, 'welder').success).toBe(true);
+		expect(v.safeParse(EQUIPMENT_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(EQUIPMENT_FIELD, 3).success).toBe(false);
+		const welder = {
+			load_description: '1 - Welder',
+			terminal_temperature: 'standard',
+			ambient_temperature: 30,
+			quantity: 1,
+			varies: '9200',
+			continuous: false,
+			load_type: 'heating_equipment',
+			config_preference: 'CUSTOM',
+			equipment: 'welder'
+		};
+		const saved = v.safeParse(NODE_DOC_SCHEMA, {
+			id: 'w',
+			node_type: 'load',
+			child_ids: [],
+			load_data: welder
+		});
+		expect(saved.success && saved.output.load_data?.equipment).toBe('welder');
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'power_factor').success).toBe(true);
 		// PEC 2017 Table 10.1.1.9 Note 2: a power factor is above 0 and at most 1.

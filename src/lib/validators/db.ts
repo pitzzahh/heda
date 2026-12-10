@@ -91,7 +91,9 @@ export const NODE_DOC_SCHEMA = v.object({
 			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
 			occupancy: v.optional(v.string()),
 			/** The household appliance a load is (PEC 2017 2.20.3.14-2.20.3.16); absent is none. */
-			appliance: v.optional(v.string())
+			appliance: v.optional(v.string()),
+			/** Equipment its own PEC 2017 article sizes (4.40, 4.60, 6.20, 6.30, 6.60, 6.95); absent is none. */
+			equipment: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(

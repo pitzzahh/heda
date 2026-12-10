@@ -394,3 +394,15 @@ fn marks_the_dryer_preset_once() {
         .remove("appliance");
     assert!(migrate(nodes)[2]["load_data"].get("appliance").is_none());
 }
+
+/// `equipment` is optional: a file from before it opens without one, and a stored one is kept.
+#[test]
+fn equipment_is_kept_and_never_added() {
+    let nodes = migrate(legacy_nodes());
+    assert!(nodes
+        .iter()
+        .all(|node| node["load_data"].get("equipment").is_none()));
+    let mut with = nodes.clone();
+    with[2]["load_data"]["equipment"] = json!("welder");
+    assert_eq!(migrate(with)[2]["load_data"]["equipment"], "welder");
+}

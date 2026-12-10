@@ -52,6 +52,9 @@ export const OCCUPANCY_FIELD = v.optional(v.string());
 /** The household appliance a load is, one of the engine catalog's `appliances` (PEC 2017 2.20.3.14-2.20.3.16). */
 export const APPLIANCE_FIELD = v.optional(v.string());
 
+/** Equipment its own article sizes, one of the engine catalog's `equipment` (PEC 2017 4.40, 4.60, 6.20, 6.30, 6.60, 6.95). */
+export const EQUIPMENT_FIELD = v.optional(v.string());
+
 /** A preset in the load description picker. */
 export const DEFAULT_LOAD_SCHEMA = v.object({
 	description: v.string(),
@@ -88,7 +91,8 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 		nameplate_marked: v.optional(v.boolean()),
 		motor_type: MOTOR_TYPE_FIELD,
 		occupancy: OCCUPANCY_FIELD,
-		appliance: APPLIANCE_FIELD
+		appliance: APPLIANCE_FIELD,
+		equipment: EQUIPMENT_FIELD
 	}),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;

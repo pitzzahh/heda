@@ -162,3 +162,27 @@ fn occupancies_follow_table_2_20_2_3() {
         ]
     );
 }
+
+/// Equipment its own article sizes (PEC 2017 4.40.3.2, 6.20.2.3, 6.95.1.4, 4.60.1.8, 6.30.2,
+/// 6.60.1.6): the stored values, each label citing its clause, the motors flagged.
+#[test]
+fn equipment_choices_cite_their_articles() {
+    let catalog = catalog();
+    let choices = catalog["equipment"].as_array().unwrap();
+    let pick = |value: &str| choices.iter().find(|c| c["value"] == value).unwrap();
+    for (value, clause, motor) in [
+        ("hermetic_compressor", "4.40.3.2", true),
+        ("elevator", "6.20.2.3", true),
+        ("fire_pump", "6.95.1.4", true),
+        ("capacitor", "4.60.1.8", false),
+        ("welder", "6.30.2", false),
+        ("xray", "6.60.1.6", false),
+    ] {
+        assert!(
+            pick(value)["label"].as_str().unwrap().contains(clause),
+            "{value}"
+        );
+        assert_eq!(pick(value)["motor"], motor, "{value}");
+    }
+    assert_eq!(choices.len(), 6);
+}
