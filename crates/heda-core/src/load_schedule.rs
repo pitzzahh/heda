@@ -5,7 +5,7 @@ use crate::graph::Graph;
 use crate::model::load_types::{
     CONVENIENCE_OUTLET, GENERAL_LIGHTING, HEATING_EQUIPMENT, THREE_P_MOTOR_HORSE_POWER,
 };
-use crate::model::{appliances, motor_types, occupancies, LoadData, Node, PanelData};
+use crate::model::{appliances, equipment, motor_types, occupancies, LoadData, Node, PanelData};
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
@@ -506,8 +506,11 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         1.0
     };
     let flc = current / motors;
+    let kind = equipment_of(load_data, motor);
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
-        if motor {
+        if kind == Some(equipment::HERMETIC_COMPRESSOR) {
+            sizing::compressor_trip(flc, motors)
+        } else if motor {
             sizing::motor_trip(flc, motors, circuit.motor_type)
         } else {
             sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
@@ -592,10 +595,13 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         } else {
             sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
         }
-        .or_else(|| {
-            motor
+        .or_else(|| match kind {
+            Some(equipment::HERMETIC_COMPRESSOR) => {
+                Some(sizing::compressor_breaker_note(at, flc, motors))
+            }
+            _ => motor
                 .then(|| sizing::motor_breaker_error(at, flc, motors, circuit.motor_type))
-                .flatten()
+                .flatten(),
         })
         .or_else(|| {
             (synchronous_flc(node, circuit.supply) == Some(None)).then(|| {
@@ -611,6 +617,14 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             load_share(graph, node, va, current, continuous)
         },
     }
+}
+
+/// The equipment a load is (`model::equipment`), where it is of the load's kind: a motor
+/// kind on a motor load, another on any other load.
+fn equipment_of(load_data: Option<&LoadData>, motor: bool) -> Option<&str> {
+    load_data
+        .and_then(|d| d.equipment.as_deref())
+        .filter(|kind| equipment::MOTORS.contains(kind) == motor)
 }
 
 /// A motor's largest overload relay rating, when its nameplate current is given.

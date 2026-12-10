@@ -352,6 +352,33 @@ pub fn motor_trip(current: f64, motors: f64, motor_type: Option<&str>) -> f64 {
     feeder_trip(motor_group_load(current, motors), ceiling, true)
 }
 
+/// PEC 2017 4.40.3.2(A) (PDF p. 400, printed 377): a hermetic refrigerant motor-compressor's
+/// branch breaker, the largest standard rating not over 175 % of its rated-load current
+/// `current`, and by its Exception not required below 15 A.
+// shortcut: `motors` compressors on one circuit add the others' rated-load currents, as
+// 4.30.4.3(C)(4) does for motors; 4.40.3.2(B) equipment of several compressors is the engineer's.
+pub fn compressor_trip(current: f64, motors: f64) -> f64 {
+    let limit = num::snap((current * 1.75).max(15.0) + current * (motors - 1.0));
+    STANDARD_AMPERE_RATINGS
+        .into_iter()
+        .rev()
+        .find(|rating| *rating <= limit)
+        .unwrap_or(0.0)
+}
+
+/// What PEC 2017 4.40.3.2(A) asks of a motor-compressor breaker of `at` (`compressor_trip`):
+/// 225 % of the rated-load current is its ceiling where 175 % does not carry the starting
+/// current; past it, an error.
+pub fn compressor_breaker_note(at: f64, current: f64, motors: f64) -> String {
+    let ceiling = num::round(current * 2.25 + current * (motors - 1.0), 2);
+    let current = num::round(current, 2);
+    if at > ceiling + 1e-9 {
+        format!("A breaker on a {current} A motor-compressor may not exceed 225 % of its rated-load current (PEC 2017 4.40.3.2(A)): {ceiling} A at most")
+    } else {
+        format!("PEC 2017 4.40.3.2(A): 175 % of the {current} A rated-load current; only where that does not carry the starting current, up to 225 %, {ceiling} A at most")
+    }
+}
+
 /// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows
 /// `motors` motors of full-load current `current` each, else `None`: for one of them
 /// Table 4.30.4.2's rating (`inverse_time_factor`) or the next standard rating up

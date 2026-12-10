@@ -72,6 +72,8 @@ pub mod equipment {
     pub const WELDER: &str = "welder";
     /// X-ray equipment (Article 6.60).
     pub const XRAY: &str = "xray";
+    /// The kinds that are motors.
+    pub const MOTORS: [&str; 3] = [HERMETIC_COMPRESSOR, ELEVATOR, FIRE_PUMP];
 }
 
 pub mod phases {
