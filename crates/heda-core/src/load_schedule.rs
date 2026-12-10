@@ -93,6 +93,9 @@ pub struct FeederShare {
     /// The floor area, m², of the dwelling general lighting in it (`dwelling_area`), which
     /// 2.20.3.23 reads on a dwelling unit spread over a panel and its sub-panels.
     pub dwelling_area: f64,
+    /// Whether it holds a fire pump, whose locked-rotor current the overcurrent devices
+    /// ahead of it carry (6.95.1.4(B)(2)(a)(1)), which heda cannot size.
+    pub fire_pump: bool,
 }
 
 /// The demand groups of a feeder share: the general lighting of each Table 2.20.3.3
@@ -213,6 +216,13 @@ pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>
             .map(|(_, amps)| *amps),
     )
 }
+
+/// PEC 2017 6.95.1.4(B)(2)(a)(1) (PDF p. 716, printed 692), a fire pump's breaker.
+const FIRE_PUMP_BREAKER: &str = "heda cannot size a fire pump breaker: it carries indefinitely the locked-rotor current of the largest fire pump motor and the pressure maintenance pump motors plus the full-load current of the other pump loads, the next standard size up (PEC 2017 6.95.1.4(B)(2)(a)(1)), or is a listed assembly ((a)(2)); enter its rating";
+/// The same, on every main ahead of a fire pump.
+const FIRE_PUMP_MAIN: &str = "This main feeds a fire pump: an overcurrent device in the fire pump circuit carries its locked-rotor current indefinitely (PEC 2017 6.95.1.4(B)(2)(a)(1)), unless it is a feeder device under 6.95.1.3(C); heda sized it as a motor feeder";
+/// PEC 2017 6.60.1.6 (PDF p. 662, printed 638), an X-ray unit's branch circuit.
+const XRAY_BREAKER: &str = "heda cannot size an X-ray circuit: its conductors and breaker are at least 50 % of the momentary rating or 100 % of the long-time rating, whichever is greater (PEC 2017 6.60.1.6(A); feeders 6.60.1.6(B)); enter its breaker and conductor";
 
 /// PEC 2017 4.60.1.8(A) (PDF p. 416): a capacitor's conductors, times its rated current.
 const CAPACITOR_CONDUCTOR: f64 = 1.35;
@@ -481,7 +491,7 @@ fn panel_row<'g>(
                 circuit.transformer_secondary.then_some(SECONDARY),
             )
         }),
-        breaker_warning: None,
+        breaker_warning: feeder.share.fire_pump.then(|| FIRE_PUMP_MAIN.to_owned()),
         load_warning: None,
         min_poles: circuit.min_poles,
         feeder: feeder.share.on(circuit.label),
@@ -520,6 +530,9 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             sizing::compressor_trip(flc, motors)
         } else if kind == Some(equipment::WELDER) {
             sizing::welder_trip(current)
+        } else if matches!(kind, Some(equipment::FIRE_PUMP | equipment::XRAY)) {
+            // 6.95.1.4(B)(2)(a)(1) and 6.60.1.6(A) size it on values heda has no input for.
+            0.0
         } else if motor {
             sizing::motor_trip(flc, motors, circuit.motor_type)
         } else {
@@ -633,6 +646,8 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
         }
         .or_else(|| match kind {
+            Some(equipment::FIRE_PUMP) => Some(FIRE_PUMP_BREAKER.to_owned()),
+            Some(equipment::XRAY) => Some(XRAY_BREAKER.to_owned()),
             Some(equipment::HERMETIC_COMPRESSOR) => {
                 Some(sizing::compressor_breaker_note(at, flc, motors))
             }
@@ -657,7 +672,16 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         min_poles: circuit.min_poles,
         feeder_load: None,
         feeder: if motor {
-            motor_share(va, current, motors, at, circuit.label)
+            // A fire pump has no breaker heda sizes: its feeders see it as any motor's.
+            let share_at = if at > 0.0 {
+                at
+            } else {
+                sizing::motor_trip(flc, motors, circuit.motor_type)
+            };
+            FeederShare {
+                fire_pump: kind == Some(equipment::FIRE_PUMP),
+                ..motor_share(va, current, motors, share_at, circuit.label)
+            }
         } else {
             load_share(graph, node, va, current, continuous)
         },
@@ -708,6 +732,7 @@ fn motor_share(va: f64, current: f64, motors: f64, at: f64, label: &'static str)
         pair_va: None,
         lighting: Default::default(),
         dwelling_area: 0.0,
+        fire_pump: false,
     }
 }
 
@@ -743,6 +768,7 @@ fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: boo
         pair_va: None,
         lighting,
         dwelling_area: dwelling_area(node).unwrap_or(0.0),
+        fire_pump: false,
     }
 }
 
@@ -1065,6 +1091,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             pair_va: own.pair_va,
             lighting,
             dwelling_area: unit_area,
+            fire_pump: circuits.iter().any(|(_, row)| row.feeder.fire_pump),
         },
     }
 }

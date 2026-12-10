@@ -117,3 +117,55 @@ fn a_40_a_welder_takes_an_80_a_breaker_6_30_2_2_a() {
     let welder = row(THREE_P_EQUIPMENT, 45.0 * 400.0 * 1.732, "welder");
     assert_eq!((welder.at, welder.conductor_size), (90.0, 14.0));
 }
+
+/// PEC 2017 6.95.1.4(B)(2)(a)(1) (PDF p. 716, printed 692): a fire pump's overcurrent device
+/// carries the locked-rotor current indefinitely, which heda has no input for: no breaker
+/// ("-", 0) and a warning, also on every main ahead of it, which heda sizes as a motor feeder.
+#[test]
+fn a_fire_pump_gets_no_breaker_and_its_mains_a_warning_6_95_1_4() {
+    let nodes: Vec<Value> = vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+        json!({ "id": "P1", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 4,
+            "panel_data": { "name": "MDP", "phase": "three_phase_wye" } }),
+        json!({ "id": "P2", "node_type": "panel", "parent_id": "P1", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 4,
+            "panel_data": { "name": "FP", "phase": "three_phase_wye" } }),
+        json!({ "id": "F", "node_type": "load", "parent_id": "P2", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 3,
+            "load_data": { "load_type": THREE_P_MOTOR_RATED_CURRENT, "quantity": 1,
+                "varies": 44, "equipment": "fire_pump" } }),
+    ];
+    let mut session = Session::default();
+    let rows = session.open(json!({}), nodes).unwrap().rows;
+    let pump = &rows["F"];
+    assert_eq!(pump.at, 0.0);
+    assert!(pump
+        .breaker_warning
+        .as_deref()
+        .unwrap()
+        .contains("6.95.1.4(B)(2)(a)(1)"));
+    // 44 A × 125 % = 55 A: its conductors are still sized (14 mm²).
+    assert_eq!(pump.conductor_size, 14.0);
+    for main in ["P1", "P2"] {
+        let main = &rows[main];
+        // As a motor feeder (44 A × 250 % = 110 A).
+        assert_eq!(main.at, 110.0);
+        assert!(main
+            .breaker_warning
+            .as_deref()
+            .unwrap()
+            .contains("6.95.1.4(B)(2)(a)(1)"));
+    }
+}
+
+/// PEC 2017 6.60.1.6(A) (PDF p. 662, printed 638): an X-ray circuit's conductors and
+/// device carry 50 % of the momentary rating or 100 % of the long-time rating, which heda
+/// has no input for: no breaker, no conductor, and a warning.
+#[test]
+fn an_x_ray_unit_gets_no_breaker_6_60_1_6_a() {
+    let xray = row(THREE_P_EQUIPMENT, 27712.0, "xray");
+    assert_eq!((xray.at, xray.conductor_size), (0.0, -1.0));
+    assert!(xray.breaker_warning.unwrap().contains("6.60.1.6(A)"));
+}
