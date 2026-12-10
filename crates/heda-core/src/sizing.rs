@@ -414,7 +414,10 @@ pub fn protection_error(
 }
 
 /// The smallest standard rating of Table 2.40.1.6(A) at or above `at`; 0 past the table.
+/// `at` is snapped first: a wye current is VA ÷ (400 × 1.732), so 250 % of 14 A comes out a
+/// hair above 35 A and would otherwise take 40 A.
 pub fn next_rating(at: f64) -> f64 {
+    let at = num::snap(at);
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .find(|rating| at <= *rating)

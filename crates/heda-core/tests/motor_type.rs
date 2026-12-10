@@ -78,3 +78,101 @@ fn a_low_speed_synchronous_motor_takes_200_percent() {
         (70.0, 14.0)
     );
 }
+
+/// A wye motor's current comes back as VA ÷ (400 × 1.732), a hair off the table value, so
+/// 250 % of it must still land on the standard rating it equals (PEC 2017 Table 4.30.4.2,
+/// PDF p. 379, printed 356; 4.30.4.2(C)(1) Exception No. 1 takes the next rating only where
+/// the percentage is not a standard one). Full-load currents from Table 4.30.14.4, 400 V
+/// (PDF p. 395, printed 372).
+mod wye_breaker_on_a_standard_rating_pec_2017_4_30_4_2_c_1 {
+    use super::*;
+
+    /// The breakers of a motor circuit and of panel P feeding it alone, 400Y/230 V.
+    fn wye(load_type: &str, quantity: f64, flc: f64, motor_type: Option<&str>) -> (f64, f64) {
+        let mut data = json!({ "load_type": load_type, "quantity": quantity, "varies": flc });
+        if let Some(motor_type) = motor_type {
+            data["motor_type"] = json!(motor_type);
+        }
+        let nodes: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+            json!({ "id": "P", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 3,
+                "panel_data": { "name": "P", "phase": "three_phase_wye", "ambient_temperature": 30 } }),
+            json!({ "id": "M", "node_type": "load", "parent_id": "P", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 3, "load_data": data }),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        (all.rows["M"].at, all.rows["P"].at)
+    }
+
+    #[test]
+    fn a_7_5_hp_motor_at_14_a_takes_35_a() {
+        // 14 A × 250 % = 35 A, a standard rating; its feeder alone takes the same 35 A
+        // (4.30.5.2(A)).
+        assert_eq!(
+            wye(THREE_P_MOTOR_HORSE_POWER, 1.0, 14.0, None),
+            (35.0, 35.0)
+        );
+    }
+
+    #[test]
+    fn a_25_hp_motor_at_44_a_takes_110_a() {
+        assert_eq!(wye(THREE_P_MOTOR_HORSE_POWER, 1.0, 44.0, None).0, 110.0);
+    }
+
+    #[test]
+    fn a_150_hp_motor_at_240_a_takes_600_a() {
+        assert_eq!(wye(THREE_P_MOTOR_HORSE_POWER, 1.0, 240.0, None).0, 600.0);
+    }
+
+    #[test]
+    fn two_14_a_motors_on_one_circuit_take_45_a_and_their_feeder_50_a() {
+        // Circuit N: 35 A for one plus the other's 14 A (4.30.4.3(C)(4)) = 49 A, the
+        // largest rating within it: 45 A. Feeder P of N and a third 14 A motor M (4.30.5.2(A)):
+        // 45 A + 14 A = 59 A, not below the 4.30.2.4 load 45.5 A: 50 A.
+        let motor = |id: &str, circuit: f64, quantity: f64| {
+            json!({ "id": id, "node_type": "load", "parent_id": "P", "circuit_number": circuit,
+                "conductor_sets": 1, "conductor_qty": 3,
+                "load_data": { "load_type": THREE_P_MOTOR_RATED_CURRENT, "quantity": quantity, "varies": 14 } })
+        };
+        let nodes: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+            json!({ "id": "P", "node_type": "panel", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 3,
+                "panel_data": { "name": "P", "phase": "three_phase_wye", "ambient_temperature": 30 } }),
+            motor("M", 1.0, 1.0),
+            motor("N", 2.0, 2.0),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        let at = |id: &str| all.rows[id].at;
+        assert_eq!((at("M"), at("N"), at("P")), (35.0, 45.0, 50.0));
+    }
+
+    #[test]
+    fn a_wound_rotor_motor_at_30_a_takes_45_a() {
+        // 30 A × 150 % = 45 A.
+        assert_eq!(
+            wye(THREE_P_MOTOR_RATED_CURRENT, 1.0, 30.0, Some(WOUND_ROTOR)).0,
+            45.0
+        );
+    }
+
+    #[test]
+    fn a_low_speed_synchronous_motor_at_7_5_a_takes_15_a() {
+        // 7.5 A × 200 % = 15 A (footnote 3).
+        assert_eq!(
+            wye(
+                THREE_P_MOTOR_RATED_CURRENT,
+                1.0,
+                7.5,
+                Some(LOW_SPEED_SYNCHRONOUS)
+            )
+            .0,
+            15.0
+        );
+    }
+}
