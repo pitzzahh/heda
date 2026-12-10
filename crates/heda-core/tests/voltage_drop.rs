@@ -170,10 +170,7 @@ fn an_unlisted_size_leaves_the_total_unknown_until_z_is_given() {
     assert_eq!(l.voltage_per_segment, None);
     assert_eq!(l.voltage_at_end_circuit, None);
     assert_eq!(l.percent_voltage_drop, None);
-    assert_eq!(
-        l.notes,
-        ["Total drop unknown: L has no length or listed size"]
-    );
+    assert_eq!(l.notes, ["Total drop unknown: L has no listed size"]);
     // The engineer's Z, 0.05 Ω per 305 m: 2 × 10 × 0.05 × 15 / 305 = 0.04918 V → 0.0492;
     // end 0.577 + 0.0492 = 0.6262 V, 0.6262 / 230 = 0.27226 % → 0.2723 %.
     let drops = drops_of(json!({ "overrided_z": 0.05 }));
@@ -183,4 +180,23 @@ fn an_unlisted_size_leaves_the_total_unknown_until_z_is_given() {
     assert_eq!(l.voltage_at_end_circuit, Some(0.6262));
     assert_eq!(l.percent_voltage_drop, Some(0.2723));
     assert!(l.notes.is_empty());
+}
+
+#[test]
+fn a_zero_length_run_is_unknown_and_says_its_length_is_not_set() {
+    // A 0 m run is no run (decision D3): its drop and every total below it stay unknown,
+    // and the note names the missing length, not a size.
+    let drops = drops(vec![
+        root(phases::ONE_PHASE),
+        panel(phases::ONE_PHASE, run(14.0, 0.0)),
+        load("L", 1.0, load_types::LIGHTING_LOAD, 2300.0, run(3.5, 15.0)),
+    ]);
+    let (p, l) = (row(&drops, "P"), row(&drops, "L"));
+    assert_eq!(p.length, None);
+    assert_eq!(p.voltage_per_segment, None);
+    assert_eq!(l.voltage_per_segment, Some(1.6721));
+    assert_eq!(l.voltage_at_end_circuit, None);
+    let note = "Total drop unknown: the length of P is not set";
+    assert_eq!(p.notes, [note]);
+    assert_eq!(l.notes, [note]);
 }

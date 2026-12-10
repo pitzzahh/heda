@@ -730,7 +730,7 @@ fn a_run_without_a_length_leaves_the_totals_below_it_incomplete() {
         assert_eq!(p.voltage_per_segment, None, "{feeder}");
         assert_eq!(m.voltage_per_segment, Some(4.1625));
         assert!(m.voltage_at_end_circuit.is_none() && m.percent_voltage_drop.is_none());
-        let incomplete = "Total drop unknown: P has no length or listed size";
+        let incomplete = "Total drop unknown: the length of P is not set";
         assert!(p.notes.iter().any(|n| n == incomplete), "{:?}", p.notes);
         assert!(m.notes.iter().any(|n| n == incomplete), "{:?}", m.notes);
     }

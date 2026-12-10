@@ -395,8 +395,8 @@ fn numbers_the_voltage_drop_notes_under_the_table() {
     assert_eq!(
         lines,
         [
-            "1. Total drop unknown: Lights has no length or listed size",
-            "2. Total drop unknown: Shop has no length or listed size"
+            "1. Total drop unknown: the length of Lights is not set",
+            "2. Total drop unknown: Shop has no listed size"
         ]
     );
     let col = sheet

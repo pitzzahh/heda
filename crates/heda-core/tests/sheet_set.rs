@@ -651,7 +651,7 @@ fn numbers_row_warnings_and_voltage_drop_notes_under_their_tables() {
     assert!(drops.iter().any(|t| t == "NOTES"));
     assert!(drops
         .iter()
-        .any(|t| t == "1. Total drop unknown: Lights has no length or listed size"));
+        .any(|t| t == "1. Total drop unknown: the length of Lights is not set"));
 }
 
 #[test]

@@ -577,7 +577,7 @@ describe('validators', () => {
 			voltage_at_end_circuit: null,
 			voltage_at_receiving_end: null,
 			percent_voltage_drop: null,
-			notes: ['Total drop unknown: Motor has no length or listed size']
+			notes: ['Total drop unknown: Motor has no listed size']
 		};
 		expect(v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, unknown).success).toBe(true);
 		expect(

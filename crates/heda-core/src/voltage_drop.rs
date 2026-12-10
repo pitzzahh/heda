@@ -89,13 +89,17 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         };
         let voltage_per_segment = run_z.map(|run_z| num::round(k * current * run_z, 4));
         // A run with no length or listed size has no drop to add: the total below it is
-        // unknown, never the known part shown as the whole.
+        // unknown, never the known part shown as the whole. A length of 0 m (or less) is
+        // no run, so it counts as a length not set.
         let unknown = parent_unknown.or_else(|| {
-            (length.is_none() || z.is_none()).then(|| {
-                Some(to_node_name(node))
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "an unnamed run".into())
-            })
+            let run = Some(to_node_name(node))
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "an unnamed run".into());
+            if length.is_none() {
+                Some(format!("the length of {run} is not set"))
+            } else {
+                z.is_none().then(|| format!("{run} has no listed size"))
+            }
         });
         let known_end = num::round(
             parent_end_fraction * nominal_voltage
@@ -112,10 +116,8 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
             voltage_per_segment.map(|v| v / nominal_voltage * 100.0),
             known_end / nominal_voltage * 100.0,
         );
-        if let Some(run) = &unknown {
-            notes.push(format!(
-                "Total drop unknown: {run} has no length or listed size"
-            ));
+        if let Some(reason) = &unknown {
+            notes.push(format!("Total drop unknown: {reason}"));
         }
         end_fraction.insert(&node.id, (known_end / nominal_voltage, unknown));
         rows.push(VoltageDropRow {

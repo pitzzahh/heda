@@ -1632,7 +1632,7 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		const load = rows.get(lp1_load.id)!;
 		expect(load.voltage_per_segment).toBeGreaterThan(0);
 		expect(load.voltage_at_end_circuit).toBeNull();
-		expect(load.notes).toContain('Total drop unknown: MDP has no length or listed size');
+		expect(load.notes).toContain('Total drop unknown: the length of MDP is not set');
 	});
 
 	it('undoing a move puts the phase pick back', async () => {
