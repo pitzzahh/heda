@@ -572,6 +572,41 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
     size.unwrap_or(-1.0)
 }
 
+/// Why `conductor_size` found no conductor (its -1), else `None` where there is no breaker
+/// to size on (the breaker's own warning says why). In order: no Table 3.10.2.6(B)(2)(a)
+/// factor for the insulation at the ambient, rooftop adder included; a TW conductor over
+/// 100 A (1.10.1.15(C)(1)(b) takes 75 °C terminations); else no size of Table
+/// 3.10.2.6(B)(16) carries the current on this many sets.
+pub fn conductor_refusal(input: ConductorInput) -> Option<String> {
+    if input.sizing.sizes_on_trip() && num::positive(Some(input.at)).is_none() {
+        return None;
+    }
+    let (largest, _) = *COPPER_AMPACITIES.last()?;
+    if corrected_ampacity(largest, input.rating, input.ambient_temp, 1.0).is_none() {
+        return Some(format!(
+            "PEC 2017 Table 3.10.2.6(B)(2)(a) has no correction factor for this insulation at a {} °C ambient (3.10.2.6(B)(3)(c)'s rooftop 33 °C included): use a conductor of a higher temperature rating or another route",
+            num::round(input.ambient_temp, 2)
+        ));
+    }
+    if termination_ampacity(largest, input.rating, input.at, input.design_letter).is_none() {
+        return Some("Over 100 A the terminations are rated 75 °C (PEC 2017 1.10.1.15(C)(1)(b)): a 60 °C TW conductor fits no size".to_owned());
+    }
+    Some(format!(
+        "No conductor of PEC 2017 Table 3.10.2.6(B)(16) carries {} A on {} set(s), its largest being {largest} mm²: run more sets in parallel (3.10.2.1(H))",
+        num::round(required_ampacity(input), 2),
+        input.sets
+    ))
+}
+
+/// Why no breaker of PEC 2017 Table 2.40.1.6(A) is sized (`at` 0) where no other rule
+/// refused it: the load needs more than its last standard rating.
+pub fn breaker_refusal(at: f64) -> Option<String> {
+    let last = STANDARD_AMPERE_RATINGS.last()?;
+    (at <= 0.0).then(|| {
+        format!("The load needs a breaker past {last} A, the last standard rating of PEC 2017 Table 2.40.1.6(A): split the load or enter the breaker")
+    })
+}
+
 /// The allowable ampacity of `size` as installed, every set together: the lower of the
 /// termination limit (1.10.1.15(C)) and the corrected ampacity (3.10.2.6(B)), the two
 /// checks `conductor_size` sizes on, to 0.01 A. PEC 2017 1.3.2.1(G)(3)(d) has the one-line

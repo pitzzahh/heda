@@ -73,7 +73,13 @@ fn thhn_in_a_rooftop_raceway_is_flagged_3_0_1_9() {
     for warning in [load, panel] {
         assert!(warning.is_some_and(|w| w.contains("3.0.1.9") && w.contains("3.10.2.1(C)")));
     }
-    for insulation in ["THWN-2-Cu", "THWN-Cu", "TW-Cu"] {
+    for insulation in ["THWN-2-Cu", "THWN-Cu"] {
         assert_eq!(open(insulation), (None, None), "{insulation}");
+    }
+    // TW is wet-rated too, but its 60 °C column of Table 3.10.2.6(B)(2)(a) ends at 55 °C:
+    // at 30 + 33 = 63 °C it fits no size, and says that instead.
+    let (load, panel) = open("TW-Cu");
+    for warning in [load, panel] {
+        assert!(warning.is_some_and(|w| !w.contains("3.0.1.9") && w.contains("63 °C")));
     }
 }

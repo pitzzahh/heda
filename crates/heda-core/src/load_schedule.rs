@@ -268,6 +268,9 @@ fn conductor_warning(
     input: ConductorInput,
     no_next_up: Option<&str>,
 ) -> Option<String> {
+    if size < 0.0 {
+        return sizing::conductor_refusal(input);
+    }
     sizing::parallel_error(input.sets, size).or_else(|| {
         input
             .sizing
@@ -493,7 +496,11 @@ fn panel_row<'g>(
                 circuit.transformer_secondary.then_some(SECONDARY),
             )
         }),
-        breaker_warning: feeder.share.fire_pump.then(|| FIRE_PUMP_MAIN.to_owned()),
+        breaker_warning: feeder
+            .share
+            .fire_pump
+            .then(|| FIRE_PUMP_MAIN.to_owned())
+            .or_else(|| sizing::breaker_refusal(main_at)),
         load_warning: None,
         min_poles: circuit.min_poles,
         feeder: feeder.share.on(circuit.label),
@@ -669,7 +676,8 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             (synchronous_flc(node, circuit.supply) == Some(None)).then(|| {
                 "PEC 2017 Table 4.30.14.4 has synchronous full-load currents only at 230 V, 25-200 hp: heda used the induction value; enter this motor's full-load current as a rated-current motor".to_owned()
             })
-        }),
+        })
+        .or_else(|| sizing::breaker_refusal(at)),
         load_warning: load_warning(graph, node, va, at),
         min_poles: circuit.min_poles,
         feeder_load: None,
