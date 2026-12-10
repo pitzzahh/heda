@@ -78,3 +78,20 @@ fn a_40_a_capacitor_has_conductors_for_54_a_4_60_1_8_a() {
         assert!(note.contains("4.60.1.8(B)"), "{note}");
     }
 }
+
+/// PEC 2017 6.20.2.3(A) (PDF p. 623, printed 599): conductors supplying a single elevator
+/// motor carry the percentage of its nameplate current from Table 4.30.2.2(E) (PDF p. 372):
+/// intermittent duty elevators, continuous rated motor, 140 % (heda takes that column, the
+/// largest of 85/85/90/140 %).
+#[test]
+fn a_66_a_elevator_motor_has_conductors_for_92_4_a_6_20_2_3_a() {
+    let elevator = row(THREE_P_MOTOR_RATED_CURRENT, 66.0, "elevator");
+    // 66 A × 140 % = 92.4 A; the breaker (66 × 250 % → 175 A) is over 100 A, so the 75 °C
+    // column: 30 mm² (100 A). At a motor's 125 %, 82.5 A, it would be 22 mm².
+    assert_eq!(elevator.conductor_size, 30.0);
+    let note = elevator.conductor_warning.unwrap();
+    assert!(
+        note.contains("6.20.2.3(A)") && note.contains("92.4 A"),
+        "{note}"
+    );
+}

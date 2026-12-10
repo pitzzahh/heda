@@ -217,6 +217,11 @@ pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>
 /// PEC 2017 4.60.1.8(A) (PDF p. 416): a capacitor's conductors, times its rated current.
 const CAPACITOR_CONDUCTOR: f64 = 1.35;
 
+/// PEC 2017 6.20.2.3(A) (PDF p. 623) and Table 4.30.2.2(E) (PDF p. 372), intermittent duty
+/// elevators, continuous rated motor: an elevator motor's conductors, times its nameplate
+/// current. The largest of the row's 85/85/90/140 %, as heda does not know the rating.
+const ELEVATOR_CONDUCTOR: f64 = 1.4;
+
 /// PEC 2017 2.20.3.15: the least load of a household clothes dryer, VA.
 const DRYER_VA: f64 = 5000.0;
 
@@ -522,7 +527,12 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     // 2.10.2.2(A)(3): a household cooking appliance's conductors carry the circuit rating.
     let cooking = load_data.and_then(|d| d.appliance.as_deref()) == Some(appliances::COOKING);
     let own_sizing = if motor {
-        let load = sizing::motor_group_load(flc, motors);
+        let load = if kind == Some(equipment::ELEVATOR) {
+            // 6.20.2.3(A): 140 % of each motor's nameplate current (Table 4.30.2.2(E)).
+            flc * motors * ELEVATOR_CONDUCTOR
+        } else {
+            sizing::motor_group_load(flc, motors)
+        };
         circuit.input(load, at, Sizing::MotorFeeder, ambient_temp, false)
     } else {
         // 2.40.1.4(B): an individual branch circuit's conductor carries its load (125 % of a
@@ -595,6 +605,12 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
                         .then_some(RECEPTACLE_CIRCUIT)
                 },
             )
+        })
+        .or_else(|| {
+            (kind == Some(equipment::ELEVATOR)).then(|| format!(
+                "The conductors carry {} A, 140 % of the nameplate current of a continuous rated elevator motor (PEC 2017 6.20.2.3(A), Table 4.30.2.2(E)); a short-time rated motor may take its own column",
+                num::round(flc * motors * ELEVATOR_CONDUCTOR, 2)
+            ))
         }),
         // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
         // past it the load must be split.
