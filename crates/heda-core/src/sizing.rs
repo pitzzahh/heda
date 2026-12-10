@@ -504,7 +504,8 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
     if input.sizing.sizes_on_trip() && num::positive(Some(input.at)).is_none() {
         return -1.0;
     }
-    let required = required_ampacity(input) / input.sets;
+    // Snapped, as the ampacities below: 170 A × 0.7 is 118.99999999999999, not 119.
+    let required = num::snap(required_ampacity(input) / input.sets);
     let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
     let size = COPPER_AMPACITIES
         .iter()
@@ -517,8 +518,8 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
             let (Some(termination), Some(corrected)) = (termination, corrected) else {
                 return false;
             };
-            termination >= required
-                && corrected >= required
+            num::snap(termination) >= required
+                && num::snap(corrected) >= required
                 && !(input.next_up
                     && input.sizing.sizes_on_trip()
                     && protection_error(

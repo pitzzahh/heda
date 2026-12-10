@@ -984,6 +984,20 @@ mod next_size_up_pec_2017_2_40_1_4_b {
     }
 
     #[test]
+    fn an_ampacity_equal_to_the_load_carries_it() {
+        // 357 A in 3 sets of 3 (9 current-carrying, 70 %, Table 3.10.2.6(B)(3)(a), PDF
+        // p. 195): 60 mm² is 170 A × 0.7 = 119 A per set (Table 3.10.2.6(B)(16), PDF p. 197),
+        // exactly the 119 A each set carries, and 400 A is the next rating above 357 A
+        // (2.40.1.4(B)). The float product 118.99999999999999 must not push it to 80 mm².
+        let input = ConductorInput {
+            sets: 3.0,
+            qty: 3.0,
+            ..load(357.0, 400.0)
+        };
+        assert_eq!(conductor_size(input), 60.0);
+    }
+
+    #[test]
     fn the_breaker_stays_within_the_next_rating_above_the_ampacity() {
         // A 110 A breaker on a 50 A load terminates at 75 °C (over 100 A): 30 mm² is 100 A,
         // a standard rating with no next size up; 38 mm² is 115 A.
