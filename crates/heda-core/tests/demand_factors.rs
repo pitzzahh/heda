@@ -321,3 +321,26 @@ fn app_d_d20_store_feeder() {
     assert_eq!(all.rows["P"].at, 150.0);
     assert_eq!(all.rows["P"].conductor_size, 50.0);
 }
+
+/// PEC 2017 2.10.2.2(A)(3) (PDF p. 66, printed 43): branch-circuit conductors of a household
+/// cooking appliance "shall have an ampacity not less than the rating of the branch circuit",
+/// so 2.40.1.4(B)'s next rating up does not apply to them.
+#[test]
+fn a_cooking_appliance_circuit_carries_its_rating() {
+    // 12 kW at 230 V = 52.17 A → 60 A (Table 2.40.1.6(A)). 14 mm² (55 A at 60 °C, Table
+    // 3.10.2.6(B)(16), PDF p. 197) would do with the next rating up; 60 A needs 22 mm² (70 A).
+    let range = appliance("R", "P", "lighting_load", 1.0, 12_000.0, Some("cooking"));
+    let mut small = range.clone();
+    small["id"] = json!("S");
+    small["overrided_conductor_size"] = json!(14);
+    let mut session = Session::default();
+    let all = session
+        .open(json!({}), vec![root(), panel("P", "root"), range, small])
+        .unwrap();
+    assert_eq!(
+        (all.rows["R"].at, all.rows["R"].conductor_size),
+        (60.0, 22.0)
+    );
+    let warning = all.rows["S"].conductor_warning.as_deref().unwrap_or("");
+    assert!(warning.contains("2.10.2.2(A)(3)"), "{warning}");
+}

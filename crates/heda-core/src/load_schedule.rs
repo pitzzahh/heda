@@ -457,15 +457,18 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             sizing::ampere_trip(current, load_type, continuous, dwelling_circuit, outlets)
         }
     });
+    // 2.10.2.2(A)(3): a household cooking appliance's conductors carry the circuit rating.
+    let cooking = load_data.and_then(|d| d.appliance.as_deref()) == Some(appliances::COOKING);
     let own_sizing = if motor {
         let load = sizing::motor_group_load(flc, motors);
         circuit.input(load, at, Sizing::MotorFeeder, ambient_temp, false)
     } else {
         // 2.40.1.4(B): an individual branch circuit's conductor carries its load (125 % of a
         // continuous one, 2.10.2.2(A)(1)), the breaker being the next rating up; multioutlet
-        // and 2.10.1.11(C) dwelling circuits carry their rating (Table 2.10.2.7).
+        // and 2.10.1.11(C) dwelling circuits carry their rating (Table 2.10.2.7), as do a
+        // household cooking appliance's.
         let factor = sizing::load_factor(load_type, continuous).unwrap_or(f64::NAN);
-        let next_up = !dwelling_circuit && !sizing::is_multioutlet(load_type, outlets);
+        let next_up = !dwelling_circuit && !cooking && !sizing::is_multioutlet(load_type, outlets);
         circuit.input(
             current * factor,
             at,
@@ -503,7 +506,8 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         ampacity,
         phase_loads: None,
         overload: overload(load_data, load_type),
-        // 2.40.1.4(B)(1): no next size up on a circuit of several receptacles.
+        // No next size up on a circuit of several receptacles (2.40.1.4(B)(1)) or of a
+        // household cooking appliance (2.10.2.2(A)(3)).
         conductor_warning: sizing::wet_location_error(
             node.conductor_insulation.as_deref(),
             load_data.and_then(|d| d.near_roof),
@@ -514,7 +518,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
                 at,
                 ampacity,
                 own_sizing,
-                !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
+                !cooking && !(load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0),
             )
         }),
         // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;

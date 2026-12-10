@@ -381,7 +381,7 @@ pub fn motor_breaker_error(
 /// Why a breaker of `at` does not protect conductors of `size` mm² whose allowable
 /// ampacity is `ampacity` (all sets), else `None`. PEC 2017 2.40.1.4: at their ampacity;
 /// (B) the next standard rating up, to 800 A, where `next_up` (not on a multioutlet circuit
-/// supplying receptacles, (B)(1)); (C) over 800 A no less ampacity than the rating; (D)
+/// supplying receptacles, (B)(1), nor a household cooking appliance's, 2.10.2.2(A)(3)); (C) over 800 A no less ampacity than the rating; (D)
 /// small copper conductors at most `SMALL_CONDUCTOR_PROTECTION`. Motor circuits are not
 /// checked here: Table 2.40.1.4(G) sends them to Article 4.30.
 pub fn protection_error(
@@ -406,7 +406,7 @@ pub fn protection_error(
     let rule = if next_up {
         "2.40.1.4(B): only the next standard rating above it"
     } else {
-        "2.40.1.4(B)(1): no next size up on a circuit of several receptacles"
+        "2.40.1.4(B)(1), 2.10.2.2(A)(3): no next size up on a circuit of several receptacles or of a household cooking appliance"
     };
     Some(format!(
         "The {at} A breaker does not protect conductors of {ampacity} A ampacity (PEC 2017 {rule})"
