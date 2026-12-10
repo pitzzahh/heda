@@ -423,3 +423,25 @@ fn notes_do_not_change_between_two_exports() {
         assert_eq!(first, second, "{kind:?}");
     }
 }
+
+#[test]
+fn the_bill_of_materials_ends_with_what_heda_does_not_size() {
+    let book = layout("one_phase", Kind::LoadSchedule, "root");
+    let bom = book.sheets.last().unwrap();
+    let last = bom.cells.iter().max_by_key(|c| c.0).unwrap();
+    assert_eq!(last.3, Style::Note);
+    let Cell::Text(note) = &last.2 else {
+        panic!("not text")
+    };
+    for clause in [
+        "5.50.3.2, 5.51.6.3",
+        "5.17.2.4(A)",
+        "5.0 to 5.16",
+        "6.95.1.4",
+        "6.60.1.6",
+        "2.50.3.17(A) to (C)",
+    ] {
+        assert!(note.contains(clause), "{clause}: {note}");
+    }
+    assert!(note.starts_with("Not sized by heda"));
+}

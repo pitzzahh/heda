@@ -851,6 +851,7 @@ fn bom_sheet(bom: &Bom) -> Sheet {
             row += 1;
         }
     }
+    sheet.put(row, 0, Cell::text(schedule::NOT_COVERED), Style::Note);
     sheet
 }
 

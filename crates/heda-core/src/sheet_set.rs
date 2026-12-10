@@ -1546,18 +1546,25 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
             )
         })
         .collect();
-    vec![
+    let mut notes = vec![
         format!("(1) Nature of electrical service: {service}, 60 Hz, from the {source}."),
         "(2) Type of wiring:".into(),
         format!("a. Service entrance: {}.", wiring(&mains)),
         format!("b. Feeders and sub-feeders: {}.", wiring(&feeders)),
         format!("c. Branch circuits: {}.", wiring(&branches)),
+    ];
+    if notes.iter().any(|note| note.contains("PVC")) {
+        notes.push(format!("d. {}", schedule::PVC_CAVEAT));
+    }
+    notes.extend([
         "(4) System grounding: grounding electrode conductor by Table 2.50.3.17 at the service, and an equipment grounding conductor in every circuit by Table 2.50.6.13, as on the riser diagram and the schedules.".into(),
         format!(
             "(5) Main disconnecting means: {}. Overcurrent protection and branch circuit wiring as on the schedules of loads.",
             if disconnects.is_empty() { "none".into() } else { disconnects.join("; ") }
         ),
-    ]
+        schedule::NOT_COVERED.into(),
+    ]);
+    notes
 }
 
 // ---------------------------------------------------------------------------------------

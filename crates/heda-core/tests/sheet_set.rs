@@ -545,6 +545,8 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
     assert!(has("a. Service entrance: THHN-Cu in PVC conduit."));
     assert!(has("b. Feeders and sub-feeders: THHN-Cu in PVC conduit."));
     assert!(has("c. Branch circuits: not specified."));
+    // PVC is not a health care or hazardous location wiring method.
+    assert!(has("d. PVC conduit is not for health care patient care spaces (metal raceway, PEC 2017 5.17.2.4(A)) or hazardous locations (5.0 to 5.16)."));
     // (4) grounding, (5) the main disconnecting means: MDP's breaker.
     assert!(notes
         .iter()
@@ -556,6 +558,10 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
         ),
         "{notes:?}"
     );
+    // What heda does not size, each with its clause.
+    assert!(has(
+        "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size."
+    ));
 }
 
 #[test]
