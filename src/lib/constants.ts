@@ -57,6 +57,9 @@ export const LINE_PAIRS = ['AB', 'BC', 'CA'] as const;
 
 export const STANDARD_TERMINAL_TEMPERATURE = 'standard';
 
+/** The engine's low-torque, low-speed synchronous motor type (PEC 2017 Table 4.30.4.2 footnote 3). */
+export const LOW_SPEED_SYNCHRONOUS = 'low_speed_synchronous';
+
 export const DEFAULT_TERMINAL_TEMPERATURES = [
 	{ value: '60', label: '60' },
 	{ value: '75', label: '75' },

@@ -7,7 +7,7 @@
 //! `pec_2017_revision`), so what the user changes afterwards survives reopening.
 
 use crate::defaults::{self, PEC_2017_REVISION};
-use crate::model::{appliances, load_types, occupancies, phases, Node};
+use crate::model::{appliances, load_types, motor_types, occupancies, phases, Node};
 use crate::num;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -138,6 +138,8 @@ fn wye_defaults(nodes: &mut [Value], root: usize) {
 /// 2: conductors by 3.10.2.6(B) and 1.10.1.15(C), continuous loads, dwelling circuits
 /// and motor feeders. 3: a pole on each ungrounded conductor (2.40.1.15). 4: general
 /// lighting occupancies (Table 2.20.2.3), lighting presets in VA (2.20.2.5(D)).
+/// 5: household dryers (Table 2.20.3.15). 6: low-speed synchronous motor power factor (Table
+/// 4.30.14.4 footnote 1).
 fn revision_of(root: &Value) -> u32 {
     let form = &root["highest_unit_form"];
     match form["pec_2017_revision"].as_f64() {
@@ -211,6 +213,19 @@ fn dryer(node: &mut Value) {
         && preset_name(load) == Some(DRYER_PRESET)
     {
         node["load_data"]["appliance"] = json!(appliances::DRYER);
+    }
+}
+
+/// Revision 6: a low-speed synchronous motor picked by horsepower, sized until now at the
+/// unity power factor column of Table 4.30.14.4, records 80 %, footnote 1's most current
+/// (× 1.25), which heda now takes when none is given.
+fn synchronous_power_factor(node: &mut Value) {
+    let load = &node["load_data"];
+    if load["load_type"] == load_types::THREE_P_MOTOR_HORSE_POWER
+        && load["motor_type"] == motor_types::LOW_SPEED_SYNCHRONOUS
+        && !num::is_set(&load["synchronous_power_factor"])
+    {
+        node["load_data"]["synchronous_power_factor"] = json!(0.8);
     }
 }
 
@@ -331,6 +346,9 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         }
         if revision < 5 {
             dryer(node);
+        }
+        if revision < 6 {
+            synchronous_power_factor(node);
         }
     }
 }

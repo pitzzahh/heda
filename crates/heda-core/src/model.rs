@@ -205,6 +205,10 @@ pub struct LoadData {
     /// absent is a squirrel-cage motor without a design letter.
     #[serde(default)]
     pub motor_type: Option<String>,
+    /// A low-speed synchronous motor's power factor, 1, 0.9 or 0.8 (Table 4.30.14.4
+    /// footnote 1); absent is 0.8.
+    #[serde(default, deserialize_with = "number")]
+    pub synchronous_power_factor: Option<f64>,
     /// A general lighting load's occupancy, a row of Table 2.20.2.3
     /// (`tables::GENERAL_LIGHTING_UNIT_LOADS`).
     #[serde(default)]

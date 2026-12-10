@@ -468,7 +468,7 @@ pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
 /// PEC 2017 Table 4.30.14.4 (PDF p. 395 (printed 372)): full-load current of
 /// synchronous-type, unity power factor motors, 230 V column (A); the table prints values
 /// for 25-200 HP only and has no 400 V synchronous column. Footnote 1: ×1.1 at 90 % and
-/// ×1.25 at 80 % power factor, which heda has no input for (unity is taken).
+/// ×1.25 at 80 % power factor (`SYNCHRONOUS_POWER_FACTORS`).
 pub const SYNCHRONOUS_MOTOR_FLC_230V: [(&str, f64); 10] = [
     ("25", 53.0),
     ("30", 63.0),
@@ -481,6 +481,26 @@ pub const SYNCHRONOUS_MOTOR_FLC_230V: [(&str, f64); 10] = [
     ("150", 302.0),
     ("200", 400.0),
 ];
+
+/// PEC 2017 Table 4.30.14.4 footnote 1 (PDF p. 395 (printed 372)): "For 90 and 80 percent
+/// power factor, the figures shall be multiplied by 1.1 and 1.25, respectively", as
+/// (power factor, multiplier), highest first.
+pub const SYNCHRONOUS_POWER_FACTORS: [(f64, f64); 3] = [(1.0, 1.0), (0.9, 1.1), (0.8, 1.25)];
+
+/// A synchronous motor's 230 V full-load current (`SYNCHRONOUS_MOTOR_FLC_230V`) at
+/// `power_factor`, to 0.01 A: the multiplier of the highest listed power factor at or below
+/// it; 80 %'s, the most current, when it is absent or lower. `None` for a horsepower the
+/// column has no value for.
+pub fn synchronous_flc_230(horsepower: &str, power_factor: Option<f64>) -> Option<f64> {
+    let (_, unity) = SYNCHRONOUS_MOTOR_FLC_230V
+        .iter()
+        .find(|(hp, _)| *hp == horsepower)?;
+    let factor = SYNCHRONOUS_POWER_FACTORS
+        .iter()
+        .find(|(pf, _)| power_factor.is_some_and(|p| p >= pf - 1e-9))
+        .map_or(1.25, |(_, factor)| *factor);
+    Some(crate::num::round(unity * factor, 2))
+}
 
 /// PEC 2017 Table 4.30.14.4, the column headed "400 Volts" (A). The table names no system;
 /// heda uses it for 400Y/230 V wye supplies, a nominal voltage of 2.20.1.5(A) (heda's

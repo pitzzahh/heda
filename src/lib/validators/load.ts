@@ -46,6 +46,11 @@ export const NAMEPLATE_CURRENT_FIELD = v.optional(
 /** A three-phase motor's type, one of the engine catalog's `motor_types` (PEC 2017 Table 4.30.4.2). */
 export const MOTOR_TYPE_FIELD = v.optional(v.string());
 
+/** A low-speed synchronous motor's power factor, one of the engine catalog's `synchronous_power_factors` (PEC 2017 Table 4.30.14.4 footnote 1). */
+export const SYNCHRONOUS_POWER_FACTOR_FIELD = v.optional(
+	v.pipe(v.number(), v.gtValue(0), v.maxValue(1))
+);
+
 /** A general lighting load's occupancy, one of the engine catalog's `occupancies` (PEC 2017 Table 2.20.2.3). */
 export const OCCUPANCY_FIELD = v.optional(v.string());
 
@@ -90,6 +95,7 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 		/** The nameplate marks a service factor of 1.15 or more, or a rise of 40 °C or less. */
 		nameplate_marked: v.optional(v.boolean()),
 		motor_type: MOTOR_TYPE_FIELD,
+		synchronous_power_factor: SYNCHRONOUS_POWER_FACTOR_FIELD,
 		occupancy: OCCUPANCY_FIELD,
 		appliance: APPLIANCE_FIELD,
 		equipment: EQUIPMENT_FIELD

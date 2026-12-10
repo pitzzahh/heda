@@ -39,6 +39,7 @@ import {
 	APPLIANCE_FIELD,
 	DEFAULT_LOAD_SCHEMA,
 	EQUIPMENT_FIELD,
+	SYNCHRONOUS_POWER_FACTOR_FIELD,
 	DWELLING_CIRCUIT_FIELD,
 	NAMEPLATE_CURRENT_FIELD
 } from './load.js';
@@ -619,6 +620,12 @@ describe('validators', () => {
 		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
 		// Equipment its own article sizes (PEC 2017 4.40, 4.60, 6.20, 6.30, 6.60, 6.95), kept in a saved file.
+		// PEC 2017 Table 4.30.14.4 footnote 1: unity, 90 % or 80 % power factor.
+		for (const pf of [1, 0.9, 0.8]) {
+			expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, pf).success).toBe(true);
+		}
+		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 1.1).success).toBe(false);
+		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 0).success).toBe(false);
 		expect(v.safeParse(EQUIPMENT_FIELD, 'welder').success).toBe(true);
 		expect(v.safeParse(EQUIPMENT_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(EQUIPMENT_FIELD, 3).success).toBe(false);

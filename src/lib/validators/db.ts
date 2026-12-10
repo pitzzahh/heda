@@ -88,6 +88,8 @@ export const NODE_DOC_SCHEMA = v.object({
 			horsepower: v.optional(v.string()),
 			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
 			motor_type: v.optional(v.string()),
+			/** A low-speed synchronous motor's power factor (PEC 2017 Table 4.30.14.4 footnote 1); absent is 0.8. */
+			synchronous_power_factor: v.optional(v.number()),
 			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
 			occupancy: v.optional(v.string()),
 			/** The household appliance a load is (PEC 2017 2.20.3.14-2.20.3.16); absent is none. */

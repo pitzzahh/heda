@@ -406,3 +406,40 @@ fn equipment_is_kept_and_never_added() {
     with[2]["load_data"]["equipment"] = json!("welder");
     assert_eq!(migrate(with)[2]["load_data"]["equipment"], "welder");
 }
+
+/// Revision 6: a low-speed synchronous motor picked by horsepower, sized at the unity power
+/// factor column of PEC 2017 Table 4.30.14.4 before, records 80 % (footnote 1, × 1.25), once;
+/// a power factor its user chose, and any other motor, are left as they are.
+#[test]
+fn gives_low_speed_synchronous_motors_80_percent_power_factor_once() {
+    let motor = |id: &str, motor_type: &str, pf: Option<f64>| {
+        let mut data = json!({ "load_type": "three_phase_motor_horse_power", "quantity": 1,
+            "varies": "68", "horsepower": "25", "motor_type": motor_type });
+        if let Some(pf) = pf {
+            data["synchronous_power_factor"] = json!(pf);
+        }
+        json!({ "id": id, "node_type": "load", "parent_id": "root", "load_data": data })
+    };
+    let root = |revision: u32| {
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "three_phase_delta", "pec_2017_revision": revision } })
+    };
+    let nodes = migrate(vec![
+        root(5),
+        motor("old", "low_speed_synchronous", None),
+        motor("chosen", "low_speed_synchronous", Some(1.0)),
+        motor("cage", "squirrel_cage", None),
+    ]);
+    let pf = |id: &str| {
+        by_id(&nodes, id)["load_data"]
+            .get("synchronous_power_factor")
+            .cloned()
+    };
+    assert_eq!(pf("old"), Some(json!(0.8)));
+    assert_eq!(pf("chosen"), Some(json!(1.0)));
+    assert_eq!(pf("cage"), None);
+    let current = migrate(vec![root(6), motor("new", "low_speed_synchronous", None)]);
+    assert!(by_id(&current, "new")["load_data"]
+        .get("synchronous_power_factor")
+        .is_none());
+}

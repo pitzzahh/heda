@@ -186,3 +186,22 @@ fn equipment_choices_cite_their_articles() {
     }
     assert_eq!(choices.len(), 6);
 }
+
+/// PEC 2017 Table 4.30.14.4 footnote 1 (PDF p. 395): the synchronous column × 1.1 at 90 %
+/// and × 1.25 at 80 % power factor; 80 %, the most current, is the default.
+#[test]
+fn synchronous_power_factors_scale_the_table_4_30_14_4_column() {
+    let catalog = catalog();
+    let choices = catalog["synchronous_power_factors"].as_array().unwrap();
+    let values: Vec<f64> = choices
+        .iter()
+        .map(|c| c["value"].as_f64().unwrap())
+        .collect();
+    assert_eq!(values, [0.8, 0.9, 1.0]);
+    for (choice, flc_25, flc_200) in [(0, 66.25, 500.0), (1, 58.3, 440.0), (2, 53.0, 400.0)] {
+        let table = &choices[choice]["flc_230"];
+        assert_eq!(amps(table, "25"), Some(flc_25));
+        assert_eq!(amps(table, "200"), Some(flc_200));
+        assert_eq!(table.as_array().unwrap().len(), 10);
+    }
+}

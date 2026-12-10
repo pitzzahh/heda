@@ -19,6 +19,9 @@ pub struct Catalog {
     pub motor_flc: MotorTables,
     /// A three-phase motor's types (`model::motor_types`), the default first.
     pub motor_types: Vec<Choice>,
+    /// A low-speed synchronous motor's power factors (Table 4.30.14.4 footnote 1), the
+    /// default (80 %) first, each with the 230 V full-load currents it gives.
+    pub synchronous_power_factors: Vec<SynchronousPowerFactor>,
     /// The household appliances of Article 2.20 Part III a load may be (`model::appliances`).
     pub appliances: Vec<Choice>,
     /// The equipment its own article sizes (`model::equipment`); `motor` ones are motor loads.
@@ -48,6 +51,22 @@ pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
 }
+
+/// A synchronous motor's power factor and its Table 4.30.14.4 230 V full-load currents.
+#[derive(Debug, Serialize)]
+pub struct SynchronousPowerFactor {
+    pub value: f64,
+    pub label: &'static str,
+    /// `[horsepower, amperes]`, the synchronous column's rows (25-200 HP).
+    pub flc_230: Vec<(&'static str, f64)>,
+}
+
+/// PEC 2017 Table 4.30.14.4 footnote 1 (PDF p. 395), the default first.
+const SYNCHRONOUS_LABELS: [(f64, &str); 3] = [
+    (0.8, "80 % power factor: the table's current × 1.25"),
+    (0.9, "90 % power factor: the table's current × 1.1"),
+    (1.0, "Unity power factor: the table's current"),
+];
 
 /// One kind of equipment: the stored value, its label, and whether it is a motor load.
 #[derive(Debug, Serialize)]
@@ -170,6 +189,19 @@ pub fn catalog() -> Catalog {
             three_phase_400: tables::THREE_PHASE_MOTOR_FLC_400V.to_vec(),
         },
         motor_types: MOTOR_TYPES.into(),
+        synchronous_power_factors: SYNCHRONOUS_LABELS
+            .iter()
+            .map(|&(value, label)| SynchronousPowerFactor {
+                value,
+                label,
+                flc_230: tables::SYNCHRONOUS_MOTOR_FLC_230V
+                    .iter()
+                    .filter_map(|&(hp, _)| {
+                        Some((hp, tables::synchronous_flc_230(hp, Some(value))?))
+                    })
+                    .collect(),
+            })
+            .collect(),
         appliances: APPLIANCES.into(),
         equipment: EQUIPMENT.into(),
         occupancies: tables::GENERAL_LIGHTING_UNIT_LOADS

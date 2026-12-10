@@ -187,7 +187,8 @@ fn own_load(node: &Node, supply: Supply) -> (f64, f64) {
 }
 
 /// The full-load current of a low-speed synchronous motor picked by horsepower, from
-/// Table 4.30.14.4's synchronous-type column (4.30.1.6(A)(1)): `None` for any other load,
+/// Table 4.30.14.4's synchronous-type column at its power factor (footnote 1;
+/// 4.30.1.6(A)(1)): `None` for any other load,
 /// `Some(None)` where the table has no value (400 V, under 25 or over 200 HP), the
 /// picker's induction current then standing. Older files kept only that induction current,
 /// which maps back to its horsepower through the 230 V column.
@@ -208,12 +209,7 @@ pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>
     Some(
         horsepower
             .filter(|_| supply == Supply::Delta)
-            .and_then(|hp| {
-                tables::SYNCHRONOUS_MOTOR_FLC_230V
-                    .iter()
-                    .find(|(h, _)| *h == hp)
-            })
-            .map(|(_, amps)| *amps),
+            .and_then(|hp| tables::synchronous_flc_230(hp, data.synchronous_power_factor)),
     )
 }
 

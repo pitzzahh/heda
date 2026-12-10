@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { default_load_types } from '#lib/constants.js';
+	import { default_load_types, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
 
 	interface Props {
 		closeDialog: () => void;
@@ -29,11 +29,17 @@
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
 	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
-	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not. */
-	export function withoutStaleNameplate<T extends { load_type: string; equipment?: string }>(
-		load_data: T,
-		motor_equipment: readonly string[]
-	): T {
+	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not, and
+	 * a power factor only on a low-speed synchronous motor. */
+	export function withoutStaleNameplate<
+		T extends { load_type: string; equipment?: string; motor_type?: string }
+	>(load_data: T, motor_equipment: readonly string[]): T {
+		if (
+			(load_data.load_type !== default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER ||
+				load_data.motor_type !== LOW_SPEED_SYNCHRONOUS) &&
+			'synchronous_power_factor' in load_data
+		)
+			load_data = { ...load_data, synchronous_power_factor: undefined };
 		if (
 			load_data.equipment &&
 			motor_equipment.includes(load_data.equipment) !==
@@ -154,6 +160,7 @@
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
 			motor_type: node_to_edit.load_data.motor_type,
+			synchronous_power_factor: node_to_edit.load_data.synchronous_power_factor,
 			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
 			appliance: node_to_edit.load_data.appliance,
@@ -213,8 +220,10 @@
 						// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
 						// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
 						...(horsepowerTable(data.load_type, supply_phase) && {
-							varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
-							horsepower: data.varies
+							varies: currentOfHorsepower(data.load_type, data.varies, supply_phase, data),
+							horsepower: data.varies,
+							// Stored as shown, so the file says what the engine sized it at.
+							synchronous_power_factor: data.synchronous_power_factor ?? default_power_factor
 						})
 					},
 					motor_equipment
@@ -262,8 +271,18 @@
 	const is_general_lighting = $derived(
 		getInput(form, { path: ['load_type'] }) === default_load_types.GENERAL_LIGHTING
 	);
+	const is_low_speed_synchronous = $derived(
+		getInput(form, { path: ['load_type'] }) ===
+			default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER &&
+			getInput(form, { path: ['motor_type'] }) === LOW_SPEED_SYNCHRONOUS
+	);
+	// The engine's full-load current, which for a low-speed synchronous motor is the
+	// synchronous column at its power factor, not the induction one.
 	const hp_currents = $derived(
-		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase) ?? []
+		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase, {
+			motor_type: getInput(form, { path: ['motor_type'] }),
+			synchronous_power_factor: getInput(form, { path: ['synchronous_power_factor'] })
+		}) ?? []
 	);
 
 	const variesLabel: VariesLabel | 'Varies' = $derived(
@@ -284,7 +303,9 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types, occupancies, appliances, equipment } = getCatalog();
+	const { motor_types, occupancies, appliances, equipment, synchronous_power_factors } =
+		getCatalog();
+	const default_power_factor = synchronous_power_factors[0].value;
 	const motor_equipment = equipment.filter((option) => option.motor).map((option) => option.value);
 	const equipment_choices = $derived(equipment.filter((option) => option.motor === is_motor));
 </script>
@@ -565,6 +586,35 @@
 									As marked on the nameplate: the inverse time breaker takes PEC 2017 Table
 									4.30.4.2's percentage; design B, C and D may terminate at 75 °C
 									(1.10.1.15(C)(1)(a)(4)).
+								</p>
+							</div>
+						{/snippet}
+					</Field>
+				{/if}
+				{#if is_low_speed_synchronous}
+					<Field of={form} path={['synchronous_power_factor']}>
+						{#snippet children(field)}
+							<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+								<Label>Power factor</Label>
+								<Select.Root
+									type="single"
+									value={String(field.input ?? default_power_factor)}
+									onValueChange={(value) => field.onInput(Number(value))}
+								>
+									<Select.Trigger class="w-full">
+										{synchronous_power_factors.find(
+											(option) => option.value === (field.input ?? default_power_factor)
+										)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each synchronous_power_factors as option (option.value)}
+											<Select.Item value={String(option.value)}>{option.label}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<p class="text-[0.8rem] text-muted-foreground">
+									As marked on the nameplate: a motor picked by horsepower takes PEC 2017 Table
+									4.30.14.4's synchronous current at it (footnote 1).
 								</p>
 							</div>
 						{/snippet}

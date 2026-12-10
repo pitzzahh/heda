@@ -21,6 +21,8 @@ export type Catalog = {
 	};
 	/** A three-phase motor's types (PEC 2017 Table 4.30.4.2, 1.10.1.15(C)(1)(a)(4)), the default first. */
 	motor_types: readonly { value: string; label: string }[];
+	/** A low-speed synchronous motor's power factors (PEC 2017 Table 4.30.14.4 footnote 1), the default first, each with its 230 V full-load currents. */
+	synchronous_power_factors: readonly { value: number; label: string; flc_230: MotorTable }[];
 	/** The household appliances of PEC 2017 Article 2.20 Part III a load may be (2.20.3.14-2.20.3.16). */
 	appliances: readonly { value: string; label: string }[];
 	/** Equipment its own PEC 2017 article sizes; `motor` ones are offered on motor loads only. */

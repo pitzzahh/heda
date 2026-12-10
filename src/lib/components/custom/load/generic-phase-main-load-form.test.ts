@@ -185,6 +185,25 @@ describe('GenericPhaseMainLoadForm', () => {
 		expect(JSON.parse(JSON.stringify(outlet))).toEqual({ load_type: 'convenience_outlet' });
 	});
 
+	test('only a low-speed synchronous motor by horsepower keeps its power factor (PEC 2017 Table 4.30.14.4 fn 1)', () => {
+		const synchronous = {
+			load_type: 'three_phase_motor_horse_power',
+			motor_type: 'low_speed_synchronous',
+			synchronous_power_factor: 0.9
+		};
+		expect(withoutStaleNameplate(synchronous, MOTOR_EQUIPMENT)).toEqual(synchronous);
+		const cage = withoutStaleNameplate(
+			{ ...synchronous, motor_type: 'squirrel_cage' },
+			MOTOR_EQUIPMENT
+		);
+		expect(cage.synchronous_power_factor).toBeUndefined();
+		const rated = withoutStaleNameplate(
+			{ ...synchronous, load_type: 'three_phase_motor_rated_current' },
+			MOTOR_EQUIPMENT
+		);
+		expect(rated.synchronous_power_factor).toBeUndefined();
+	});
+
 	test('equipment stays only on a load of its kind, motor or not', () => {
 		const compressor = {
 			load_type: 'three_phase_motor_rated_current',
