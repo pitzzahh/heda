@@ -568,6 +568,21 @@ describe('validators', () => {
 				notes: ['Branch circuit drop over 3 % (2.10.2.2(A) FPN No. 4)']
 			}).success
 		).toBe(true);
+		// The engine leaves out z and length it does not have and sends null drops.
+		const unknown = {
+			from_node_name: 'LP-1',
+			to_node_name: 'Motor',
+			actual_z: null,
+			voltage_per_segment: null,
+			voltage_at_end_circuit: null,
+			voltage_at_receiving_end: null,
+			percent_voltage_drop: null,
+			notes: ['Total drop unknown: Motor has no length or listed size']
+		};
+		expect(v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, unknown).success).toBe(true);
+		expect(
+			v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, { ...unknown, percent_voltage_drop: 'n/a' }).success
+		).toBe(false);
 	});
 
 	it('describes files, recent projects, presets and export helpers', () => {

@@ -1060,7 +1060,7 @@ describe('incremental writes and reads', () => {
 			const run_z = (drop.length! * drop.z!) / 305;
 			expect(drop.voltage_per_segment).toBeCloseTo(2 * current * run_z, 4);
 			expect(drop.actual_z).toBeCloseTo(run_z, 4);
-			expect(drop.voltage_at_receiving_end).toBeCloseTo(230 - drop.voltage_at_end_circuit, 10);
+			expect(drop.voltage_at_receiving_end).toBeCloseTo(230 - drop.voltage_at_end_circuit!, 10);
 		}
 	});
 
@@ -1684,7 +1684,7 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 			expect(drop?.current).toBe(295);
 			// D15 Eq. (1): 1.732 × 295 × √(0.029² + 0.048²) × 15.2 / 305 = 1.42797 V, "1.428 volt".
 			expect(drop?.voltage_per_segment).toBe(1.428);
-			expect(drop?.percent_voltage_drop).toBeCloseTo((drop!.voltage_per_segment / 400) * 100, 4);
+			expect(drop?.percent_voltage_drop).toBeCloseTo((drop!.voltage_per_segment! / 400) * 100, 4);
 		});
 
 		it('(b) 20 A over 30.5 m of 5.5 mm² in steel conduit → 4.163 V', async () => {
@@ -1708,14 +1708,14 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 			const drops = new Map((await getComputedVoltageDropsAsync()).map((d) => [d.id, d]));
 			const feeder = drops.get(mdp.id)!;
 			const branch = drops.get(a.id)!;
-			expect(feeder.voltage_at_receiving_end).toBeCloseTo(400 - feeder.voltage_at_end_circuit, 10);
+			expect(feeder.voltage_at_receiving_end).toBeCloseTo(400 - feeder.voltage_at_end_circuit!, 10);
 			// Branch end = feeder drop rescaled to 230 V + the branch's own 2·I·Z.
 			expect(branch.voltage_at_end_circuit).toBeCloseTo(
-				(feeder.voltage_at_end_circuit / 400) * 230 + branch.voltage_per_segment,
+				(feeder.voltage_at_end_circuit! / 400) * 230 + branch.voltage_per_segment!,
 				4
 			);
 			expect(branch.percent_voltage_drop).toBeCloseTo(
-				feeder.percent_voltage_drop + (branch.voltage_per_segment / 230) * 100,
+				feeder.percent_voltage_drop! + (branch.voltage_per_segment! / 230) * 100,
 				3
 			);
 		});

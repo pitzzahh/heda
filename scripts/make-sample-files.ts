@@ -805,7 +805,7 @@ async function main() {
 		const loads = file_export.nodes.filter((node) => node.node_type === 'load').length;
 		const panels = file_export.nodes.filter((node) => node.node_type === 'panel').length;
 		const drops = voltageDrops(file_export.nodes);
-		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop), 0);
+		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop ?? 0), 0);
 		console.log(
 			`${spec.project_name}: ${panels} panels, ${loads} circuits, worst voltage drop ${worst.toFixed(2)}%`
 		);
