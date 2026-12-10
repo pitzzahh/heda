@@ -18,7 +18,7 @@
 //! - [Phillips forum]: J. Phillips (author of [Phillips]), Arc Flash Forum, 6 June 2012,
 //!   <https://brainfiller.com/arcflashforum/viewtopic.php?t=2271>: "IEEE 1584 (2002) ... 18
 //!   inches for low voltage distribution equipment, 24 inches for low voltage power equipment
-//!   i.e. LV switchgear", Table 3's 455 mm and 610 mm.
+//!   i.e. LV switchgear", 455 mm and 610 mm (no table number given).
 //! - [1584 p. 6]: IEEE 1584-2002 p. 6, quoted on the Arc Flash Forum, 3 March 2009,
 //!   <https://brainfiller.com/arcflashforum/viewtopic.php?f=8&t=357>: "Equipment below 240 V
 //!   need not be considered unless it involves at least one 125 kVA or larger low impedance
@@ -78,7 +78,8 @@ impl Equipment {
         }
     }
 
-    /// Typical working distance, mm (IEEE 1584-2002 Table 3, non-PEC): 455 (18 in) for
+    /// Typical working distance, mm (IEEE 1584-2002's typical distances as its reproductions
+    /// quote them, non-PEC; heda has not seen which table holds them): 455 (18 in) for
     /// low-voltage MCCs and panelboards ([PCIC]; [Phillips forum]), 610 (24 in) for
     /// low-voltage switchgear ([Phillips forum]; IEEE 1584-2018 keeps 609.6 mm).
     pub fn working_distance_mm(self) -> f64 {
