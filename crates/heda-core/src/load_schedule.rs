@@ -90,6 +90,9 @@ pub struct FeederShare {
     /// The loads in it of each demand group (`DemandGroup`), at 100 %: each feeder above
     /// takes the group's demand factors on all of it together (Article 2.20 Part III).
     pub lighting: [Lighting; GROUPS],
+    /// The floor area, m², of the dwelling general lighting in it (`dwelling_area`), which
+    /// 2.20.3.23 reads on a dwelling unit spread over a panel and its sub-panels.
+    pub dwelling_area: f64,
 }
 
 /// The demand groups of a feeder share: the general lighting of each Table 2.20.3.3
@@ -645,6 +648,7 @@ fn motor_share(va: f64, current: f64, motors: f64, at: f64, label: &'static str)
         phase_va: None,
         pair_va: None,
         lighting: Default::default(),
+        dwelling_area: 0.0,
     }
 }
 
@@ -679,6 +683,7 @@ fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: boo
         phase_va: None,
         pair_va: None,
         lighting,
+        dwelling_area: dwelling_area(node).unwrap_or(0.0),
     }
 }
 
@@ -859,27 +864,28 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
     let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
     let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
-    // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. The dwelling
-    // rows on one panel are one unit's: each occupant has ready access to the devices
-    // protecting its own conductors (2.40.2.4(B)), so each unit has its own panel.
-    let dwelling_area = |node: &Node| {
-        let data = node.load_data.as_ref()?;
-        (node.load_type() == Some(GENERAL_LIGHTING)
-            && data.occupancy.as_deref() == Some(occupancies::DWELLING))
-        .then(|| data.quantity.unwrap_or(0.0))
-    };
+    // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. Each occupant has
+    // ready access to the devices protecting its own conductors (2.40.2.4(B)), so a panel
+    // with its own dwelling lighting is one unit together with its sub-panels; dwelling
+    // lighting only on sub-panels is theirs, separate units (an apartment feeder).
+    let own = circuits
+        .iter()
+        .any(|(node, _)| dwelling_area(node).is_some());
     let unit_area: f64 = circuits
         .iter()
-        .filter_map(|(node, _)| dwelling_area(node))
+        .map(|(_, row)| row.feeder.dwelling_area)
         .sum();
+    let dwelling = tables::LIGHTING_DEMAND_FACTORS
+        .iter()
+        .position(|(row, _)| *row == occupancies::DWELLING);
     let lightings: Vec<[Lighting; GROUPS]> = circuits
         .iter()
-        .map(|(node, row)| {
-            if unit_area > 150.0 && dwelling_area(node).is_some() {
-                Default::default()
-            } else {
-                row.feeder.lighting
+        .map(|(_, row)| {
+            let mut lighting = row.feeder.lighting;
+            if let Some(class) = dwelling.filter(|_| own && unit_area > 150.0) {
+                lighting[class] = Lighting::default();
             }
+            lighting
         })
         .collect();
     // Each group's demand factors on all of its loads below the panel (Table 2.20.3.3 on
@@ -999,8 +1005,17 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             phase_va: own.phase_va,
             pair_va: own.pair_va,
             lighting,
+            dwelling_area: unit_area,
         },
     }
+}
+
+/// The floor area, m², of a dwelling general lighting row (2.20.3.23), `None` for any other.
+fn dwelling_area(node: &Node) -> Option<f64> {
+    let data = node.load_data.as_ref()?;
+    (node.load_type() == Some(GENERAL_LIGHTING)
+        && data.occupancy.as_deref() == Some(occupancies::DWELLING))
+    .then(|| data.quantity.unwrap_or(0.0))
 }
 
 /// The calculated load, VA, a source carries for `circuits` (each with its row): Article

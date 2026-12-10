@@ -121,6 +121,36 @@ fn a_dwelling_over_150_m2_on_two_rows_keeps_100_percent_2_20_3_23() {
 }
 
 #[test]
+fn a_dwelling_over_150_m2_across_its_sub_panels_keeps_100_percent_2_20_3_23() {
+    // 2.20.3.23 (PDF 82, printed 59): a panel with its own dwelling lighting is one dwelling
+    // unit with everything below it. 250 m² as 125 m² on P and 125 m² on its sub-panel S1:
+    // 6000 VA at 100 %, 26.09 A → 30 A, not Table 2.20.3.3's 4050 VA, 17.61 A → 20 A.
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 125.0, false),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 125.0, false),
+    ];
+    assert_eq!(at(nodes, "P"), 30.0);
+}
+
+#[test]
+fn dwelling_lighting_only_on_sub_panels_stays_separate_units() {
+    // Two 125 m² units on their own panels under P, none on P (an apartment feeder): each
+    // unit is under 150 m², so Table 2.20.3.3 takes 6000 VA to 4050 VA, 17.61 A → 20 A.
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 125.0, false),
+        panel("S2", "P"),
+        lighting("S2L", "S2", "dwelling", 125.0, false),
+    ];
+    assert_eq!(at(nodes, "P"), 20.0);
+}
+
+#[test]
 fn warehouses_take_their_row_hospitals_and_hotels_stay_at_100_percent() {
     let feeder = |occupancy, area| {
         let nodes = vec![
