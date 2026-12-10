@@ -214,6 +214,9 @@ pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>
     )
 }
 
+/// PEC 2017 4.60.1.8(A) (PDF p. 416): a capacitor's conductors, times its rated current.
+const CAPACITOR_CONDUCTOR: f64 = 1.35;
+
 /// PEC 2017 2.20.3.15: the least load of a household clothes dryer, VA.
 const DRYER_VA: f64 = 5000.0;
 
@@ -527,6 +530,12 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         // and 2.10.1.11(C) dwelling circuits carry their rating (Table 2.10.2.7), as do a
         // household cooking appliance's.
         let factor = sizing::load_factor(load_type, continuous).unwrap_or(f64::NAN);
+        // 4.60.1.8(A): a capacitor's conductors carry 135 % of its rated current at least.
+        let factor = if kind == Some(equipment::CAPACITOR) {
+            factor.max(CAPACITOR_CONDUCTOR)
+        } else {
+            factor
+        };
         let next_up = !dwelling_circuit && !cooking && !sizing::is_multioutlet(load_type, outlets);
         circuit.input(
             current * factor,
@@ -599,6 +608,10 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             Some(equipment::HERMETIC_COMPRESSOR) => {
                 Some(sizing::compressor_breaker_note(at, flc, motors))
             }
+            Some(equipment::CAPACITOR) => Some(format!(
+                "The conductors carry {} A, 135 % of the capacitor's rated current (PEC 2017 4.60.1.8(A)); its breaker is as low as practicable (4.60.1.8(B))",
+                num::round(current * CAPACITOR_CONDUCTOR, 2)
+            )),
             _ => motor
                 .then(|| sizing::motor_breaker_error(at, flc, motors, circuit.motor_type))
                 .flatten(),
