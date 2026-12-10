@@ -176,3 +176,42 @@ mod wye_breaker_on_a_standard_rating_pec_2017_4_30_4_2_c_1 {
         );
     }
 }
+
+/// PEC 2017 Table 4.30.14.4 (PDF p. 395, printed 372) gives synchronous-type, unity power
+/// factor motors their own 230 V column, 25 to 200 hp (no 400 V column); 4.30.1.6(A)(1)
+/// sizes on the table value. Table 4.30.4.2 footnote 3: 200 % for a low-speed one.
+mod synchronous_flc_pec_2017_table_4_30_14_4 {
+    use super::*;
+
+    /// A 25 hp low-speed synchronous motor picked by horsepower (the picker stores the
+    /// induction column's current in `varies`), on `phase`.
+    fn row(phase: &str, induction_flc: f64) -> (f64, f64, Option<String>) {
+        let nodes: Vec<Value> = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": phase, "is_service": false } }),
+            json!({ "id": "M", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 3,
+                "load_data": { "load_type": THREE_P_MOTOR_HORSE_POWER, "quantity": 1,
+                    "varies": induction_flc, "horsepower": "25",
+                    "motor_type": LOW_SPEED_SYNCHRONOUS } }),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        let row = &all.rows["M"];
+        (row.current, row.at, row.breaker_warning.clone())
+    }
+
+    #[test]
+    fn a_25_hp_synchronous_motor_at_230_v_takes_53_a_and_110_a() {
+        // 53 A, not the induction 68 A; 200 % = 106 A → 110 A (Exception No. 1), not 150 A.
+        assert_eq!(row("three_phase_delta", 68.0), (53.0, 110.0, None));
+    }
+
+    #[test]
+    fn a_synchronous_motor_at_400_v_is_flagged() {
+        // No 400 V synchronous column: heda keeps the induction 44 A and says so.
+        let (current, _, warning) = row("three_phase_wye", 44.0);
+        assert_eq!(current, 44.0);
+        assert!(warning.is_some_and(|w| w.contains("4.30.14.4")));
+    }
+}

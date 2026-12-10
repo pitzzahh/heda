@@ -2,8 +2,10 @@
 //! schedule and, the same values, in the node's own sidebar entry and page header.
 
 use crate::graph::Graph;
-use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, HEATING_EQUIPMENT};
-use crate::model::{appliances, occupancies, LoadData, Node, PanelData};
+use crate::model::load_types::{
+    CONVENIENCE_OUTLET, GENERAL_LIGHTING, HEATING_EQUIPMENT, THREE_P_MOTOR_HORSE_POWER,
+};
+use crate::model::{appliances, motor_types, occupancies, LoadData, Node, PanelData};
 use crate::num;
 use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
@@ -156,7 +158,10 @@ fn voltage_and_phase(node: &Node, supply: Supply) -> (f64, String) {
 /// VA and current of a node's own load (0 for a panel or the root).
 fn own_load(node: &Node, supply: Supply) -> (f64, f64) {
     let load_data = node.load_data.as_ref();
-    let varies = num::stored(load_data.and_then(|d| d.varies.as_ref())).unwrap_or(0.0);
+    let varies = synchronous_flc(node, supply)
+        .flatten()
+        .or_else(|| num::stored(load_data.and_then(|d| d.varies.as_ref())))
+        .unwrap_or(0.0);
     // 2.20.3.15: a household dryer is 5000 VA or its nameplate rating, whichever is larger.
     let dryer = load_data.and_then(|d| d.appliance.as_deref()) == Some(appliances::DRYER)
         && !sizing::is_motor(node.load_type());
@@ -173,6 +178,37 @@ fn own_load(node: &Node, supply: Supply) -> (f64, f64) {
         va / 230.0
     };
     (va, current)
+}
+
+/// The full-load current of a low-speed synchronous motor picked by horsepower, from
+/// Table 4.30.14.4's synchronous-type column (4.30.1.6(A)(1)): `None` for any other load,
+/// `Some(None)` where the table has no value (400 V, under 25 or over 200 HP), the
+/// picker's induction current then standing. Older files kept only that induction current,
+/// which maps back to its horsepower through the 230 V column.
+pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>> {
+    let data = node.load_data.as_ref()?;
+    if node.load_type() != Some(THREE_P_MOTOR_HORSE_POWER)
+        || data.motor_type.as_deref() != Some(motor_types::LOW_SPEED_SYNCHRONOUS)
+    {
+        return None;
+    }
+    let varies = num::stored(data.varies.as_ref());
+    let horsepower = data.horsepower.as_deref().or_else(|| {
+        tables::THREE_PHASE_MOTOR_FLC_230V
+            .iter()
+            .find(|(_, amps)| Some(*amps) == varies)
+            .map(|(hp, _)| *hp)
+    });
+    Some(
+        horsepower
+            .filter(|_| supply == Supply::Delta)
+            .and_then(|hp| {
+                tables::SYNCHRONOUS_MOTOR_FLC_230V
+                    .iter()
+                    .find(|(h, _)| *h == hp)
+            })
+            .map(|(_, amps)| *amps),
+    )
 }
 
 /// PEC 2017 2.20.3.15: the least load of a household clothes dryer, VA.
@@ -557,6 +593,11 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             motor
                 .then(|| sizing::motor_breaker_error(at, flc, motors, circuit.motor_type))
                 .flatten()
+        })
+        .or_else(|| {
+            (synchronous_flc(node, circuit.supply) == Some(None)).then(|| {
+                "PEC 2017 Table 4.30.14.4 has synchronous full-load currents only at 230 V, 25-200 hp: heda used the induction value; enter this motor's full-load current as a rated-current motor".to_owned()
+            })
         }),
         load_warning: load_warning(graph, node, va, at),
         min_poles: circuit.min_poles,

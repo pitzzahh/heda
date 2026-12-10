@@ -39,9 +39,13 @@ pub fn motor_items(graph: &Graph, node: &Node) -> Option<MotorItems> {
         _ if crate::sizing::is_motor(Some(load_type)) => false,
         _ => return None,
     };
-    let flc = num::stored(data.varies.as_ref()).unwrap_or(0.0);
     let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
-    let delta = phases::supply_of(parent) == Supply::Delta;
+    let supply = phases::supply_of(parent);
+    let delta = supply == Supply::Delta;
+    let flc = crate::load_schedule::synchronous_flc(node, supply)
+        .flatten()
+        .or_else(|| num::stored(data.varies.as_ref()))
+        .unwrap_or(0.0);
     let flc_table: &[(&str, f64)] = if one_phase {
         &tables::ONE_PHASE_MOTOR_FLC_230V
     } else if delta {
@@ -59,7 +63,7 @@ pub fn motor_items(graph: &Graph, node: &Node) -> Option<MotorItems> {
         data.horsepower.clone().or_else(|| {
             flc_table
                 .iter()
-                .find(|(_, amps)| *amps == flc)
+                .find(|(_, amps)| Some(*amps) == num::stored(data.varies.as_ref()))
                 .map(|(hp, _)| hp.to_string())
         })
     })

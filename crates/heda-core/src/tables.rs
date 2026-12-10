@@ -465,6 +465,23 @@ pub const THREE_PHASE_MOTOR_FLC_230V: [(&str, f64); 27] = [
     ("500", 1180.0),
 ];
 
+/// PEC 2017 Table 4.30.14.4 (PDF p. 395 (printed 372)): full-load current of
+/// synchronous-type, unity power factor motors, 230 V column (A); the table prints values
+/// for 25-200 HP only and has no 400 V synchronous column. Footnote 1: ×1.1 at 90 % and
+/// ×1.25 at 80 % power factor, which heda has no input for (unity is taken).
+pub const SYNCHRONOUS_MOTOR_FLC_230V: [(&str, f64); 10] = [
+    ("25", 53.0),
+    ("30", 63.0),
+    ("40", 83.0),
+    ("50", 104.0),
+    ("60", 123.0),
+    ("75", 155.0),
+    ("100", 202.0),
+    ("125", 253.0),
+    ("150", 302.0),
+    ("200", 400.0),
+];
+
 /// PEC 2017 Table 4.30.14.4, the column headed "400 Volts" (A). The table names no system;
 /// heda uses it for 400Y/230 V wye supplies, a nominal voltage of 2.20.1.5(A) (heda's
 /// inference).
