@@ -358,12 +358,23 @@ pub fn motor_trip(current: f64, motors: f64, motor_type: Option<&str>) -> f64 {
 // shortcut: `motors` compressors on one circuit add the others' rated-load currents, as
 // 4.30.4.3(C)(4) does for motors; 4.40.3.2(B) equipment of several compressors is the engineer's.
 pub fn compressor_trip(current: f64, motors: f64) -> f64 {
-    let limit = num::snap((current * 1.75).max(15.0) + current * (motors - 1.0));
+    largest_rating((current * 1.75).max(15.0) + current * (motors - 1.0)).unwrap_or(0.0)
+}
+
+/// PEC 2017 6.30.2.2(A) (PDF p. 643, printed 619): an arc welder's breaker, the largest
+/// standard rating not over 200 % of its I1max `current`; where none is (under 7.5 A), the
+/// next higher standard rating its lead-in permits.
+pub fn welder_trip(current: f64) -> f64 {
+    largest_rating(current * 2.0).unwrap_or_else(|| next_rating(current * 2.0))
+}
+
+/// The largest standard rating of Table 2.40.1.6(A) at or below `limit` (snapped).
+fn largest_rating(limit: f64) -> Option<f64> {
+    let limit = num::snap(limit);
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .rev()
         .find(|rating| *rating <= limit)
-        .unwrap_or(0.0)
 }
 
 /// What PEC 2017 4.40.3.2(A) asks of a motor-compressor breaker of `at` (`compressor_trip`):

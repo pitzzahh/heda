@@ -518,6 +518,8 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
         if kind == Some(equipment::HERMETIC_COMPRESSOR) {
             sizing::compressor_trip(flc, motors)
+        } else if kind == Some(equipment::WELDER) {
+            sizing::welder_trip(current)
         } else if motor {
             sizing::motor_trip(flc, motors, circuit.motor_type)
         } else {
@@ -526,7 +528,17 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     });
     // 2.10.2.2(A)(3): a household cooking appliance's conductors carry the circuit rating.
     let cooking = load_data.and_then(|d| d.appliance.as_deref()) == Some(appliances::COOKING);
-    let own_sizing = if motor {
+    let own_sizing = if kind == Some(equipment::WELDER) {
+        // 6.30.2.1(A): the conductors carry I1max (a 100 % duty cycle); 6.30.2.2(B): the
+        // breaker is at most 200 % of their ampacity, in place of 2.40.1.4 (Table 2.40.1.4(G)).
+        circuit.input(
+            current.max(at / 2.0),
+            at,
+            Sizing::MotorFeeder,
+            ambient_temp,
+            false,
+        )
+    } else if motor {
         let load = if kind == Some(equipment::ELEVATOR) {
             // 6.20.2.3(A): 140 % of each motor's nameplate current (Table 4.30.2.2(E)).
             flc * motors * ELEVATOR_CONDUCTOR
@@ -624,6 +636,10 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             Some(equipment::HERMETIC_COMPRESSOR) => {
                 Some(sizing::compressor_breaker_note(at, flc, motors))
             }
+            Some(equipment::WELDER) => Some(format!(
+                "An arc welder's breaker is at most 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is); the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
+                num::round(current * 2.0, 2)
+            )),
             Some(equipment::CAPACITOR) => Some(format!(
                 "The conductors carry {} A, 135 % of the capacitor's rated current (PEC 2017 4.60.1.8(A)); its breaker is as low as practicable (4.60.1.8(B))",
                 num::round(current * CAPACITOR_CONDUCTOR, 2)

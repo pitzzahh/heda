@@ -95,3 +95,25 @@ fn a_66_a_elevator_motor_has_conductors_for_92_4_a_6_20_2_3_a() {
         "{note}"
     );
 }
+
+/// PEC 2017 6.30.2.2(A) (PDF p. 643, printed 619): an arc welder's overcurrent device is
+/// rated at not more than 200 % of I1max; 6.30.2.1(A): the conductors carry I1eff, else the
+/// rated primary current times the Table 6.30.2.1(A) duty-cycle factor (heda takes 100 %,
+/// 1.0); 6.30.2.2(B): the device at most 200 % of the conductor ampacity.
+#[test]
+fn a_40_a_welder_takes_an_80_a_breaker_6_30_2_2_a() {
+    // I1max 40 A at 400 V three-phase: 27 712 VA.
+    let welder = row(THREE_P_EQUIPMENT, 27712.0, "welder");
+    assert_eq!(welder.at, 80.0);
+    // 40 A at the 60 °C terminations, which 80 A protects at 200 % (6.30.2.2(B)): 8 mm².
+    assert_eq!(welder.conductor_size, 8.0);
+    assert_eq!(welder.conductor_warning, None);
+    let note = welder.breaker_warning.unwrap();
+    assert!(
+        note.contains("6.30.2.2(A)") && note.contains("6.30.2.1(A)"),
+        "{note}"
+    );
+    // 45 A × 200 % = 90 A, a standard rating; its conductors then carry 45 A: 14 mm².
+    let welder = row(THREE_P_EQUIPMENT, 45.0 * 400.0 * 1.732, "welder");
+    assert_eq!((welder.at, welder.conductor_size), (90.0, 14.0));
+}
