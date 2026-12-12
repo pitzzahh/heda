@@ -878,7 +878,8 @@ fn small_dwelling(graph: &Graph) -> bool {
 /// Whether a load is in a dwelling unit, as far as heda can tell: it or a load on the same
 /// panel (one unit's, 2.40.2.4(B)) is a 2.10.1.11(C) dwelling circuit, its panel has a
 /// dwelling's or hotel's general lighting (`has_dwelling_lighting`), or the project is a
-/// small dwelling.
+/// small dwelling. Hotels count here: 2.20.2.5(J) puts a hotel's receptacles in its
+/// lighting load. The demand factors instead read `in_dwelling_unit`.
 fn in_dwelling(graph: &Graph, node: &Node) -> bool {
     let marked = |n: &Node| {
         n.load_data
@@ -892,6 +893,38 @@ fn in_dwelling(graph: &Graph, node: &Node) -> bool {
             .is_some_and(|parent| graph.children(parent).any(marked))
         || has_dwelling_lighting(graph, node)
         || small_dwelling(graph)
+}
+
+/// Whether a load is in a dwelling unit for Article 2.20 Part III's dwelling-only demand
+/// factors (2.20.3.14, Tables 2.20.3.15 and 2.20.3.16): a hotel is not a dwelling unit
+/// (Article 1.1: a dwelling unit needs cooking facilities; Table 2.20.2.3's hotel row is
+/// for premises "without provision for cooking by tenants"), so dwellings only, and the
+/// whole subtree under a panel with dwelling general lighting (a unit's panel with its
+/// sub-panels, 2.40.2.4(B)), plus a 2.10.1.11(C) dwelling circuit on the load or any panel
+/// above it, or a small-dwelling project.
+fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
+    let marked = |n: &Node| {
+        n.load_data
+            .as_ref()
+            .is_some_and(|d| d.dwelling_circuit.is_some())
+    };
+    if marked(node) || small_dwelling(graph) {
+        return true;
+    }
+    let mut panel = node.parent_id.clone();
+    while let Some(id) = panel {
+        let sibling = |n: &Node| {
+            marked(n)
+                || (n.load_type() == Some(GENERAL_LIGHTING)
+                    && n.load_data.as_ref().and_then(|d| d.occupancy.as_deref())
+                        == Some(occupancies::DWELLING))
+        };
+        if graph.children(&id).any(sibling) {
+            return true;
+        }
+        panel = graph.get(&id).and_then(|n| n.parent_id.clone());
+    }
+    false
 }
 
 /// Whether a general lighting load on the same panel is a dwelling unit's or a hotel's,
@@ -1210,9 +1243,10 @@ pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
 /// - general lighting: the `tables::LIGHTING_DEMAND_FACTORS` row of its occupancy, none
 ///   for "All others" (a dwelling unit over 150 m², 2.20.3.23, is the feeder's to tell, by
 ///   all its rows, `feeder_load`);
-/// - a household clothes dryer in a dwelling unit (2.20.3.15), or a cooking appliance
-///   individually rated over 1.75 kW up to 27 kW anywhere (Table 2.20.3.16, its Notes 1, 2
-///   and 5);
+/// - a household clothes dryer in a dwelling unit (2.20.3.15), or a cooking appliance in
+///   a dwelling unit individually rated over 1.75 kW up to 27 kW (Table 2.20.3.16 and its
+///   Notes 1, 2; Note 5's instructional-program permission is not modeled, so cooking
+///   elsewhere counts at nameplate);
 /// - a fastened-in-place appliance other than space heating in a dwelling (2.20.3.14; heda
 ///   marks no motor as one, so air-conditioning is never in it);
 /// - a receptacle outlet outside a dwelling unit (2.20.3.5), the same test as
@@ -1232,13 +1266,14 @@ fn demand_group(graph: &Graph, node: &Node) -> Option<usize> {
         return None;
     }
     match data.appliance.as_deref() {
-        Some(appliances::DRYER) => in_dwelling(graph, node).then_some(DRYERS),
+        Some(appliances::DRYER) => in_dwelling_unit(graph, node).then_some(DRYERS),
         Some(appliances::COOKING) => {
             let rating = num::stored(data.varies.as_ref()).unwrap_or(0.0);
-            (rating > 1750.0 && rating <= 27_000.0).then_some(COOKING)
+            (rating > 1750.0 && rating <= 27_000.0 && in_dwelling_unit(graph, node))
+                .then_some(COOKING)
         }
         Some(appliances::FIXED) => {
-            (load_type != HEATING_EQUIPMENT && in_dwelling(graph, node)).then_some(FIXED)
+            (load_type != HEATING_EQUIPMENT && in_dwelling_unit(graph, node)).then_some(FIXED)
         }
         _ => (load_type == CONVENIENCE_OUTLET && !in_dwelling(graph, node)).then_some(RECEPTACLES),
     }
