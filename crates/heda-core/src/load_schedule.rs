@@ -951,13 +951,68 @@ struct Feeder {
     share: FeederShare,
 }
 
-/// The circuits' feeder shares through the panel's own phase totals, plus once: 25 % more
-/// of the highest full-load current for the load (4.30.2.4(1)), and for the ceiling the
-/// largest motor branch breaker in place of that motor's full-load current (4.30.5.2(A);
-/// App. D Ex. D10). Two motors with the same largest rating count one of them.
+/// The extra a motor adds line by line: a motor on a phase (3P-Y) or line pair (delta)
+/// adds its share only there, a three-phase motor a third on each, and each line takes
+/// the share of the largest motor that supplies it by `key`, so no line depends on the
+/// circuit numbers. `factor` is the extra over the motor's share (4.30.2.4(1): 0.25;
+/// 4.30.5.2(A): its branch breaker's rating over its full-load current, less one).
+/// `None` without a motor.
+fn line_extra(
+    supply: Supply,
+    circuits: &[(&Node, LoadRow)],
+    pick: impl Fn(&FeederShare) -> Option<Motor>,
+    key: impl Fn(&Motor) -> f64,
+    factor: impl Fn(&Motor) -> f64,
+) -> Option<CircuitTotal<'static>> {
+    let largest = |covers: &dyn Fn(&Motor) -> bool| {
+        circuits
+            .iter()
+            .filter_map(|(_, row)| pick(&row.feeder))
+            .filter(|m| covers(m))
+            .fold(None, |best: Option<Motor>, m| match best {
+                Some(top) if key(&top) >= key(&m) => Some(top),
+                _ => Some(m),
+            })
+    };
+    let motor = largest(&|_| true)?;
+    let labels: &[&str] = match supply {
+        Supply::OnePhase => {
+            return Some(CircuitTotal {
+                va: motor.va * factor(&motor),
+                current: motor.current * factor(&motor),
+                phase: motor.phase,
+                split: None,
+            })
+        }
+        Supply::Wye => &phases::PHASES,
+        Supply::Delta => &phases::PAIRS,
+    };
+    let mut extra = [0.0; 3];
+    for (index, label) in labels.iter().enumerate() {
+        if let Some(m) = largest(&|m| m.phase == phases::ALL_PHASES || m.phase == *label) {
+            let share = if m.phase == phases::ALL_PHASES {
+                m.va / 3.0
+            } else {
+                m.va
+            };
+            extra[index] = share * factor(&m);
+        }
+    }
+    Some(CircuitTotal {
+        va: extra.iter().sum(),
+        current: 0.0,
+        phase: phases::ALL_PHASES,
+        split: Some(extra),
+    })
+}
+
+/// The circuits' feeder shares through the panel's own phase totals, plus 25 % more of
+/// the highest full-load current on each line for the load (4.30.2.4(1)), and for the
+/// ceiling the largest motor branch breaker in place of that motor's full-load current
+/// (4.30.5.2(A); App. D Ex. D10). Two motors with the same largest rating count one of
+/// them on a line.
 fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
-    let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
     let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
     // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. Each occupant has
     // ready access to the devices protecting its own conductors (2.40.2.4(B)), so a panel
@@ -1014,7 +1069,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
                 })
         })
         .collect();
-    let total = |extra: Option<(Motor, f64)>| {
+    let total = |extra: Option<CircuitTotal>| {
         let mut parts: Vec<CircuitTotal> = circuits
             .iter()
             .map(|(_, row)| CircuitTotal {
@@ -1024,20 +1079,30 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
                 split: split(supply, row.feeder.phase_va, row.feeder.pair_va),
             })
             .collect();
-        if let Some((motor, factor)) = extra {
-            parts.push(CircuitTotal {
-                va: motor.va * factor,
-                current: motor.current * factor,
-                phase: motor.phase,
-                split: None,
-            });
-        }
+        parts.extend(extra);
         parts.extend(demand.iter().copied());
         phases::panel_totals(panel, &parts)
     };
-    let load = total(motor.map(|m| (m, 0.25))).current;
+    let extra = line_extra(
+        supply,
+        circuits,
+        |share| share.largest_motor,
+        |m| m.current,
+        |_| 0.25,
+    );
+    let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
+    let load = total(extra).current;
     let ceiling = match breaker {
-        Some(m) if m.current > 0.0 => total(Some((m, m.at / m.current - 1.0))).current,
+        Some(m) if m.current > 0.0 => {
+            total(line_extra(
+                supply,
+                circuits,
+                |share| share.largest_breaker,
+                |m| m.at,
+                |m| m.at / m.current - 1.0,
+            ))
+            .current
+        }
         _ => load,
     };
     // What the panel passes up stays at 100 %: the feeder above takes the table again on
@@ -1086,7 +1151,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
             .filter(|(off, _)| *off > 0.0)
             .map(|(off, connected)| off * connected)
             .sum::<f64>()
-        + motor.map_or(0.0, |m| m.va * 0.25);
+        + extra.map_or(0.0, |e| e.va);
     Feeder {
         load,
         calculated_va,

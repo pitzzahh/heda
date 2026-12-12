@@ -202,6 +202,42 @@ fn a_row_of_two_motors_is_two_motors_on_one_branch_circuit() {
     assert_eq!(all.rows["P"].at, 60.0);
 }
 
+/// 4.30.2.4(1) (PDF 368, printed 345): the 25 % is on each line's own largest motor, not
+/// once on one line chosen by circuit number. Line A holds a 50 A motor; line B a 50 A
+/// motor and three 28 A motors. Line B: 1.25 × 50 + 3 × 28 = 146.5 A → 60 mm² (155 A at
+/// 75 °C; 50 mm² is 140 A). Adding the 25 % once gives line B 134 A when the A motor has
+/// the lower circuit number, whichever order the rows are stored in. Ceiling
+/// (4.30.5.2(A)): line B's loads, 134 A, with its 50 A motor's 125 A breaker in place of
+/// its 50 A full-load current, 209 A; the largest standard rating within it is 200 A.
+#[test]
+fn each_line_takes_125_percent_of_its_largest_motor() {
+    let design = |a_circuit: f64| {
+        let motor = |id: &str, circuit: f64, flc: f64, phase: &str, quantity: f64| {
+            let mut m = load(id, circuit, "one_phase_motor_rated_current", flc, false);
+            m["phase_assignment"] = json!(phase);
+            m["load_data"]["quantity"] = json!(quantity);
+            m
+        };
+        let nodes = vec![
+            root("three_phase_wye"),
+            panel("three_phase_wye"),
+            motor("m1", a_circuit, 50.0, "A", 1.0),
+            motor("m2", 5.0 - a_circuit, 50.0, "B", 1.0),
+            motor("m3", 6.0, 28.0, "B", 3.0),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        (
+            all.rows["P"].feeder_load.unwrap(),
+            all.rows["P"].at,
+            all.rows["P"].conductor_size,
+        )
+    };
+    assert_eq!(design(1.0), design(4.0));
+    assert!((design(1.0).0 - 146.5).abs() < 1e-9);
+    assert_eq!((design(1.0).1, design(1.0).2), (200.0, 60.0));
+}
+
 /// PEC 2017 2.20.3.11 (PDF 79, printed 56) and 4.30.2.4(1)-(2) (PDF 368, printed 345):
 /// 125 % of "the highest rated motor" plus the sum of "all the other motors". Two 20 A
 /// single-phase motors tied for the largest add the 25 % once: 1.25 × 20 + 20 = 45 A, not
