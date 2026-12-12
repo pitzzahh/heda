@@ -308,3 +308,49 @@ fn a_feeder_of_one_motor_takes_its_branch_breaker_on_every_supply() {
         90.0
     );
 }
+
+/// 4.30.5.2(A) (PDF 381, printed 358) caps the main of a motor feeder, an override too:
+/// a 12 A motor's 30 A branch breaker plus 4000 VA of continuous lighting (21.74 A)
+/// leaves a 51.74 A ceiling, so a 1600 A main over it is a warning, 40 A is not.
+#[test]
+fn an_overridden_main_is_checked_against_the_motor_feeder_ceiling() {
+    let warning = |at: f64| {
+        let mut p = panel("one_phase");
+        p["overrided_at"] = json!(at);
+        let nodes = vec![
+            root("one_phase"),
+            p,
+            load("m", 1.0, "one_phase_motor_rated_current", 12.0, false),
+            load("l", 2.0, "lighting_load", 4000.0, true),
+        ];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["P"]
+            .breaker_warning
+            .clone()
+    };
+    assert_eq!(warning(40.0), None);
+    assert!(warning(1600.0).is_some_and(|w| w.contains("4.30.5.2(A)")));
+}
+
+/// 2.15.1.2(A)(1), 4.30.2.4: an overridden main conductor still carries the feeder load.
+/// The same 12 A motor and 4000 VA of continuous lighting are 36.74 A; a 2.0 mm²
+/// conductor (15 A) does not, 8 mm² (40 A) does.
+#[test]
+fn an_overridden_main_conductor_must_still_carry_the_feeder_load() {
+    let warning = |size: f64| {
+        let mut p = panel("one_phase");
+        p["overrided_conductor_size"] = json!(size);
+        let nodes = vec![
+            root("one_phase"),
+            p,
+            load("m", 1.0, "one_phase_motor_rated_current", 12.0, false),
+            load("l", 2.0, "lighting_load", 4000.0, true),
+        ];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["P"]
+            .conductor_warning
+            .clone()
+    };
+    assert_eq!(warning(8.0), None);
+    assert!(warning(2.0).is_some_and(|w| w.contains("feeder load")));
+}

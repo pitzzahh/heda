@@ -424,7 +424,8 @@ fn panel_row<'g>(
     let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
     let service_minimum = service_minimum(graph, node, memo);
     let service_at = trip.max(service_minimum);
-    let main_at = num::positive(node.overrided_at).unwrap_or(service_at);
+    let overridden_at = num::positive(node.overrided_at);
+    let main_at = overridden_at.unwrap_or(service_at);
     let main_current = num::round(totals.current, 2);
     let ambient_temp = sizing::rooftop_ambient(
         num::positive(panel_data.ambient_temperature).unwrap_or(30.0),
@@ -454,8 +455,8 @@ fn panel_row<'g>(
         )
     };
     let main_minimum_size = sizing::conductor_size(main_sizing);
-    let main_conductor_size =
-        sizing::overridden(node.overrided_conductor_size).unwrap_or(main_minimum_size);
+    let overridden_size = sizing::overridden(node.overrided_conductor_size);
+    let main_conductor_size = overridden_size.unwrap_or(main_minimum_size);
     let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
     LoadRow {
         load_description: num::text(panel_data.name.as_deref())
@@ -495,11 +496,29 @@ fn panel_row<'g>(
                 main_sizing,
                 circuit.transformer_secondary.then_some(SECONDARY),
             )
+        })
+        .or_else(|| {
+            let ampacity = main_ampacity.filter(|_| overridden_size.is_some())?;
+            (ampacity < feeder.load).then(|| {
+                format!(
+                    "The overridden {} mm² main conductors carry {ampacity} A, less than the feeder load, {} A (PEC 2017 2.15.1.2(A)(1), 4.30.2.4)",
+                    main_conductor_size,
+                    num::round(feeder.load, 2)
+                )
+            })
         }),
         breaker_warning: feeder
             .share
             .fire_pump
             .then(|| FIRE_PUMP_MAIN.to_owned())
+            .or_else(|| {
+                (motors && overridden_at.is_some() && main_at > feeder.ceiling + 1e-9).then(|| {
+                    format!(
+                        "The {main_at} A main is over the {} A ceiling of PEC 2017 4.30.5.2(A) for a motor feeder (the largest branch breaker plus the other motors' full-load currents)",
+                        num::round(feeder.ceiling, 2)
+                    )
+                })
+            })
             .or_else(|| sizing::breaker_refusal(main_at)),
         load_warning: None,
         min_poles: circuit.min_poles,
