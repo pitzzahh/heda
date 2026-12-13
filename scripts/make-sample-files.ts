@@ -324,7 +324,7 @@ const SAMPLES: SampleSpec[] = [
 						varies: '100',
 						load_type: 'lighting_load',
 						length: 20,
-						overrides: { at: 20, conductor_size: 3.5, egc_size: 10, conduit_size: 20 }
+						overrides: { at: 20, conductor_size: 3.5, egc_size: 5.5, conduit_size: 20 }
 					},
 					{
 						circuit: 9,
@@ -590,7 +590,7 @@ const SAMPLES: SampleSpec[] = [
 					{
 						circuit: 3,
 						name: 'Packing & Loading Bay MCC',
-						phase: 'three_phase_wye',
+						phase: 'three_phase_delta',
 						length: 25,
 						conductor_sets: 1,
 						conductor_qty: 3,

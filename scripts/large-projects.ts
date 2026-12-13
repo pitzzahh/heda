@@ -125,7 +125,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 	// One unit per floor gets a designer's override, the way a real set of
 	// drawings carries a note on the feeder.
 	if (unit === 3) {
-		circuits[1] = { ...circuits[1], overrides: { at: 20, conductor_size: 3.5, egc_size: 10 } };
+		circuits[1] = { ...circuits[1], overrides: { at: 20, conductor_size: 3.5, egc_size: 5.5 } };
 	}
 	return circuits;
 }
@@ -379,7 +379,8 @@ function buildCondominium(): SampleSpec {
 						load_type: 'one_phase_motor_horse_power',
 						continuous: true,
 						length: 24,
-						conductor_qty: 3
+						conductor_qty: 3,
+						pole: '1'
 					},
 					{
 						circuit: 2,
