@@ -24,9 +24,6 @@
 		is_in_vd_table?: boolean;
 	}
 
-	/** PEC 2017 Table 10.1.1.9: its effective Z column is at 0.85 power factor. */
-	const TABLE_POWER_FACTOR = 0.85;
-
 	/** Frame sizes offered for a trip of `at`: the standard ratings (Table 2.40.1.6(A), from
 	 * the engine catalog) at or above it; a frame smaller than its trip unit does not exist. */
 	export function ampereFrameOptions(ratings: readonly number[], at: number): string[] {
@@ -83,7 +80,8 @@
 		breaker_ratings: standard_ampere_ratings,
 		conductor_sizes,
 		egc_sizes,
-		conduit_sizes
+		conduit_sizes,
+		table_power_factor
 	} = getCatalog();
 	const at_last_index = standard_ampere_ratings.length - 1;
 	const conductor_size_last_index = conductor_sizes.length - 1;
@@ -123,7 +121,7 @@
 		ampere_frames: current_ampere_frames.toString(),
 		length: current_length || 0,
 		z: current_z || 0,
-		power_factor: current_power_factor ?? TABLE_POWER_FACTOR
+		power_factor: current_power_factor ?? table_power_factor
 	}))();
 	let ampere_frames = $state(initial_override_inputs.ampere_frames);
 

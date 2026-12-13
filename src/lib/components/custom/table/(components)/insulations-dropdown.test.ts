@@ -18,10 +18,12 @@ afterEach(() => {
 
 describe('InsulationsDropdown', () => {
 	test('bars TW from conductors of circuits over 100 A (PEC 2017 1.10.1.15(C)(1)(b))', () => {
-		expect(isTwBarred('conductor', 110)).toBe(true);
-		expect(isTwBarred('conductor', 100)).toBe(false);
+		// TW at 60 °C past the catalog's 100 A split; a 75 °C insulation is offered.
+		expect(isTwBarred('conductor', 110, 60, 100)).toBe(true);
+		expect(isTwBarred('conductor', 100, 60, 100)).toBe(false);
+		expect(isTwBarred('conductor', 110, 75, 100)).toBe(false);
 		// The EGC is not a termination of the circuit's conductors.
-		expect(isTwBarred('egc', 600)).toBe(false);
+		expect(isTwBarred('egc', 600, 60, 100)).toBe(false);
 	});
 
 	test('never writes on its own: a TW conductor past 100 A stays for the engine to flag', () => {

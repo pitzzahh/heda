@@ -484,7 +484,20 @@ impl Rating {
     fn column(self) -> usize {
         self as usize
     }
+
+    /// The rating in degrees Celsius, its Table 3.10.2.6(B)(16) column.
+    pub fn degrees(self) -> u8 {
+        match self {
+            Rating::C60 => 60,
+            Rating::C75 => 75,
+            Rating::C90 => 90,
+        }
+    }
 }
+
+/// PEC 2017 1.10.1.15(C)(1)(a)/(b): circuits of 100 A or less take the 60 °C termination
+/// column, over 100 A the 75 °C one, which a 60 °C (TW) conductor cannot meet.
+pub const TW_BARRED_OVER_A: f64 = 100.0;
 
 /// Why a conductor of `insulation` may not run in a raceway on a rooftop (`near_roof`), else
 /// `None`. PEC 2017 3.0.1.9: the interior of a raceway in a wet location abovegrade is a wet
@@ -676,7 +689,7 @@ pub fn termination_ampacity(
     at: f64,
     design_letter: bool,
 ) -> Option<f64> {
-    if at <= 100.0 && !(design_letter && rating >= Rating::C75) {
+    if at <= TW_BARRED_OVER_A && !(design_letter && rating >= Rating::C75) {
         ampacity(size, Rating::C60)
     } else if rating >= Rating::C75 {
         ampacity(size, Rating::C75)

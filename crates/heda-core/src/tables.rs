@@ -234,11 +234,14 @@ pub fn resistance_reactance(size: f64, conduit: Conduit) -> Option<(f64, f64)> {
     })
 }
 
+/// The power factor of Table 10.1.1.9's own effective-Z column (its Note 2).
+pub const TABLE_POWER_FACTOR: f64 = 0.85;
+
 /// The effective Z of `size` in `conduit` at a circuit power factor `pf`: Table 10.1.1.9
 /// Note 2, "Ze = R × PF + XL sin[arccos(PF)]" from the table's R and XL. The table's own
 /// column is that at 0.85, so `pf` of 0.85 (or none) reads the column.
 pub fn effective_z_at(size: f64, conduit: Conduit, pf: Option<f64>) -> Option<f64> {
-    match pf.filter(|pf| *pf > 0.0 && *pf <= 1.0 && *pf != 0.85) {
+    match pf.filter(|pf| *pf > 0.0 && *pf <= 1.0 && *pf != TABLE_POWER_FACTOR) {
         Some(pf) => {
             let (r, x) = resistance_reactance(size, conduit)?;
             Some(r * pf + x * pf.acos().sin())

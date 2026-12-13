@@ -33,4 +33,10 @@ export type Catalog = {
 	ambient_temps: readonly number[];
 	/** Most nodes one copy may create; the copy dialog caps its count by it. */
 	max_copy_nodes: number;
+	/** The conductor insulations offered, each with its Table 3.10.2.6(B)(16) temperature rating (°C). */
+	insulations: readonly { value: string; label: string; temperature_c: number }[];
+	/** Table 10.1.1.9's own-column power factor (its Note 2). */
+	table_power_factor: number;
+	/** Over this breaker rating a 60 °C (TW) conductor is barred at the terminations (1.10.1.15(C)(1)(b)). */
+	tw_barred_over_a: number;
 };

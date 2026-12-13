@@ -32,7 +32,46 @@ pub struct Catalog {
     pub ambient_temps: Vec<f64>,
     /// Most nodes one copy may create (`edit::MAX_COPY_NODES`), so the copy dialog caps its count.
     pub max_copy_nodes: usize,
+    /// The conductor insulations heda offers, with each one's Table 3.10.2.6(B)(16) rating.
+    pub insulations: Vec<Insulation>,
+    /// Table 10.1.1.9's own-column power factor (its Note 2).
+    pub table_power_factor: f64,
+    /// Over this breaker rating a 60 °C conductor (TW) is barred at the terminations
+    /// (1.10.1.15(C)(1)(b); `sizing::TW_BARRED_OVER_A`).
+    pub tw_barred_over_a: f64,
 }
+
+/// One conductor insulation: the stored value and label, and its temperature rating.
+#[derive(Debug, Serialize)]
+pub struct Insulation {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub temperature_c: u8,
+}
+
+/// The insulations heda offers, by Table 3.10.2.6(B)(16)'s type columns (`sizing::Rating::of`).
+const INSULATIONS: [Insulation; 4] = [
+    Insulation {
+        value: "TW-Cu",
+        label: "TW-Cu",
+        temperature_c: 60,
+    },
+    Insulation {
+        value: "THWN-Cu",
+        label: "THWN-Cu",
+        temperature_c: 75,
+    },
+    Insulation {
+        value: "THWN-2-Cu",
+        label: "THWN-2-Cu",
+        temperature_c: 90,
+    },
+    Insulation {
+        value: "THHN-Cu",
+        label: "THHN-Cu",
+        temperature_c: 90,
+    },
+];
 
 /// Full-load currents by horsepower, as `[horsepower, amperes]` in the table's order.
 #[derive(Debug, Serialize)]
@@ -215,6 +254,9 @@ pub fn catalog() -> Catalog {
             .collect(),
         ambient_temps: (1..=last_ambient as u8).map(f64::from).collect(),
         max_copy_nodes: crate::edit::MAX_COPY_NODES,
+        insulations: INSULATIONS.into(),
+        table_power_factor: tables::TABLE_POWER_FACTOR,
+        tw_barred_over_a: crate::sizing::TW_BARRED_OVER_A,
     }
 }
 
