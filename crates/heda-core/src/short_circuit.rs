@@ -204,9 +204,11 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
     let mut conductor_ohm: HashMap<&str, f64> = HashMap::new();
     let mut conductor_pu: HashMap<&str, Impedance> = HashMap::new();
     let mut motor_pu: HashMap<&str, f64> = HashMap::new();
+    let mut min_poles: HashMap<&str, u8> = HashMap::new();
 
     for node in &order {
         let computed = load_row(graph, node, memo);
+        min_poles.insert(&node.id, computed.min_poles);
         // Unlisted sizes count as zero impedance: that overstates fault current, the safe side.
         let complex_ohms = conductor_impedance_complex_ohm(
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size),
@@ -328,6 +330,28 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
     let current = |z: Impedance| {
         symmetrical_fault_current(z_mag(z), base_kva, system_voltage, single_phase_system)
     };
+    // Zero-sequence impedance back to the source (400Y/230 V): the delta-wye
+    // transformer blocks the utility's zero sequence, so Z0 at the secondary bus is
+    // the transformer's alone (Z0 ≈ Zt), and each run below it adds its phase-plus-
+    // neutral loop. PEC 2017 1.10.1.10 (PDF p. 44) faults to the equipment grounding
+    // conductor, whose current I_LG = 3·Ib/(2Z1 + Z0) can exceed the three-phase
+    // fault where the utility share is large.
+    let mut up0_pu: HashMap<&str, Impedance> = HashMap::new();
+    up0_pu.insert(
+        &root.id,
+        (0.0, transformer_impedance_pu(source.transformer_z_percent)),
+    );
+    let line_to_ground =
+        |node: &Node, up: &HashMap<&str, Impedance>, up0: &HashMap<&str, Impedance>| {
+            let z1 = bus_pu(node, up);
+            let z0 = up0[node.id.as_str()];
+            3.0 * symmetrical_fault_current(
+                z_mag((2.0 * z1.0 + z0.0, 2.0 * z1.1 + z0.1)),
+                base_kva,
+                system_voltage,
+                false,
+            )
+        };
 
     order
         .iter()
@@ -351,12 +375,30 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
                 .copied()
                 .unwrap_or((0.0, 0.0));
             up_pu.insert(&node.id, z_add(conductor, z_inv(supply_admittance)));
+            // Zero-sequence path to this node: a three-phase run's conductor_pu is
+            // one-way, its zero sequence goes out on a phase and back on the neutral.
+            let conductor0 = if is_three_phase_circuit(node) {
+                (2.0 * conductor.0, 2.0 * conductor.1)
+            } else {
+                conductor
+            };
+            up0_pu.insert(&node.id, z_add(up0_pu[parent.id.as_str()], conductor0));
             let supply_z = bus_pu(parent, &up_pu);
+            // A breaker of fewer than three poles on 400Y/230 V interrupts a
+            // line-to-ground fault (1.10.1.10), so it is checked against the larger
+            // of the three-phase and line-to-ground faults at its bus.
+            let three_phase = current(supply_z);
+            let supply_fault_current =
+                if is_wye_system && min_poles.get(node.id.as_str()).copied().unwrap_or(3) < 3 {
+                    three_phase.max(line_to_ground(parent, &up_pu, &up0_pu))
+                } else {
+                    three_phase
+                };
             let result = FaultResult {
                 conductor_z_pu: z_mag(conductor),
                 motor_z_pu: motor_pu.get(node.id.as_str()).copied(),
                 supply_z_pu: z_mag(supply_z),
-                supply_fault_current: current(supply_z),
+                supply_fault_current,
                 node_fault_current: current(bus_pu(node, &up_pu)),
             };
             row(node, Some(result))

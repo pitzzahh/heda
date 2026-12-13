@@ -400,10 +400,17 @@ fn faults_a_230_v_branch_of_a_400y_230_v_system_line_to_neutral_d13_loop_on_d14_
     );
     let row = &rows["L1"];
     close_to(row.conductor_z_pu, loop_pu, 12);
-    // At the bus a line-to-neutral fault equals the three-phase one (Z0 = Z1).
+    // At the bus the breaker's line-to-ground fault (1.10.1.10), Z0 = Zt alone through
+    // the delta-wye transformer: 3/(2 × 0.0251 + 0.025) against the three-phase
+    // 1/0.0251, 5 758 A against 5 751 A, and the larger is what is checked.
     close_to(
         row.supply_fault_current.unwrap(),
-        symmetrical_fault_current(z_source(), 100.0, 400.0, false),
+        3.0 * symmetrical_fault_current(
+            2.0 * z_source() + transformer_impedance_pu(2.5),
+            100.0,
+            400.0,
+            false,
+        ),
         6,
     );
     // At the load: the loop (R, XL) as a phasor against the source reactance, on the
@@ -551,6 +558,42 @@ fn cable_impedance_adds_as_a_phasor_against_the_source_reactance() {
         row.node_fault_current.unwrap() > 3565.0,
         "never under the arithmetic-|Z| figure"
     );
+}
+
+/// PEC 2017 1.10.1.10 (PDF p. 44, printed 21) extends the fault study to faults to the
+/// equipment grounding conductor. On a 400Y/230 V system the delta-wye transformer
+/// blocks the utility's zero sequence, so at the secondary bus the line-to-ground
+/// fault I_LG = 3·Ib/(2Z1 + Z0), with Z1 = Zs + Zt and Z0 ≈ Zt, can exceed the
+/// three-phase fault: 50 MVA utility, 1000 kVA at 5 %, Z1 = 0.07 pu, Z0 = 0.05 pu:
+/// I_LG = 3 × 1443.4 A / 0.19 = 22 791 A against the three-phase 20 620 A. A breaker
+/// of fewer than three poles on 3P-Y is checked against the larger.
+#[test]
+fn checks_single_pole_breakers_on_400y_against_the_line_to_ground_fault() {
+    let form = json!({
+        "phase": phases::THREE_PHASE_WYE,
+        "utility_sc_kva": 50_000,
+        "transformer_kva": 1000,
+        "transformer_z_percent": 5
+    });
+    let rows = by_name(vec![
+        root(form),
+        load("L", "root", 1, load_types::LIGHTING_LOAD, "100", json!({})),
+        panel(
+            "P",
+            "root",
+            2,
+            json!({
+                "panel_data": {
+                    "name": "P",
+                    "terminal_temperature": "standard",
+                    "ambient_temperature": 30,
+                    "phase": phases::THREE_PHASE_WYE
+                }
+            }),
+        ),
+    ]);
+    close_to(rows["L"].supply_fault_current.unwrap(), 22_791.0, 0);
+    close_to(rows["P"].supply_fault_current.unwrap(), 20_620.0, 0);
 }
 
 #[test]
