@@ -459,6 +459,14 @@ fn panel_row<'g>(
         )
     };
     let main_minimum_size = sizing::conductor_size(main_sizing);
+    // The supply rules edit already refuses (`phases::supply_error`), shown on the row
+    // so a file opened with a mismatched tree (a 3P-Y panel under a delta supply, no
+    // transformer modeled) says why instead of sizing silently.
+    let supply_warning = {
+        let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
+        let children: Vec<Node> = circuits.iter().map(|(child, _)| (*child).clone()).collect();
+        phases::supply_error(node, parent, &children).map(str::to_owned)
+    };
     let overridden_size = sizing::overridden(node.overrided_conductor_size);
     let main_conductor_size = overridden_size.unwrap_or(main_minimum_size);
     let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
@@ -555,7 +563,7 @@ fn panel_row<'g>(
                 }
             })
             .or_else(|| sizing::breaker_refusal(main_at)),
-        load_warning: None,
+        load_warning: supply_warning,
         min_poles: circuit.min_poles,
         feeder: feeder.share.on(circuit.label),
         feeder_load: Some(feeder.load),
@@ -733,7 +741,13 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             })
         })
         .or_else(|| sizing::breaker_refusal(at)),
-        load_warning: load_warning(graph, node, va, at),
+        load_warning: phases::supply_error(
+            node,
+            node.parent_id.as_deref().and_then(|id| graph.get(id)),
+            &[],
+        )
+        .map(str::to_owned)
+        .or_else(|| load_warning(graph, node, va, at)),
         min_poles: circuit.min_poles,
         feeder_load: None,
         feeder: if motor {

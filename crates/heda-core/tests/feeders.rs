@@ -414,6 +414,31 @@ fn a_motor_feeder_breaker_past_its_ceiling_says_so() {
     assert!(warning.contains("1200 A main"), "{warning}");
 }
 
+/// Opening a file whose tree the edit rules refuse (a 3P-Y panel under a delta
+/// supply, no transformer modeled between them) still shows why on the panel's row:
+/// the supply check is not edit-time only.
+#[test]
+fn a_panel_on_the_wrong_supply_says_so_on_its_row() {
+    let nodes = vec![
+        root("three_phase_delta"),
+        panel("three_phase_wye"),
+        load("l", 1.0, "lighting_load", 2300.0, false),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    let warning = all.rows["P"].clone().load_warning.expect("supply warning");
+    assert!(warning.contains("3P-Y panel needs"), "{warning}");
+
+    let nodes = vec![
+        root("three_phase_wye"),
+        panel("three_phase_wye"),
+        load("l", 1.0, "lighting_load", 2300.0, false),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert_eq!(all.rows["P"].load_warning, None);
+}
+
 /// A panel's displayed current is the rounded sum of its rows' exact currents, not
 /// the sum of the rounded rows: two loads of 34.624 A each (shown 34.62 A) total
 /// 69.248 A, shown 69.25 A, not the 69.24 A their rounded rows add to.
