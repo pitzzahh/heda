@@ -51,6 +51,11 @@
 	export function withoutStaleNameplate<
 		T extends { load_type: string; equipment?: string; motor_type?: string }
 	>(load_data: T, motor_equipment: readonly string[]): T {
+		// Fixed space heating is a continuous load whatever the box says (PEC 2017
+		// 4.24.1.3(B)): store it true so the file says what the engine sizes at.
+		if (load_data.load_type === default_load_types.HEATING_EQUIPMENT) {
+			load_data = { ...load_data, continuous: true };
+		}
 		if (
 			(load_data.load_type !== default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER ||
 				load_data.motor_type !== LOW_SPEED_SYNCHRONOUS) &&
@@ -283,6 +288,9 @@
 	const is_general_lighting = $derived(
 		getInput(form, { path: ['load_type'] }) === default_load_types.GENERAL_LIGHTING
 	);
+	const is_heating = $derived(
+		getInput(form, { path: ['load_type'] }) === default_load_types.HEATING_EQUIPMENT
+	);
 	const is_low_speed_synchronous = $derived(
 		getInput(form, { path: ['load_type'] }) ===
 			default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER &&
@@ -424,21 +432,34 @@
 			<VariesField {form} {load_type} varies_label={variesLabel} {hp_currents} />
 			<LoadTypeField {form} {load_type} {allow_three_phase} />
 			<DwellingCircuitField {form} {load_type} />
-			<Field of={form} path={['continuous']}>
-				{#snippet children(field)}
-					<div class="flex min-w-0 flex-col gap-2">
-						<Label class={cn(field.errors && 'text-destructive')}>Continuous</Label>
-						<!-- PEC 2017 Art. 1.0: 3 hours or more, a fact of the site, so presets leave it editable. -->
-						<div class="flex h-9 items-center">
-							<Checkbox checked={field.input ?? false} onCheckedChange={(v) => field.onInput(v)} />
+			{#if !is_motor}
+				<Field of={form} path={['continuous']}>
+					{#snippet children(field)}
+						<div class="flex min-w-0 flex-col gap-2">
+							<Label class={cn(field.errors && 'text-destructive')}>Continuous</Label>
+							<!-- PEC 2017 Art. 1.0: 3 hours or more, a fact of the site, so presets leave it editable. -->
+							<div class="flex h-9 items-center">
+								<Checkbox
+									checked={is_heating || (field.input ?? false)}
+									disabled={is_heating}
+									onCheckedChange={(v) => field.onInput(v)}
+								/>
+							</div>
+							{#if is_heating}
+								<p class="text-[0.8rem] text-muted-foreground">
+									Fixed space heating is a continuous load (PEC 2017 4.24.1.3(B)): the breaker takes
+									125% (2.10.2.3(A)) whatever this box says.
+								</p>
+							{:else}
+								<p class="text-[0.8rem] text-muted-foreground">
+									Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
+								</p>
+							{/if}
+							<FieldErrors errors={field.errors} />
 						</div>
-						<p class="text-[0.8rem] text-muted-foreground">
-							Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
-						</p>
-						<FieldErrors errors={field.errors} />
-					</div>
-				{/snippet}
-			</Field>
+					{/snippet}
+				</Field>
+			{/if}
 		</div>
 		{#if is_general_lighting}
 			<Field of={form} path={['occupancy']}>

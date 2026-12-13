@@ -220,6 +220,19 @@ describe('GenericPhaseMainLoadForm', () => {
 		expect(synchronousPfApplies('three_phase_delta', undefined, factors)).toBe(false);
 	});
 
+	test('fixed space heating is stored continuous whatever the box said (PEC 2017 4.24.1.3(B))', () => {
+		const heating = withoutStaleNameplate(
+			{ load_type: 'heating_equipment', continuous: false },
+			MOTOR_EQUIPMENT
+		);
+		expect(heating.continuous).toBe(true);
+		const lighting = withoutStaleNameplate(
+			{ load_type: 'lighting_load', continuous: false },
+			MOTOR_EQUIPMENT
+		);
+		expect(lighting.continuous).toBe(false);
+	});
+
 	test('equipment stays only on a load of its kind, motor or not', () => {
 		const compressor = {
 			load_type: 'three_phase_motor_rated_current',
@@ -227,7 +240,11 @@ describe('GenericPhaseMainLoadForm', () => {
 		};
 		expect(withoutStaleNameplate(compressor, MOTOR_EQUIPMENT)).toBe(compressor);
 		const welder = { load_type: 'heating_equipment', equipment: 'welder' };
-		expect(withoutStaleNameplate(welder, MOTOR_EQUIPMENT)).toEqual(welder);
+		// Heating is stored continuous (4.24.1.3(B)); its equipment stays.
+		expect(withoutStaleNameplate(welder, MOTOR_EQUIPMENT)).toEqual({
+			...welder,
+			continuous: true
+		});
 		const stale = withoutStaleNameplate(
 			{ load_type: 'three_phase_equipment', equipment: 'hermetic_compressor' },
 			MOTOR_EQUIPMENT
