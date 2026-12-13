@@ -1,10 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-	DEFAULT_LOADS,
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { DEFAULT_LOADS, default_load_types, default_phases } from '#lib/constants.js';
 import { getNodes, getProject, initializeDatabase, settled } from './index.js';
 import {
 	addNode,
@@ -103,7 +98,7 @@ describe('db', () => {
 			phase: default_phases.ONE_PHASE
 		});
 		const root = getNode(single!.root_node_id)!;
-		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 6 });
+		expect(root.highest_unit_form).toMatchObject({ pec_2017_sizing: true, pec_2017_revision: 7 });
 		expect(root.highest_unit_form?.wye_circuit_defaults).toBeUndefined();
 		// The engine completes a root with the defaults every inserted node gets.
 		expect(root).toMatchObject({
@@ -165,8 +160,7 @@ describe('db', () => {
 			expect(getNode(`load-${index}`)?.load_data).toMatchObject({
 				dwelling_circuit: preset.dwelling_circuit,
 				varies: preset.varies,
-				load_type: default_load_types.CONVENIENCE_OUTLET,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE
+				load_type: default_load_types.CONVENIENCE_OUTLET
 			});
 		});
 		// The mirror holds what the engine stored, so a save writes the migrated file.
@@ -201,7 +195,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -225,7 +218,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -253,7 +245,6 @@ describe('db', () => {
 				circuit_number: 3,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -276,7 +267,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -307,7 +297,6 @@ describe('db', () => {
 					panel_data: {
 						name: 'LP-B',
 						ambient_temperature: 30,
-						terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 						phase: default_phases.ONE_PHASE
 					}
 				},
@@ -321,7 +310,6 @@ describe('db', () => {
 					panel_data: {
 						name: 'LP-A',
 						ambient_temperature: 30,
-						terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 						phase: default_phases.ONE_PHASE
 					}
 				}
@@ -360,7 +348,6 @@ describe('db', () => {
 					panel_data: {
 						name: 'LP-F',
 						ambient_temperature: 30,
-						terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 						phase: default_phases.ONE_PHASE
 					}
 				}
@@ -425,7 +412,6 @@ describe('db', () => {
 					circuit_number,
 					length: 10,
 					ambient_temperature: 30,
-					terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 					config_preference: 'CUSTOM',
 					...extra
 				}
@@ -460,7 +446,6 @@ describe('db', () => {
 			circuit_number: 1,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		} as const;
 		const node = await add({
@@ -501,7 +486,6 @@ describe('db', () => {
 			circuit_number,
 			ambient_temperature: 30,
 			length: 10,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			phase: default_phases.ONE_PHASE
 		});
 		const panel_a = await add({ parent_id: root, panel_data: panel_data('LP-A', 1) });
@@ -544,7 +528,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -577,7 +560,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -592,7 +574,6 @@ describe('db', () => {
 			circuit_number,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM' as const
 		});
 		await add({ parent_id: panel!.id, load_data: load_data(1) });
@@ -636,7 +617,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -657,7 +637,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -670,7 +649,6 @@ describe('db', () => {
 				circuit_number: 2,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -692,7 +670,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -706,7 +683,6 @@ describe('db', () => {
 				circuit_number,
 				length: 10,
 				ambient_temperature: 30,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				config_preference: 'CUSTOM'
 			}) as const;
 		await add({ parent_id: panel!.id, load_data: load_data(1) });
@@ -742,7 +718,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -758,7 +733,6 @@ describe('db', () => {
 					circuit_number,
 					length: 10,
 					ambient_temperature: 30,
-					terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 					config_preference: 'CUSTOM'
 				} as never
 			});
@@ -795,7 +769,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -810,7 +783,6 @@ describe('db', () => {
 				circuit_number: 1,
 				length: 10,
 				ambient_temperature: 30,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				config_preference: 'CUSTOM'
 			} as never
 		});
@@ -843,7 +815,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -856,7 +827,6 @@ describe('db', () => {
 			circuit_number: 1,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		} as const;
 		await add({ parent_id: panel!.id, load_data });
@@ -880,7 +850,6 @@ describe('db', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});
@@ -910,7 +879,6 @@ describe('incremental writes and reads', () => {
 		circuit_number,
 		ambient_temperature: 30,
 		length: 10,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		phase: default_phases.ONE_PHASE
 	});
 	const loadData = (circuit_number: number, quantity = 1000) =>
@@ -923,7 +891,6 @@ describe('incremental writes and reads', () => {
 			circuit_number,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		}) as never;
 
@@ -1082,7 +1049,7 @@ describe('incremental writes and reads', () => {
 			distribution_unit: 'Transformer',
 			phase: default_phases.ONE_PHASE,
 			pec_2017_sizing: true,
-			pec_2017_revision: 6,
+			pec_2017_revision: 7,
 			...source
 		});
 		expect(await updateShortCircuitSource(a.id, source)).toBeUndefined();
@@ -1166,7 +1133,6 @@ describe('service disconnecting means, PEC 2017 2.30.6.10', () => {
 			circuit_number,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		}) as never;
 
@@ -1185,7 +1151,6 @@ describe('service disconnecting means, PEC 2017 2.30.6.10', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -1216,7 +1181,6 @@ describe('service disconnecting means, PEC 2017 2.30.6.10', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -1246,7 +1210,6 @@ describe('service disconnecting means, PEC 2017 2.30.6.10', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -1276,7 +1239,6 @@ describe('service disconnecting means, PEC 2017 2.30.6.10', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})!;
@@ -1305,7 +1267,6 @@ describe('three-phase delta, 230 V (PEC 2017 2.20.1.5(A), App. D Ex. D14/D15)', 
 		circuit_number,
 		ambient_temperature: 30,
 		length: 10,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		phase: phase as GenericPhasePanelSchema['phase']
 	});
 	const load = (circuit_number: number, load_type: string, varies: string) =>
@@ -1318,7 +1279,6 @@ describe('three-phase delta, 230 V (PEC 2017 2.20.1.5(A), App. D Ex. D14/D15)', 
 			circuit_number,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		}) as never;
 
@@ -1398,7 +1358,6 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 		circuit_number,
 		ambient_temperature: 30,
 		length: 10,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		phase: default_phases.THREE_PHASE_WYE
 	});
 	const onePhasePanel = (name: string, circuit_number: number): GenericPhasePanelSchema => ({
@@ -1415,7 +1374,6 @@ describe('three-phase wye, 400Y/230 V (PEC 2017 App. D Ex. D6/D8)', () => {
 			circuit_number,
 			length,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		}) as never;
 
@@ -1733,7 +1691,6 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 			circuit_number,
 			ambient_temperature: 30,
 			length: 10,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			phase: default_phases.ONE_PHASE,
 			system
 		}) satisfies GenericPhasePanelSchema;
@@ -1747,7 +1704,6 @@ describe('selective coordination, PEC 2017 7.0.6.3', () => {
 			circuit_number,
 			length: 10,
 			ambient_temperature: 30,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 			config_preference: 'CUSTOM'
 		}) as never;
 
@@ -1816,7 +1772,6 @@ describe('arc-flash hazard analysis, PEC 2017 1.3.2.1(F)(6)', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.THREE_PHASE_WYE
 			}
 		});

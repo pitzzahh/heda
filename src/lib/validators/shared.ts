@@ -1,11 +1,5 @@
 import * as v from 'valibot';
-import {
-	DEFAULT_PHASES,
-	DEFAULT_TERMINAL_TEMPERATURES,
-	LINE_PAIRS,
-	PHASE_ASSIGNMENTS,
-	STANDARD_TERMINAL_TEMPERATURE
-} from '#lib/constants.js';
+import { DEFAULT_PHASES, LINE_PAIRS, PHASE_ASSIGNMENTS } from '#lib/constants.js';
 
 export const PHASE_FIELD = v.picklist(
 	DEFAULT_PHASES.map((option) => option.value),
@@ -32,14 +26,6 @@ export const PAIR_VA_SCHEMA = v.object({ AB: v.number(), BC: v.number(), CA: v.n
 
 /** Current in each line of a delta panel. */
 export const LINE_CURRENT_SCHEMA = v.object({ A: v.number(), B: v.number(), C: v.number() });
-
-export const TERMINAL_TEMPERATURE_FIELD = v.optional(
-	v.picklist(
-		DEFAULT_TERMINAL_TEMPERATURES.map((option) => option.value),
-		'Please select a valid terminal temperature.'
-	),
-	STANDARD_TERMINAL_TEMPERATURE
-);
 
 export const CIRCUIT_NUMBER_FIELD = v.pipe(
 	v.number('Please enter a valid circuit number.'),

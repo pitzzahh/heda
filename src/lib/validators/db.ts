@@ -59,7 +59,6 @@ export const NODE_DOC_SCHEMA = v.object({
 	panel_data: v.optional(
 		v.object({
 			name: v.string(),
-			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
 			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
 			near_roof: v.optional(v.boolean()),
@@ -72,7 +71,6 @@ export const NODE_DOC_SCHEMA = v.object({
 	load_data: v.optional(
 		v.object({
 			load_description: v.string(),
-			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
 			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
 			near_roof: v.optional(v.boolean()),

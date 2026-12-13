@@ -22,11 +22,7 @@ vi.mock('svelte-sonner', () => ({
 
 import { initializeDatabase, settled } from '#lib/db/index.js';
 import { addNode, createProject, resetData } from '#lib/db/mutations/index.js';
-import {
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { default_load_types, default_phases } from '#lib/constants.js';
 import Fixture from './table-action-dialogs.fixture.svelte';
 
 vi.stubGlobal(
@@ -66,7 +62,6 @@ async function seed() {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		})
@@ -83,7 +78,6 @@ async function seed() {
 				circuit_number,
 				length: 10,
 				ambient_temperature: 30,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				config_preference: 'CUSTOM'
 			}
 		});

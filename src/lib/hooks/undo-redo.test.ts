@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { STANDARD_TERMINAL_TEMPERATURE, default_phases } from '#lib/constants.js';
+import { default_phases } from '#lib/constants.js';
 import { initializeDatabase } from '#lib/db/index.js';
 import {
 	addNode,
@@ -24,7 +24,6 @@ const lighting = (circuit_number: number) =>
 		circuit_number,
 		length: 10,
 		ambient_temperature: 30,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		config_preference: 'CUSTOM'
 	}) as never;
 
@@ -47,7 +46,6 @@ describe('UndoRedoState', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}
 		});

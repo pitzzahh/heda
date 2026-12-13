@@ -48,14 +48,7 @@ describe('GenericPhaseMainPanelForm', () => {
 		const component = mount(PanelFormFixture, { target: document.body });
 		flushSync();
 		const text = document.body.textContent ?? '';
-		for (const label of [
-			'Name',
-			'Circuit number',
-			'Terminal Temperature',
-			'Phase',
-			'Ambient Temperature',
-			'Length'
-		]) {
+		for (const label of ['Name', 'Circuit number', 'Phase', 'Ambient Temperature', 'Length']) {
 			expect(text).toContain(label);
 		}
 		expect(disabled_trigger()).toBeNull();

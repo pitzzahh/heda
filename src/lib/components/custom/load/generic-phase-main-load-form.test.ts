@@ -66,7 +66,6 @@ describe('GenericPhaseMainLoadForm', () => {
 		const text = document.body.textContent ?? '';
 		expect(text).toContain('Circuit number');
 		expect(text).toContain('Ambient Temperature');
-		expect(text).toContain('Terminal Temperature');
 		expect(text).toContain('Length');
 
 		click_button('Custom');

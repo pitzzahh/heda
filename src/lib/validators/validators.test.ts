@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { default_load_types, default_phases } from '#lib/constants.js';
 import * as v from 'valibot';
 import { HIGHEST_UNIT_SCHEMA } from './index.js';
 import {
@@ -88,14 +84,12 @@ describe('validators', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}).success
 		).toBe(true);
 		expect(
 			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
 				circuit_number: 1,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				ambient_temperature: 30,
 				length: 10,
 				quantity: 2,
@@ -230,7 +224,6 @@ describe('validators', () => {
 		const motor = (quantity: number, load_type: string) =>
 			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
 				circuit_number: 1,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				ambient_temperature: 30,
 				length: 10,
 				quantity,
@@ -308,7 +301,6 @@ describe('validators', () => {
 		expect(panel.success).toBe(true);
 		if (panel.success) {
 			expect(panel.output.ambient_temperature).toBe(30);
-			expect(panel.output.terminal_temperature).toBe(STANDARD_TERMINAL_TEMPERATURE);
 		}
 	});
 
@@ -458,7 +450,6 @@ describe('validators', () => {
 	it('keeps a motor picked by horsepower its horsepower (PEC 2017 1.3.2.1(E)(1)(c))', () => {
 		const load_data = {
 			load_description: '1 - Pump',
-			terminal_temperature: '60',
 			ambient_temperature: 30,
 			quantity: 1,
 			varies: '8',
@@ -650,7 +641,6 @@ describe('validators', () => {
 		expect(v.safeParse(EQUIPMENT_FIELD, 3).success).toBe(false);
 		const welder = {
 			load_description: '1 - Welder',
-			terminal_temperature: 'standard',
 			ambient_temperature: 30,
 			quantity: 1,
 			varies: '9200',
@@ -712,7 +702,6 @@ describe('selective coordination (PEC 2017 7.0.6.3)', () => {
 		circuit_number: 1,
 		ambient_temperature: 30,
 		length: 10,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		phase: default_phases.ONE_PHASE
 	};
 

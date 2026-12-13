@@ -13,8 +13,7 @@ import {
 	LENGTH_FIELD,
 	LOAD_DESCRIPTION_FIELD,
 	NEAR_ROOF_FIELD,
-	QUANTITY_FIELD,
-	TERMINAL_TEMPERATURE_FIELD
+	QUANTITY_FIELD
 } from './shared.js';
 
 export const VARIES_LABEL_FIELD = v.picklist([
@@ -81,7 +80,6 @@ const MOTOR_LOAD_TYPES = new Set<string>([
 export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 	v.object({
 		circuit_number: CIRCUIT_NUMBER_FIELD,
-		terminal_temperature: TERMINAL_TEMPERATURE_FIELD,
 		ambient_temperature: AMBIENT_TEMPERATURE_FIELD,
 		near_roof: NEAR_ROOF_FIELD,
 		length: LENGTH_FIELD,

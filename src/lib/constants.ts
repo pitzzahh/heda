@@ -55,17 +55,8 @@ export const PHASE_ASSIGNMENTS = ['A', 'B', 'C'] as const;
 /** The line pairs of a 230 V delta system, where its single-phase circuits connect. */
 export const LINE_PAIRS = ['AB', 'BC', 'CA'] as const;
 
-export const STANDARD_TERMINAL_TEMPERATURE = 'standard';
-
 /** The engine's low-torque, low-speed synchronous motor type (PEC 2017 Table 4.30.4.2 footnote 3). */
 export const LOW_SPEED_SYNCHRONOUS = 'low_speed_synchronous';
-
-export const DEFAULT_TERMINAL_TEMPERATURES = [
-	{ value: '60', label: '60' },
-	{ value: '75', label: '75' },
-	{ value: '90', label: '90' },
-	{ value: STANDARD_TERMINAL_TEMPERATURE, label: 'Standard Temperature' }
-] as const;
 
 export const DEFAULT_LOADS = [
 	{

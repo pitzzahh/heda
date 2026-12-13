@@ -48,8 +48,10 @@ fn replaces_legacy_labels_with_canonical_values() {
     let nodes = migrate(legacy_nodes());
     assert_eq!(nodes[0]["highest_unit_form"]["phase"], "one_phase");
     assert_eq!(nodes[1]["panel_data"]["phase"], "three_phase_wye");
-    assert_eq!(nodes[1]["panel_data"]["terminal_temperature"], "standard");
-    assert_eq!(nodes[2]["load_data"]["terminal_temperature"], "standard");
+    // Revision 7: the stored terminal temperature is dropped (every termination sizes
+    // by PEC 2017 1.10.1.15(C)(1)'s standard rule), whatever it held.
+    assert_eq!(nodes[1]["panel_data"].get("terminal_temperature"), None);
+    assert_eq!(nodes[2]["load_data"].get("terminal_temperature"), None);
     assert_eq!(nodes[2]["load_data"]["load_type"], "general_lighting");
 }
 

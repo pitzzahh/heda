@@ -91,8 +91,7 @@
 	import {
 		AmbientTempField,
 		NearRoofField,
-		NumberField,
-		TerminalTempField
+		NumberField
 	} from '#lib/components/custom/fields/index.js';
 	import {
 		DwellingCircuitField,
@@ -110,13 +109,7 @@
 	import { convertToNormalText } from '#lib/utils/format.js';
 	import { nodeIdFromRouteId } from '#lib/helpers/navigation.js';
 	import type { Node } from '#lib/types/db.js';
-	import type {
-		DwellingCircuit,
-		LoadType,
-		QuantityLabel,
-		TerminalTemperature,
-		VariesLabel
-	} from '#lib/types/load.js';
+	import type { DwellingCircuit, LoadType, QuantityLabel, VariesLabel } from '#lib/types/load.js';
 	import { getCollapsiblesState } from '#lib/hooks/node-collapsibles.svelte.js';
 
 	let {
@@ -148,7 +141,6 @@
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			load_description: node_to_edit.load_data.load_description.split(' - ')[1],
-			terminal_temperature: node_to_edit.load_data.terminal_temperature as TerminalTemperature,
 			load_type: node_to_edit.load_data.load_type as LoadType,
 			quantity: node_to_edit.load_data.quantity,
 			// The horsepower as picked; older files kept only its full-load current.
@@ -341,10 +333,6 @@
 			label="Length"
 			hint="This is the length of the load"
 			placeholder="Enter the length"
-		/>
-		<TerminalTempField
-			{form}
-			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />

@@ -28,8 +28,7 @@
 	import {
 		AmbientTempField,
 		NearRoofField,
-		NumberField,
-		TerminalTempField
+		NumberField
 	} from '#lib/components/custom/fields/index.js';
 	import { PanelPhaseField, PanelSystemField } from './(components)/index.js';
 	import { GENERIC_PHASE_PANEL_SCHEMA } from '#lib/validators/panel.js';
@@ -37,7 +36,6 @@
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
 	import { checkNodeExists } from '#lib/db/queries/index.js';
 	import type { Node } from '#lib/types/db.js';
-	import type { TerminalTemperature } from '#lib/types/load.js';
 	import { getCollapsiblesState } from '#lib/hooks/node-collapsibles.svelte.js';
 
 	let {
@@ -70,7 +68,6 @@
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			name: node_to_edit.panel_data.name ?? 'Unknown',
-			terminal_temperature: node_to_edit.panel_data.terminal_temperature as TerminalTemperature,
 			phase: node_to_edit.panel_data.phase as Phase,
 			ambient_temperature: node_to_edit.panel_data.ambient_temperature,
 			near_roof: node_to_edit.panel_data.near_roof,
@@ -190,10 +187,6 @@
 			label="Length"
 			hint="This is the length of the panel"
 			placeholder="Enter the length"
-		/>
-		<TerminalTempField
-			{form}
-			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />

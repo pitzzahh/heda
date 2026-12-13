@@ -53,8 +53,6 @@ const LEGACY_PHASES: [(&str, &str); 3] = [
     ("3P-Δ", phases::THREE_PHASE_DELTA),
 ];
 
-const LEGACY_TERMINAL_TEMPERATURES: [(&str, &str); 1] = [("Standard Temperature", "standard")];
-
 const LEGACY_LOAD_TYPES: [(&str, &str); 6] = [
     ("Lighting Load", load_types::LIGHTING_LOAD),
     ("Convenience Outlet", load_types::CONVENIENCE_OUTLET),
@@ -83,20 +81,20 @@ fn canonical(node: &mut Value, group: &str, field: &str, legacy: &[(&str, &str)]
 
 fn canonical_values(node: &mut Value) {
     canonical(node, "panel_data", "phase", &LEGACY_PHASES);
-    canonical(
-        node,
-        "panel_data",
-        "terminal_temperature",
-        &LEGACY_TERMINAL_TEMPERATURES,
-    );
-    canonical(
-        node,
-        "load_data",
-        "terminal_temperature",
-        &LEGACY_TERMINAL_TEMPERATURES,
-    );
     canonical(node, "load_data", "load_type", &LEGACY_LOAD_TYPES);
     canonical(node, "highest_unit_form", "phase", &LEGACY_PHASES);
+}
+
+/// heda sizes every termination by PEC 2017 1.10.1.15(C)(1)'s standard rule (60 °C to
+/// 100 A, 75 °C above), so the stored terminal temperature never changed a size:
+/// revision 7 drops the field rather than keep offering 60/75/90 choices that do
+/// nothing (and (C)(1)(a)(3)'s listed-75 °C equipment is not modeled).
+fn drop_terminal_temperature(node: &mut Value) {
+    for group in ["panel_data", "load_data"] {
+        if let Some(obj) = node.get_mut(group).and_then(Value::as_object_mut) {
+            obj.remove("terminal_temperature");
+        }
+    }
 }
 
 /// Sets `node[group][field]`, creating `group` when the node has none.
@@ -349,6 +347,9 @@ fn pec_2017_sizing(nodes: &mut [Value], root: usize) {
         }
         if revision < 6 {
             synchronous_power_factor(node);
+        }
+        if revision < 7 {
+            drop_terminal_temperature(node);
         }
     }
 }
