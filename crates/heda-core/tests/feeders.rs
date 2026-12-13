@@ -48,6 +48,15 @@ fn d10_three_motors_take_125_percent_of_the_largest_and_a_125_a_breaker() {
         motor("m20", 2.0, 27.0),
         motor("m10", 3.0, 14.0),
     ];
+    // Read back from the session: feeder load 83.5 A; the 125 A breaker is the largest
+    // standard rating not over the 131 A ceiling (90 + 27 + 14).
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes.clone()).unwrap();
+    assert!((all.rows["P"].feeder_load.unwrap() - 83.5).abs() < 1e-9);
+    assert_eq!(
+        (all.rows["P"].at, all.rows["P"].conductor_size),
+        (125.0, 22.0)
+    );
     assert_eq!(rows(nodes), (125.0, 22.0));
 }
 

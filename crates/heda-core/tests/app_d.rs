@@ -148,6 +148,15 @@ fn app_d_d2_dwelling_up_to_150_m2() {
     let service = open(dwelling(true, false));
     let p = &service.rows["P"];
     assert_eq!((p.at, p.conductor_size), (60.0, 22.0));
+    // Branch circuits: the 2.10.1.11(C) dwelling circuits are 20 A on conductors that
+    // carry the rating (3.5 mm² at 60 °C); the 10 A motor takes 250 % (25 A) on
+    // conductors at 125 % of its full-load current (2.0 mm², 15 A).
+    let ac = &feeder.rows["AC"];
+    assert_eq!((ac.at, ac.conductor_size), (25.0, 2.0));
+    for id in ["SA", "LA"] {
+        let circuit = &feeder.rows[id];
+        assert_eq!((circuit.at, circuit.conductor_size), (20.0, 3.5), "{id}");
+    }
 }
 
 /// D3 (PDF 1073-1074, printed 1047-1048). The range is Table 2.20.3.16 Column B, one at
@@ -169,6 +178,16 @@ fn app_d_d3_dwelling_with_a_range_and_four_motors() {
             "service {is_service}"
         );
         assert_eq!(gec_size(p.conductor_size), Some(14.0));
+    }
+    // Branch circuits: the 8 kW range at 8000/230 = 34.8 A takes the next rating, 35 A,
+    // on conductors carrying the rating (2.10.2.2(A)(3), 8.0 mm² at 60 °C); each 8 A motor
+    // takes 250 % (20 A) on 125 % conductors (2.0 mm²).
+    let computed = open(dwelling(false, true));
+    let range = &computed.rows["R"];
+    assert_eq!((range.at, range.conductor_size), (35.0, 8.0));
+    for id in ["AC1", "AC2", "PU"] {
+        let motor = &computed.rows[id];
+        assert_eq!((motor.at, motor.conductor_size), (20.0, 2.0), "{id}");
     }
 }
 
@@ -195,4 +214,57 @@ fn app_d_d8_multifamily_service_on_400y_230_v() {
     let p = &computed.rows["P"];
     assert!((p.feeder_load.unwrap() - 56_000.0 / 230.0).abs() < 1e-9);
     assert_eq!((p.at, p.conductor_size), (250.0, 125.0));
+}
+
+/// D9 (PDF 1078, printed 1052): one 34 A three-phase motor branch circuit. D9 9.3 prints
+/// a 100 A breaker; its own 250 % is 85 A, whose next standard rating is 90 A, and D10
+/// (PDF 1079) takes "Largest ITD = 90 A" for the same motor: the 100 A is a book
+/// erratum heda does not follow. Conductors at 125 % (42.5 A) at a 40 °C ambient:
+/// 14 mm² (55 A at 60 °C × 0.91 = 50 A).
+#[test]
+fn app_d_d9_motor_branch_breaker_is_90_a_not_the_books_100_a() {
+    let mut motor = load(
+        "M",
+        1.0,
+        "three_phase_motor_rated_current",
+        1.0,
+        34.0,
+        json!({}),
+    );
+    motor["load_data"]["ambient_temperature"] = json!(40);
+    // A delta panel, as D9/D10 draw it.
+    let mut nodes = vec![
+        root("three_phase_delta", false, false),
+        panel("three_phase_delta"),
+    ];
+    motor["parent_id"] = json!("P");
+    nodes.push(motor);
+    let computed = open(nodes);
+    let m = &computed.rows["M"];
+    assert_eq!((m.at, m.conductor_size), (90.0, 14.0));
+}
+
+/// D12 (PDF 1080, printed 1054): a 30 kVA regulator at 50 A full load on 14 mm² THW
+/// (55 A at 60 °C) under a 60 A device. heda sizes its own breaker at the next rating
+/// at or above the 50 A load (50 A, a standard rating) and reaches the same 14 mm²,
+/// 55 A protecting 50 A either way.
+#[test]
+fn app_d_d12_regulator_branch() {
+    let computed = open(vec![
+        root("three_phase_wye", false, false),
+        panel("three_phase_wye"),
+        load(
+            "REG",
+            1.0,
+            "three_phase_equipment",
+            1.0,
+            50.0 * 400.0 * 1.732,
+            json!({}),
+        ),
+    ]);
+    let reg = &computed.rows["REG"];
+    assert_eq!(
+        (reg.current, reg.at, reg.conductor_size),
+        (50.0, 50.0, 14.0)
+    );
 }
