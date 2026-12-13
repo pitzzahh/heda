@@ -1025,4 +1025,35 @@ mod next_size_up_pec_2017_2_40_1_4_b {
             protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), None).is_none()
         );
     }
+
+    #[test]
+    fn at_the_800_a_limit_and_past_it() {
+        // (B) to 800 A: 760 A on 2 sets × 3 wires (80 % adjustment, Table
+        // 3.10.2.6(B)(3)(a)): 325 mm² is 490 × 0.8 = 392 A a set, 784 A in all, and
+        // 800 A is the next rating above that ampacity.
+        let two_sets = ConductorInput {
+            sets: 2.0,
+            qty: 3.0,
+            ..load(760.0, 800.0)
+        };
+        assert_eq!(conductor_size(two_sets), 325.0);
+        assert_eq!(allowable_ampacity(325.0, two_sets), Some(784.0));
+        // (C) over 800 A: 820 A needs 1000 A of conductors. On 3 sets, 325 mm² at
+        // 70 % (9 current-carrying) is 343 A a set, 1029 A in all. On 2 sets even
+        // the largest size falls short (500 mm²: 595 × 0.8 = 476 A a set, 952 A),
+        // so no conductor is sized.
+        let three_sets = ConductorInput {
+            sets: 3.0,
+            qty: 3.0,
+            ..load(820.0, 1000.0)
+        };
+        assert_eq!(conductor_size(three_sets), 325.0);
+        assert_eq!(allowable_ampacity(325.0, three_sets), Some(1029.0));
+        let two_sets_1000 = ConductorInput {
+            sets: 2.0,
+            qty: 3.0,
+            ..load(820.0, 1000.0)
+        };
+        assert_eq!(conductor_size(two_sets_1000), -1.0);
+    }
 }
