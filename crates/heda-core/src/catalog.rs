@@ -157,7 +157,8 @@ const EQUIPMENT: [EquipmentChoice; 6] = [
     },
     EquipmentChoice {
         value: equipment::WELDER,
-        label: "Arc welder, current = rated primary current I1max: 6.30.2",
+        label:
+            "Arc welder, VA from rated primary current I1max (x volts, x 1.732 three-phase): 6.30.2",
         motor: false,
     },
     EquipmentChoice {
