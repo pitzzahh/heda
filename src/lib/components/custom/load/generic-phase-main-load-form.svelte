@@ -1,5 +1,6 @@
 <script lang="ts" module>
-	import { default_load_types, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
+	import { default_load_types, default_phases, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
+	import type { MotorTable } from '#lib/types/catalog.js';
 
 	interface Props {
 		closeDialog: () => void;
@@ -24,6 +25,22 @@
 		default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER,
 		default_load_types.THREE_P_MOTOR__RATED_CURRENT
 	];
+
+	/** Whether a picked power factor changes a low-speed synchronous motor's current:
+	 * Table 4.30.14.4's synchronous column is at 230 V (delta) only, in its 25-200 hp
+	 * rows (footnote 1); elsewhere the engine sizes on the induction current and a
+	 * picked factor would do nothing. */
+	export function synchronousPfApplies(
+		supply_phase: string | undefined,
+		horsepower: string | undefined,
+		synchronous_power_factors: readonly { flc_230: MotorTable }[]
+	): boolean {
+		return (
+			supply_phase === default_phases.THREE_PHASE_DELTA &&
+			horsepower !== undefined &&
+			synchronous_power_factors.some((option) => option.flc_230.some(([hp]) => hp === horsepower))
+		);
+	}
 
 	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
 	 * its type: another load type would carry them along unseen and size a stale overload
@@ -214,8 +231,11 @@
 						...(horsepowerTable(data.load_type, supply_phase) && {
 							varies: currentOfHorsepower(data.load_type, data.varies, supply_phase, data),
 							horsepower: data.varies,
-							// Stored as shown, so the file says what the engine sized it at.
-							synchronous_power_factor: data.synchronous_power_factor ?? default_power_factor
+							// Stored as shown, so the file says what the engine sized it at;
+							// where no synchronous value applies, nothing is stored.
+							...(sync_pf_applies && {
+								synchronous_power_factor: data.synchronous_power_factor ?? default_power_factor
+							})
 						})
 					},
 					motor_equipment
@@ -298,6 +318,14 @@
 	const { motor_types, occupancies, appliances, equipment, synchronous_power_factors } =
 		getCatalog();
 	const default_power_factor = synchronous_power_factors[0].value;
+	const sync_pf_applies = $derived(
+		is_low_speed_synchronous &&
+			synchronousPfApplies(
+				supply_phase,
+				getInput(form, { path: ['varies'] }),
+				synchronous_power_factors
+			)
+	);
 	const motor_equipment = equipment.filter((option) => option.motor).map((option) => option.value);
 	const equipment_choices = $derived(equipment.filter((option) => option.motor === is_motor));
 </script>
@@ -579,7 +607,14 @@
 						{/snippet}
 					</Field>
 				{/if}
-				{#if is_low_speed_synchronous}
+				{#if is_low_speed_synchronous && !sync_pf_applies}
+					<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+						<p class="text-[0.8rem] text-muted-foreground">
+							PEC 2017 Table 4.30.14.4's synchronous column runs at 230 V (delta) in its 25-200 hp
+							rows only: here the induction current stands, so no power factor is picked.
+						</p>
+					</div>
+				{:else if sync_pf_applies}
 					<Field of={form} path={['synchronous_power_factor']}>
 						{#snippet children(field)}
 							<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">

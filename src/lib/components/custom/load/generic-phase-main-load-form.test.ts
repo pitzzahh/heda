@@ -42,7 +42,7 @@ Object.defineProperty(Element.prototype, 'animate', {
 
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import LoadFormFixture from './generic-phase-main-load-form.fixture.svelte';
-import { withoutStaleNameplate } from './generic-phase-main-load-form.svelte';
+import { synchronousPfApplies, withoutStaleNameplate } from './generic-phase-main-load-form.svelte';
 
 const MOTOR_EQUIPMENT = ['hermetic_compressor', 'elevator', 'fire_pump'];
 
@@ -201,6 +201,23 @@ describe('GenericPhaseMainLoadForm', () => {
 			MOTOR_EQUIPMENT
 		);
 		expect(rated.synchronous_power_factor).toBeUndefined();
+	});
+
+	test('a synchronous power factor applies only on delta inside the table (PEC 2017 Table 4.30.14.4 fn 1)', () => {
+		const factors = [
+			{
+				value: 0.8,
+				label: '80%',
+				flc_230: [
+					['25', 66.25],
+					['200', 531.25]
+				] as const
+			}
+		];
+		expect(synchronousPfApplies('three_phase_delta', '25', factors)).toBe(true);
+		expect(synchronousPfApplies('three_phase_wye', '25', factors)).toBe(false);
+		expect(synchronousPfApplies('three_phase_delta', '10', factors)).toBe(false);
+		expect(synchronousPfApplies('three_phase_delta', undefined, factors)).toBe(false);
 	});
 
 	test('equipment stays only on a load of its kind, motor or not', () => {
