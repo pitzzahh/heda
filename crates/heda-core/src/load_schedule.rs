@@ -519,17 +519,35 @@ fn panel_row<'g>(
                     )
                 })
             })
-            // PEC 2017 2.40.7.8 (PDF p. 116, printed 93): a breaker's highest
-            // continuous trip setting of 1200 A or more takes arc-energy reduction.
             .or_else(|| {
+                // No standard rating between the load and the 4.30.5.2(A) ceiling
+                // (the two fall between adjacent ratings): 2.15.1.3's "not less than
+                // the load" puts the main a rating over the ceiling; say so.
+                let ceiling_note = (motors
+                    && !motor_only
+                    && overridden_at.is_none()
+                    && trip > feeder.ceiling + 1e-9)
+                    .then(|| {
+                        format!(
+                            "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load",
+                            num::round(feeder.load, 2),
+                            num::round(feeder.ceiling, 2)
+                        )
+                    });
+                // PEC 2017 2.40.7.8 (PDF p. 116, printed 93): a breaker's highest
+                // continuous trip setting of 1200 A or more takes arc-energy reduction.
                 let setting =
                     main_at.max(num::positive(node.overrided_ampere_frames).unwrap_or(main_at));
-                (setting >= 1200.0).then(|| {
+                let arc_note = (setting >= 1200.0).then(|| {
                     format!(
                         "PEC 2017 2.40.7.8: this breaker's highest continuous current trip setting is {} A (1200 A or more), so arc-energy reduction applies: documentation available to those authorized to design, install, operate or inspect the installation (A), and a clearing-time reduction method — zone-selective interlocking, differential relaying, energy-reducing maintenance switching with local status indicator, or an energy-reducing active arc-flash mitigation system (B)",
                         num::round(setting, 2)
                     )
-                })
+                });
+                match (ceiling_note, arc_note) {
+                    (Some(ceiling), Some(arc)) => Some(format!("{ceiling} {arc}")),
+                    (ceiling, arc) => ceiling.or(arc),
+                }
             })
             .or_else(|| sizing::breaker_refusal(main_at)),
         load_warning: None,

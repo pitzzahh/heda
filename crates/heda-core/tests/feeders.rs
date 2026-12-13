@@ -385,6 +385,26 @@ fn a_main_of_1200_a_or_more_is_flagged_for_arc_energy_reduction_2_40_7_8() {
         .is_some_and(|w| w.contains("2.40.7.8")));
 }
 
+/// 4.30.5.2(A)'s ceiling with 2.15.1.3's "not less than": a 6 A motor (15 A branch
+/// breaker) beside 184 000 VA continuous lighting (1000 A of feeder load) loads
+/// 1007.5 A against a 1015 A ceiling, between the 1000 A and 1200 A ratings, so the
+/// main takes 1200 A, over the ceiling, and the row says so.
+#[test]
+fn a_motor_feeder_breaker_past_its_ceiling_says_so() {
+    let nodes = vec![
+        root("one_phase"),
+        panel("one_phase"),
+        load("m", 1.0, "one_phase_motor_rated_current", 6.0, false),
+        load("l", 2.0, "lighting_load", 184_000.0, true),
+    ];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
+    assert_eq!(row.at, 1200.0);
+    let warning = row.breaker_warning.expect("breaker warning");
+    assert!(warning.contains("1015 A ceiling"), "{warning}");
+    assert!(warning.contains("1200 A main"), "{warning}");
+}
+
 /// A main breaker past every conductor's ampacity refuses on the breaker, not the
 /// load: 4000 VA continuous (21.74 A) under a 1600 A override has no conductor that
 /// 2.40.1.4 protects at 1600 A, and the warning must say so, not that no conductor
