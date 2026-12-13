@@ -354,3 +354,23 @@ fn an_overridden_main_conductor_must_still_carry_the_feeder_load() {
     assert_eq!(warning(8.0), None);
     assert!(warning(2.0).is_some_and(|w| w.contains("feeder load")));
 }
+
+/// A main breaker past every conductor's ampacity refuses on the breaker, not the
+/// load: 4000 VA continuous (21.74 A) under a 1600 A override has no conductor that
+/// 2.40.1.4 protects at 1600 A, and the warning must say so, not that no conductor
+/// "carries 21.74 A".
+#[test]
+fn a_feeder_breaker_past_every_conductor_names_the_breaker_not_the_load() {
+    let mut p = panel("one_phase");
+    p["overrided_at"] = json!(1600);
+    let nodes = vec![
+        root("one_phase"),
+        p,
+        load("l", 1.0, "lighting_load", 4000.0, true),
+    ];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
+    let warning = row.conductor_warning.expect("warning");
+    assert!(warning.contains("1600 A breaker"), "{warning}");
+    assert!(!warning.contains("carries 21.74"), "{warning}");
+}

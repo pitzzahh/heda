@@ -591,9 +591,21 @@ pub fn conductor_refusal(input: ConductorInput) -> Option<String> {
     if termination_ampacity(largest, input.rating, input.at, input.design_letter).is_none() {
         return Some("Over 100 A the terminations are rated 75 °C (PEC 2017 1.10.1.15(C)(1)(b)): a 60 °C TW conductor fits no size".to_owned());
     }
+    let required = required_ampacity(input);
+    // Sized on its breaker past the load (2.40.1.4 with next rating up allowed): no
+    // conductor is refused for failing to carry the load, which is small, but for
+    // failing to be protected at the breaker's rating. Name the breaker, not the load.
+    if input.sizing.sizes_on_trip() && input.at > required {
+        return Some(format!(
+            "No conductor of PEC 2017 Table 3.10.2.6(B)(16) carries the {} A of load protected by a {} A breaker on {} set(s), its largest being {largest} mm²: lower the breaker or run more sets in parallel (3.10.2.1(H))",
+            num::round(required, 2),
+            num::round(input.at, 2),
+            input.sets
+        ));
+    }
     Some(format!(
         "No conductor of PEC 2017 Table 3.10.2.6(B)(16) carries {} A on {} set(s), its largest being {largest} mm²: run more sets in parallel (3.10.2.1(H))",
-        num::round(required_ampacity(input), 2),
+        num::round(required, 2),
         input.sets
     ))
 }
