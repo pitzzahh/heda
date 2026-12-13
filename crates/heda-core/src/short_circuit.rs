@@ -66,9 +66,41 @@ pub fn conductor_impedance_ohm(
     sets: f64,
     round_trip: bool,
 ) -> Option<f64> {
+    conductor_impedance_complex_ohm(size, conduit_type, length, sets, round_trip)
+        .map(|(r, x)| r.hypot(x))
+}
+
+/// The same run as a complex impedance (R, XL) in ohms.
+pub fn conductor_impedance_complex_ohm(
+    size: f64,
+    conduit_type: Option<&str>,
+    length: f64,
+    sets: f64,
+    round_trip: bool,
+) -> Option<(f64, f64)> {
     let (r, x) = resistance_reactance(size, Conduit::of(conduit_type))?;
-    let per_305_m = r.hypot(x);
-    Some(((per_305_m * length) / 305.0 / sets.max(1.0)) * if round_trip { 2.0 } else { 1.0 })
+    let scale = (length / 305.0 / sets.max(1.0)) * if round_trip { 2.0 } else { 1.0 };
+    Some((r * scale, x * scale))
+}
+
+/// A complex impedance (R, X); admittances ride in the same pair as (G, B).
+type Impedance = (f64, f64);
+
+fn z_add(a: Impedance, b: Impedance) -> Impedance {
+    (a.0 + b.0, a.1 + b.1)
+}
+
+/// 1 / (R + jX) = (R - jX) / (R² + X²), reading as an admittance (G, B) and back.
+fn z_inv(z: Impedance) -> Impedance {
+    let d = z.0 * z.0 + z.1 * z.1;
+    if d == 0.0 {
+        return (f64::INFINITY, f64::INFINITY);
+    }
+    (z.0 / d, -z.1 / d)
+}
+
+fn z_mag(z: Impedance) -> f64 {
+    z.0.hypot(z.1)
 }
 
 /// PEC 2017 App. D Ex. D14 step 7b: pu Zw = (ohm / kV²) × (kVA base / 1000).
@@ -170,13 +202,13 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
 
     let order = graph.preorder(root);
     let mut conductor_ohm: HashMap<&str, f64> = HashMap::new();
-    let mut conductor_pu: HashMap<&str, f64> = HashMap::new();
+    let mut conductor_pu: HashMap<&str, Impedance> = HashMap::new();
     let mut motor_pu: HashMap<&str, f64> = HashMap::new();
 
     for node in &order {
         let computed = load_row(graph, node, memo);
         // Unlisted sizes count as zero impedance: that overstates fault current, the safe side.
-        let ohms = conductor_impedance_ohm(
+        let complex_ohms = conductor_impedance_complex_ohm(
             num::positive(node.overrided_conductor_size).unwrap_or(computed.conductor_size),
             node.conduit_type.as_deref(),
             num::positive(node.overrided_length)
@@ -185,12 +217,18 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
             num::positive(node.conductor_sets).unwrap_or(1.0),
             single_phase_system || (is_wye_system && !is_three_phase_circuit(node)),
         )
-        .unwrap_or(0.0);
-        conductor_ohm.insert(&node.id, ohms);
+        .unwrap_or((0.0, 0.0));
+        conductor_ohm.insert(&node.id, z_mag(complex_ohms));
         if source.is_none() {
             continue;
         }
-        conductor_pu.insert(&node.id, ohms_to_pu(ohms, system_voltage, base_kva));
+        conductor_pu.insert(
+            &node.id,
+            (
+                ohms_to_pu(complex_ohms.0, system_voltage, base_kva),
+                ohms_to_pu(complex_ohms.1, system_voltage, base_kva),
+            ),
+        );
         // A 230 V motor on a 3P-Y system feeds one phase at its own 230 V impedance. PEC only
         // works three-phase motors (D14), so this follows IEEE practice: low-voltage breakers
         // are rated on first-cycle current, where every motor counts at 4 × rated current
@@ -240,39 +278,56 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
     };
 
     // Pass 1, leaves up: admittance of the motors below each bus, seen from that bus.
-    let mut down_admittance: HashMap<&str, f64> = HashMap::new();
-    let branch_admittance = |node: &Node, down: &HashMap<&str, f64>| {
-        let below = down.get(node.id.as_str()).copied().unwrap_or(0.0);
-        if below == 0.0 {
-            0.0
+    // Impedances are phasors: the utility and transformer are pure reactance (their
+    // resistance, unentered, would only lower the fault current), each cable run its
+    // Table 10.1.1.9 R and XL, and each motor a pure reactance. D14's steps 7 and 9.3
+    // add |Z| arithmetically, which understates the fault; the phasor sum is the
+    // correct physics and never less.
+    let mut down_admittance: HashMap<&str, Impedance> = HashMap::new();
+    let branch_admittance = |node: &Node, down: &HashMap<&str, Impedance>| {
+        let below = down.get(node.id.as_str()).copied().unwrap_or((0.0, 0.0));
+        if below == (0.0, 0.0) {
+            (0.0, 0.0)
         } else {
-            1.0 / (conductor_pu.get(node.id.as_str()).copied().unwrap_or(0.0) + 1.0 / below)
+            let conductor = conductor_pu
+                .get(node.id.as_str())
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            z_inv(z_add(conductor, z_inv(below)))
         }
     };
     for node in order.iter().rev().copied().chain(std::iter::once(root)) {
-        let motor = motor_pu.get(node.id.as_str()).map_or(0.0, |z| 1.0 / z);
-        let children = graph.children(&node.id).fold(0.0, |total, child| {
-            total + branch_admittance(child, &down_admittance)
+        let motor = motor_pu
+            .get(node.id.as_str())
+            .map_or((0.0, 0.0), |z| z_inv((0.0, *z)));
+        let children = graph.children(&node.id).fold((0.0, 0.0), |total, child| {
+            z_add(total, branch_admittance(child, &down_admittance))
         });
-        down_admittance.insert(&node.id, motor + children);
+        down_admittance.insert(&node.id, z_add(motor, children));
     }
 
     // Pass 2, root down: impedance back to the source, and the Thevenin impedance at each bus.
-    let mut up_pu: HashMap<&str, f64> = HashMap::new();
+    let mut up_pu: HashMap<&str, Impedance> = HashMap::new();
     up_pu.insert(
         &root.id,
-        source_impedance_pu(base_kva, source.utility_sc_kva)
-            + transformer_impedance_pu(source.transformer_z_percent),
+        (
+            0.0,
+            source_impedance_pu(base_kva, source.utility_sc_kva)
+                + transformer_impedance_pu(source.transformer_z_percent),
+        ),
     );
-    let bus_pu = |node: &Node, up: &HashMap<&str, f64>| {
-        1.0 / (1.0 / up[node.id.as_str()]
-            + down_admittance
+    let bus_pu = |node: &Node, up: &HashMap<&str, Impedance>| {
+        z_inv(z_add(
+            z_inv(up[node.id.as_str()]),
+            down_admittance
                 .get(node.id.as_str())
                 .copied()
-                .unwrap_or(0.0))
+                .unwrap_or((0.0, 0.0)),
+        ))
     };
-    let current =
-        |z_pu: f64| symmetrical_fault_current(z_pu, base_kva, system_voltage, single_phase_system);
+    let current = |z: Impedance| {
+        symmetrical_fault_current(z_mag(z), base_kva, system_voltage, single_phase_system)
+    };
 
     order
         .iter()
@@ -282,20 +337,26 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
                 .as_deref()
                 .and_then(|id| graph.get(id))
                 .unwrap_or(root);
-            let supply_admittance = 1.0 / up_pu[parent.id.as_str()]
-                + down_admittance
-                    .get(parent.id.as_str())
-                    .copied()
-                    .unwrap_or(0.0)
-                - branch_admittance(node, &down_admittance);
-            let conductor = conductor_pu.get(node.id.as_str()).copied().unwrap_or(0.0);
-            up_pu.insert(&node.id, conductor + 1.0 / supply_admittance);
-            let supply_z_pu = bus_pu(parent, &up_pu);
+            let parent_down = down_admittance
+                .get(parent.id.as_str())
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            let branch = branch_admittance(node, &down_admittance);
+            let supply_admittance = (
+                z_inv(up_pu[parent.id.as_str()]).0 + parent_down.0 - branch.0,
+                z_inv(up_pu[parent.id.as_str()]).1 + parent_down.1 - branch.1,
+            );
+            let conductor = conductor_pu
+                .get(node.id.as_str())
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            up_pu.insert(&node.id, z_add(conductor, z_inv(supply_admittance)));
+            let supply_z = bus_pu(parent, &up_pu);
             let result = FaultResult {
-                conductor_z_pu: conductor,
+                conductor_z_pu: z_mag(conductor),
                 motor_z_pu: motor_pu.get(node.id.as_str()).copied(),
-                supply_z_pu,
-                supply_fault_current: current(supply_z_pu),
+                supply_z_pu: z_mag(supply_z),
+                supply_fault_current: current(supply_z),
                 node_fault_current: current(bus_pu(node, &up_pu)),
             };
             row(node, Some(result))
