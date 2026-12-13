@@ -4,7 +4,7 @@
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::num;
-use crate::sizing::SQRT_3;
+use crate::sizing::{SQRT_3, WYE_LINE_VOLTAGE, WYE_PHASE_VOLTAGE};
 use crate::tables::{effective_z_at, Conduit};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -82,12 +82,26 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         let run_z = length.zip(z).map(|(length, z)| length * z / 305.0 / sets);
         let actual_z = run_z.map(|run_z| num::round(run_z, 4));
         // The switch puts the breaker rating in the current column; the drop runs on what it shows.
-        let current = if node.is_at_used_as_currents_value == Some(true) {
+        let at_switch = node.is_at_used_as_currents_value == Some(true);
+        let current = if at_switch {
             computed.at
         } else {
             computed.current
         };
-        let voltage_per_segment = run_z.map(|run_z| num::round(k * current * run_z, 4));
+        // A 400Y/230 V feeder's segment: the higher of the balanced √3 drop and the
+        // worst phase's line-to-neutral drop, the return current in the neutral
+        // included (an unbalanced wye feeder's neutral drop is not in the √3 term).
+        let drop_volts = run_z.map(|run_z| {
+            if is_three_phase && nominal_voltage == WYE_LINE_VOLTAGE && !at_switch {
+                let balanced = computed.balanced_current.unwrap_or(current);
+                let balanced_fraction = SQRT_3 * balanced * run_z / nominal_voltage;
+                let phase_fraction = wye_worst_phase_fraction(&computed, run_z).unwrap_or(0.0);
+                nominal_voltage * balanced_fraction.max(phase_fraction)
+            } else {
+                k * current * run_z
+            }
+        });
+        let voltage_per_segment = drop_volts.map(|v| num::round(v, 4));
         // A run with no length or listed size has no drop to add: the total below it is
         // unknown, never the known part shown as the whole. A length of 0 m (or less) is
         // no run, so it counts as a length not set.
@@ -136,6 +150,27 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         });
     }
     rows
+}
+
+/// The worst phase's line-to-neutral drop of a 400Y/230 V feeder as a fraction of
+/// 230 V: each phase current (its VA ÷ 230 V) drops on its phase conductor and the
+/// neutral current, their phasor sum 120° apart, drops on the neutral, all at this
+/// run's Z. `None` where the row carries no per-phase VA (a load, balanced anyway).
+fn wye_worst_phase_fraction(computed: &LoadRow, run_z: f64) -> Option<f64> {
+    let phase_va = computed.phase_va?;
+    let half_sqrt3 = SQRT_3 / 2.0;
+    let dirs = [(1.0, 0.0), (-0.5, -half_sqrt3), (-0.5, half_sqrt3)];
+    let currents = [phase_va.A, phase_va.B, phase_va.C].map(|va| va / WYE_PHASE_VOLTAGE);
+    let neutral = currents
+        .iter()
+        .zip(dirs)
+        .fold((0.0, 0.0), |n, (i, d)| (n.0 + i * d.0, n.1 + i * d.1));
+    let worst = currents
+        .iter()
+        .zip(dirs)
+        .map(|(i, d)| f64::hypot(i * d.0 + neutral.0, i * d.1 + neutral.1) * run_z)
+        .fold(0.0, f64::max);
+    Some(worst / WYE_PHASE_VOLTAGE)
 }
 
 /// PEC 2017 2.10.2.2(A) FPN No. 4 (branch circuits, PDF p. 65) and 2.15.1.2(A)(1) FPN No. 2
