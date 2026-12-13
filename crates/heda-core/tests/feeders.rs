@@ -355,6 +355,36 @@ fn an_overridden_main_conductor_must_still_carry_the_feeder_load() {
     assert!(warning(2.0).is_some_and(|w| w.contains("feeder load")));
 }
 
+/// PEC 2017 2.40.7.8 (PDF p. 116, printed 93): where the highest continuous trip
+/// setting of a breaker is 1200 A or higher, documentation and a clearing-time
+/// reduction method shall be provided. The row warns at AT or AF of 1200 A, not 1000 A.
+#[test]
+fn a_main_of_1200_a_or_more_is_flagged_for_arc_energy_reduction_2_40_7_8() {
+    let warning = |at: f64, af: f64| {
+        let mut p = panel("one_phase");
+        if at > 0.0 {
+            p["overrided_at"] = json!(at);
+        }
+        if af > 0.0 {
+            p["overrided_ampere_frames"] = json!(af);
+        }
+        let nodes = vec![
+            root("one_phase"),
+            p,
+            load("l", 1.0, "lighting_load", 4000.0, true),
+        ];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["P"].clone()
+    };
+    assert_eq!(warning(1000.0, 0.0).breaker_warning, None);
+    assert!(warning(1200.0, 0.0)
+        .breaker_warning
+        .is_some_and(|w| w.contains("2.40.7.8")));
+    assert!(warning(0.0, 1200.0)
+        .breaker_warning
+        .is_some_and(|w| w.contains("2.40.7.8")));
+}
+
 /// A main breaker past every conductor's ampacity refuses on the breaker, not the
 /// load: 4000 VA continuous (21.74 A) under a 1600 A override has no conductor that
 /// 2.40.1.4 protects at 1600 A, and the warning must say so, not that no conductor

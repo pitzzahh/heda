@@ -519,6 +519,18 @@ fn panel_row<'g>(
                     )
                 })
             })
+            // PEC 2017 2.40.7.8 (PDF p. 116, printed 93): a breaker's highest
+            // continuous trip setting of 1200 A or more takes arc-energy reduction.
+            .or_else(|| {
+                let setting =
+                    main_at.max(num::positive(node.overrided_ampere_frames).unwrap_or(main_at));
+                (setting >= 1200.0).then(|| {
+                    format!(
+                        "PEC 2017 2.40.7.8: this breaker's highest continuous current trip setting is {} A (1200 A or more), so arc-energy reduction applies: documentation available to those authorized to design, install, operate or inspect the installation (A), and a clearing-time reduction method — zone-selective interlocking, differential relaying, energy-reducing maintenance switching with local status indicator, or an energy-reducing active arc-flash mitigation system (B)",
+                        num::round(setting, 2)
+                    )
+                })
+            })
             .or_else(|| sizing::breaker_refusal(main_at)),
         load_warning: None,
         min_poles: circuit.min_poles,
