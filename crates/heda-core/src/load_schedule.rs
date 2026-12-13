@@ -821,7 +821,11 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
             office_receptacle_warning(graph, node)
         }
         CONVENIENCE_OUTLET => {
-            let lighting = has_dwelling_lighting(graph, node);
+            // (J)(1) counts dwelling receptacles in the dwelling lighting load; on a
+            // mixed panel (a shop-house's store beside its dwelling) the store's
+            // receptacles are their own required load, so warn only when every
+            // lighting row on the panel is a dwelling's or a hotel's.
+            let lighting = all_lighting_dwelling_or_hotel(graph, node);
             // Small-appliance and laundry circuits are added at 1500 VA (2.20.3.13).
             let general_use = !matches!(
                 data.dwelling_circuit.as_deref(),
@@ -929,6 +933,32 @@ fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
         panel = graph.get(&id).and_then(|n| n.parent_id.clone());
     }
     false
+}
+
+/// Whether the panel has general lighting and every general lighting load on it is a
+/// dwelling unit's or a hotel's: only then does 2.20.2.5(J)(1) count the panel's
+/// receptacles in that lighting load. A lighting row with no occupancy known counts
+/// against it, so the warning stays silent where heda cannot tell.
+fn all_lighting_dwelling_or_hotel(graph: &Graph, node: &Node) -> bool {
+    let Some(parent) = node.parent_id.as_deref() else {
+        return false;
+    };
+    let mut any = false;
+    for sibling in graph.children(parent) {
+        if sibling.load_type() != Some(GENERAL_LIGHTING) {
+            continue;
+        }
+        any = true;
+        let dwelling_or_hotel = sibling
+            .load_data
+            .as_ref()
+            .and_then(|d| d.occupancy.as_deref())
+            .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o));
+        if !dwelling_or_hotel {
+            return false;
+        }
+    }
+    any
 }
 
 /// Whether a general lighting load on the same panel is a dwelling unit's or a hotel's,
