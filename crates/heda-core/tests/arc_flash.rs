@@ -245,6 +245,19 @@ fn service_equipment_of_1200_a_or_more_gets_the_1_10_1_17_b_label() {
     assert!(!label("LP"));
     let (rows, _) = study(nodes(1000.0));
     assert!(!rows[0].service_label);
+    // The equipment rating is its frame: a 1000 A trip in a 1200 A frame is service
+    // equipment rated 1200 A or more all the same.
+    let nodes = vec![
+        root("three_phase_wye", 1000.0),
+        panel(
+            "MDP",
+            "root",
+            "three_phase_wye",
+            json!({ "overrided_at": 1000, "overrided_ampere_frames": 1200 }),
+        ),
+    ];
+    let (rows, _) = study(nodes);
+    assert!(rows[0].service_label);
 }
 
 fn arc_flash_sheet(nodes: Vec<Value>) -> Option<Vec<String>> {

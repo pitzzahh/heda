@@ -278,9 +278,9 @@ pub fn arc_flash(
                     _ => None,
                 },
                 status,
-                // 1.10.1.17(B) "service equipment rated 1200 amps or more": the rating of its
-                // overcurrent device.
-                service_label: service && row.at >= 1200.0,
+                // 1.10.1.17(B) "service equipment rated 1200 amps or more": the equipment's
+                // rating, its frame or its trip setting, whichever is the larger.
+                service_label: service && row.at.max(row.ampere_frames) >= 1200.0,
                 service_fault_current: fault(&node.id)
                     .and_then(|r| r.supply_fault_current)
                     .filter(|_| service),
