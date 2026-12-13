@@ -183,7 +183,6 @@ function buildFile(spec: SampleSpec): FileExport {
 			circuit_number: panel.circuit,
 			panel_data: {
 				name: panel.name,
-				terminal_temperature: panel.terminal_temperature ?? '75',
 				ambient_temperature: panel.ambient_temperature ?? 30,
 				phase: panel.phase
 			},
@@ -210,7 +209,6 @@ function buildFile(spec: SampleSpec): FileExport {
 				circuit_number: child.circuit,
 				load_data: {
 					load_description: `${child.quantity} - ${child.description}`,
-					terminal_temperature: child.terminal_temperature ?? '75',
 					ambient_temperature: child.ambient_temperature ?? 30,
 					quantity: child.quantity,
 					varies: child.varies,
@@ -264,8 +262,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 10,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 25,
-						terminal_temperature: '60'
+						length: 25
 					},
 					{
 						circuit: 2,
@@ -273,8 +270,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 14,
 						varies: '50',
 						load_type: 'lighting_load',
-						length: 32,
-						terminal_temperature: '60'
+						length: 32
 					},
 					{
 						circuit: 3,
@@ -338,8 +334,7 @@ const SAMPLES: SampleSpec[] = [
 								quantity: 4,
 								varies: '100',
 								load_type: 'lighting_load',
-								length: 12,
-								terminal_temperature: '60'
+								length: 12
 							},
 							{
 								circuit: 2,
@@ -652,8 +647,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 4,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 8,
-						terminal_temperature: '60'
+						length: 8
 					},
 					{
 						circuit: 2,

@@ -18,7 +18,6 @@ export type LoadSpec = {
 	load_type: string;
 	continuous?: boolean;
 	length: number;
-	terminal_temperature?: string;
 	ambient_temperature?: number;
 	conductor_sets?: number;
 	conductor_qty?: number;
@@ -33,7 +32,6 @@ export type PanelSpec = {
 	name: string;
 	phase: string;
 	length: number;
-	terminal_temperature?: string;
 	ambient_temperature?: number;
 	conductor_sets?: number;
 	conductor_qty?: number;

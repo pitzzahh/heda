@@ -66,8 +66,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 			quantity: lighting_count,
 			varies: '100',
 			load_type: 'lighting_load',
-			length: between(rng, 10, 18),
-			terminal_temperature: '60'
+			length: between(rng, 10, 18)
 		},
 		{
 			description: 'Convenience Outlet (Duplex)',
@@ -98,8 +97,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 			quantity: 1,
 			varies: water_heater,
 			load_type: 'heating_equipment',
-			length: between(rng, 6, 14),
-			terminal_temperature: '75'
+			length: between(rng, 6, 14)
 		},
 		{
 			description: 'Split Air Conditioner',
@@ -171,8 +169,7 @@ function buildCondominium(): SampleSpec {
 									quantity: between(rng, 8, 16),
 									varies: '50',
 									load_type: 'lighting_load',
-									length: between(rng, 14, 26),
-									terminal_temperature: '60'
+									length: between(rng, 14, 26)
 								},
 								{
 									circuit: 2,
@@ -181,8 +178,7 @@ function buildCondominium(): SampleSpec {
 									varies: '100',
 									load_type: 'lighting_load',
 									continuous: true,
-									length: between(rng, 12, 24),
-									terminal_temperature: '60'
+									length: between(rng, 12, 24)
 								},
 								{
 									circuit: 3,
@@ -191,8 +187,7 @@ function buildCondominium(): SampleSpec {
 									varies: '100',
 									load_type: 'lighting_load',
 									continuous: true,
-									length: between(rng, 12, 26),
-									terminal_temperature: '60'
+									length: between(rng, 12, 26)
 								}
 							]
 						}
@@ -257,8 +252,7 @@ function buildCondominium(): SampleSpec {
 						quantity: 60,
 						varies: '50',
 						load_type: 'general_lighting',
-						length: 45,
-						terminal_temperature: '60'
+						length: 45
 					},
 					{
 						circuit: 2,
@@ -671,8 +665,7 @@ function suiteCircuits(rng: () => number, area_sqm: number): Circuit[] {
 			varies: '100',
 			load_type: 'lighting_load',
 			continuous: true,
-			length: between(rng, 16, 30),
-			terminal_temperature: '60'
+			length: between(rng, 16, 30)
 		}
 	];
 }
@@ -733,8 +726,7 @@ function buildBusinessPark(): SampleSpec {
 							quantity: between(rng, 12, 26),
 							varies: '50',
 							load_type: 'general_lighting',
-							length: between(rng, 18, 30),
-							terminal_temperature: '60'
+							length: between(rng, 18, 30)
 						},
 						{
 							circuit: 2,
@@ -743,8 +735,7 @@ function buildBusinessPark(): SampleSpec {
 							varies: '100',
 							load_type: 'lighting_load',
 							continuous: true,
-							length: between(rng, 18, 32),
-							terminal_temperature: '60'
+							length: between(rng, 18, 32)
 						}
 					]
 				});
@@ -945,8 +936,7 @@ function buildBusinessPark(): SampleSpec {
 				quantity: 180,
 				varies: '50',
 				load_type: 'general_lighting',
-				length: 40,
-				terminal_temperature: '60'
+				length: 40
 			},
 			{
 				circuit: 2,
