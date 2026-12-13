@@ -56,6 +56,33 @@ fn a_small_hermetic_compressor_keeps_15_a_4_40_3_2_a_exception() {
     );
 }
 
+/// The 225 % ceiling of 4.40.3.2(A) takes the same 15 A floor as the 175 % rule:
+/// at 6 A rated-load, 225 % is 13.5 A, so heda's own 15 A breaker is no error, and
+/// a 20 A override is past the 15 A ceiling.
+#[test]
+fn a_small_hermetic_compressor_breaker_note_keeps_the_15_a_exception_floor() {
+    let small = row(THREE_P_MOTOR_RATED_CURRENT, 6.0, "hermetic_compressor");
+    let note = small.breaker_warning.unwrap();
+    assert!(note.contains("15 A at most"), "{note}");
+    assert!(!note.contains("may not exceed"), "{note}");
+
+    let nodes: Vec<Value> = vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+        json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+            "conductor_sets": 1, "conductor_qty": 3, "overrided_at": 20,
+            "load_data": { "load_type": THREE_P_MOTOR_RATED_CURRENT, "quantity": 1, "varies": 6.0,
+                "continuous": true, "equipment": "hermetic_compressor" } }),
+    ];
+    let mut session = Session::default();
+    let overridden = session.open(json!({}), nodes).unwrap().rows["L"].clone();
+    let note = overridden.breaker_warning.unwrap();
+    assert!(
+        note.contains("may not exceed") && note.contains("15 A at most"),
+        "{note}"
+    );
+}
+
 #[test]
 fn a_motor_kind_on_a_load_that_is_no_motor_changes_nothing() {
     let plain = row(THREE_P_EQUIPMENT, 13856.0, "");
