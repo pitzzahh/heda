@@ -184,7 +184,7 @@
 		<NumberField
 			{form}
 			path={['length']}
-			label="Length"
+			label="Length (m)"
 			hint="This is the length of the panel"
 			placeholder="Enter the length"
 		/>

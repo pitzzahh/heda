@@ -39,7 +39,7 @@
 	{#snippet children(field)}
 		<div class="flex min-w-0 flex-col gap-2">
 			<Popover.Root bind:open>
-				<Label class={cn(field.errors && 'text-destructive')}>Ambient Temperature</Label>
+				<Label class={cn(field.errors && 'text-destructive')}>Ambient Temperature (°C)</Label>
 				<Popover.Trigger
 					id={trigger_id}
 					class={cn(
@@ -49,7 +49,7 @@
 					)}
 					role="combobox"
 				>
-					{field.input ? field.input : 'Select an ambient temperature'}
+					{field.input ? `${field.input} °C` : 'Select an ambient temperature'}
 					<CaretUpDownIcon class="ml-2 size-4 shrink-0 opacity-50" />
 				</Popover.Trigger>
 				<Popover.Content class="w-auto p-0">
@@ -66,7 +66,7 @@
 											closeAndFocus();
 										}}
 									>
-										{ambient_temp}
+										{ambient_temp} °C
 										<CheckIcon
 											class={cn('ml-auto size-4', ambient_temp !== field.input && 'opacity-0')}
 										/>
@@ -78,7 +78,8 @@
 				</Popover.Content>
 			</Popover.Root>
 			<p class="text-[0.8rem] text-muted-foreground">
-				This is the ambient temp that will determine the ambient temp of the panel wire to the main.
+				Ambient temperature where this circuit's raceway runs: ampacities correct by it (PEC 2017
+				Table 3.10.2.6(B)(2)(a)).
 			</p>
 			<FieldErrors errors={field.errors} />
 		</div>

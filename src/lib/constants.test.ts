@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { default_load_types, load_type_to_varies_label } from '#lib/constants.js';
+import {
+	default_load_types,
+	load_type_to_quantity_label,
+	load_type_to_varies_label
+} from '#lib/constants.js';
 
 describe('load type varies labels', () => {
 	// The engine reads a 3P Equipment varies as volt-amperes (sizing::volt_ampere's
@@ -11,5 +15,14 @@ describe('load type varies labels', () => {
 
 	it('keeps heating equipment in wattage', () => {
 		expect(load_type_to_varies_label[default_load_types.HEATING_EQUIPMENT]).toBe('Unit Wattage');
+	});
+
+	it('carries units on the general-lighting labels', () => {
+		expect(load_type_to_varies_label[default_load_types.GENERAL_LIGHTING]).toBe(
+			'Unit Load (VA/m²)'
+		);
+		expect(load_type_to_quantity_label[default_load_types.GENERAL_LIGHTING]).toBe(
+			'Floor area (m²)'
+		);
 	});
 });

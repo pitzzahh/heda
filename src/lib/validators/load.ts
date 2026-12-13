@@ -19,12 +19,12 @@ import {
 export const VARIES_LABEL_FIELD = v.picklist([
 	'Unit Wattage',
 	'Unit VA',
-	'Unit Load',
+	'Unit Load (VA/m²)',
 	'Horsepower Rating',
 	'Current Rating'
 ]);
 
-export const QUANTITY_LABEL_FIELD = v.picklist(['Floor area']);
+export const QUANTITY_LABEL_FIELD = v.picklist(['Floor area (m²)']);
 
 export const LOAD_TYPE_FIELD = v.picklist(
 	DEFAULT_LOAD_TYPES.map((option) => option.value),

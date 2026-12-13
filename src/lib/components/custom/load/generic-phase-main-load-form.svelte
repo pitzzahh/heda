@@ -366,7 +366,7 @@
 		<NumberField
 			{form}
 			path={['length']}
-			label="Length"
+			label="Length (m)"
 			hint="This is the length of the load"
 			placeholder="Enter the length"
 		/>

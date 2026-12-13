@@ -190,7 +190,7 @@ export const DEFAULT_PHASES = [
 export const load_type_to_varies_label = {
 	[default_load_types.LIGHTING_LOAD]: 'Unit VA',
 	[default_load_types.CONVENIENCE_OUTLET]: 'Unit VA',
-	[default_load_types.GENERAL_LIGHTING]: 'Unit Load',
+	[default_load_types.GENERAL_LIGHTING]: 'Unit Load (VA/m²)',
 	[default_load_types.ONE_P_MOTOR__RATED_HORSE_POWER]: 'Horsepower Rating',
 	[default_load_types.ONE_P_MOTOR__RATED_CURRENT]: 'Current Rating',
 	[default_load_types.HEATING_EQUIPMENT]: 'Unit Wattage',
@@ -200,7 +200,7 @@ export const load_type_to_varies_label = {
 } as const satisfies Record<LoadType, VariesLabel>;
 
 export const load_type_to_quantity_label = {
-	[default_load_types.GENERAL_LIGHTING]: 'Floor area'
+	[default_load_types.GENERAL_LIGHTING]: 'Floor area (m²)'
 } as const as Record<LoadType, QuantityLabel>;
 
 // PEC 2017 App. D Ex. D14 step 3: the 34.5 kV Meralco line's 1000 MVA short-circuit capacity, in kVA.
