@@ -120,6 +120,25 @@ fn a_dwelling_over_150_m2_on_two_rows_keeps_100_percent_2_20_3_23() {
     assert_eq!(at(nodes, "P"), 25.0);
 }
 
+/// 2.20.3.23 (PDF 82, printed 59) is over 150 m²: at exactly 150 m² Table 2.20.3.3
+/// still applies (3600 VA → 3000 + 600 × 35 % = 3210 VA, 13.96 A → 15 A); at 151 m²
+/// the unit keeps 100 % (3624 VA, 15.76 A → 20 A).
+#[test]
+fn dwelling_150_m2_takes_the_table_151_m2_keeps_100_percent_2_20_3_23() {
+    let feeder_va = |area: f64| {
+        let nodes = vec![
+            root(),
+            panel("P", "root"),
+            lighting("L", "P", "dwelling", area, false),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        all.rows["P"].feeder_load.unwrap() * 230.0
+    };
+    assert!((feeder_va(150.0) - 3210.0).abs() < 1e-6);
+    assert!((feeder_va(151.0) - 3624.0).abs() < 1e-6);
+}
+
 #[test]
 fn a_dwelling_over_150_m2_across_its_sub_panels_keeps_100_percent_2_20_3_23() {
     // 2.20.3.23 (PDF 82, printed 59): a panel with its own dwelling lighting is one dwelling
