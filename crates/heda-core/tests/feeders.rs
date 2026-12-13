@@ -414,6 +414,23 @@ fn a_motor_feeder_breaker_past_its_ceiling_says_so() {
     assert!(warning.contains("1200 A main"), "{warning}");
 }
 
+/// A panel's displayed current is the rounded sum of its rows' exact currents, not
+/// the sum of the rounded rows: two loads of 34.624 A each (shown 34.62 A) total
+/// 69.248 A, shown 69.25 A, not the 69.24 A their rounded rows add to.
+#[test]
+fn a_panel_current_is_the_rounded_sum_of_exact_row_currents() {
+    let nodes = vec![
+        root("one_phase"),
+        panel("one_phase"),
+        load("a", 1.0, "lighting_load", 7963.52, false),
+        load("b", 2.0, "lighting_load", 7963.52, false),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert_eq!(all.rows["a"].current, 34.62);
+    assert_eq!(all.rows["P"].current, 69.25);
+}
+
 /// A main breaker past every conductor's ampacity refuses on the breaker, not the
 /// load: 4000 VA continuous (21.74 A) under a 1600 A override has no conductor that
 /// 2.40.1.4 protects at 1600 A, and the warning must say so, not that no conductor

@@ -152,6 +152,7 @@ mod tests {
             va,
             at: 20.0,
             current: 0.0,
+            current_exact: 0.0,
             conductor_size: 3.5,
             egc_size: Egc::Size(3.5),
             conduit_size: Conduit::Size(15.0),

@@ -22,6 +22,10 @@ pub struct LoadRow {
     pub va: f64,
     pub at: f64,
     pub current: f64,
+    /// The current unrounded, for a panel's total: `current` is rounded to 0.01 A for
+    /// display, and summing the rounded rows drifts a panel total by a hundredth a row.
+    #[serde(skip)]
+    pub current_exact: f64,
     pub conductor_size: f64,
     pub egc_size: Egc,
     pub conduit_size: Conduit,
@@ -412,7 +416,7 @@ fn panel_row<'g>(
             .iter()
             .map(|(_, row)| CircuitTotal {
                 va: row.va,
-                current: row.current,
+                current: row.current_exact,
                 phase: &row.phase,
                 split: split(panel_supply, row.phase_va, row.pair_va),
             })
@@ -467,6 +471,7 @@ fn panel_row<'g>(
         va: totals.va,
         at: main_at,
         current: main_current,
+        current_exact: totals.current,
         conductor_size: main_conductor_size,
         // PEC 2017 Table 2.50.6.13 sizes the EGC on the overcurrent device ahead of it: the main.
         egc_size: egc(node, main_at, main_conductor_size, main_minimum_size),
@@ -651,6 +656,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         va,
         at,
         current: num::round(current, 2),
+        current_exact: current,
         conductor_size,
         egc_size: egc(node, at, conductor_size, minimum_size),
         conduit_size: conduit(
@@ -1530,6 +1536,7 @@ mod tests {
             va,
             at: 20.0,
             current: 0.0,
+            current_exact: 0.0,
             conductor_size: 3.5,
             egc_size: sizing::Egc::Size(3.5),
             conduit_size: sizing::Conduit::Size(15.0),
