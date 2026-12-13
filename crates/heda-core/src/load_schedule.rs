@@ -418,7 +418,7 @@ fn panel_row<'g>(
             })
             .collect::<Vec<_>>(),
     );
-    let feeder = feeder_load(node, &circuits);
+    let feeder = feeder_load(node, &circuits, dwelling_unit_over_150(graph, node));
     let motors = feeder.share.largest_motor.is_some();
     let motor_only = motors && !feeder.share.others;
     let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
@@ -912,7 +912,11 @@ fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
         return true;
     }
     let mut panel = node.parent_id.clone();
+    let mut seen = std::collections::HashSet::new();
     while let Some(id) = panel {
+        if !seen.insert(id.clone()) {
+            break;
+        }
         let sibling = |n: &Node| {
             marked(n)
                 || (n.load_type() == Some(GENERAL_LIGHTING)
@@ -1063,7 +1067,7 @@ fn line_extra(
 /// ceiling the largest motor branch breaker in place of that motor's full-load current
 /// (4.30.5.2(A); App. D Ex. D10). Two motors with the same largest rating count one of
 /// them on a line.
-fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
+fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)], unit_over_150: bool) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
     let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
     // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. Each occupant has
@@ -1084,7 +1088,7 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)]) -> Feeder {
         .iter()
         .map(|(_, row)| {
             let mut lighting = row.feeder.lighting;
-            if let Some(class) = dwelling.filter(|_| own && unit_area > 150.0) {
+            if let Some(class) = dwelling.filter(|_| unit_over_150 || (own && unit_area > 150.0)) {
                 lighting[class] = Lighting::default();
             }
             lighting
@@ -1231,12 +1235,47 @@ fn dwelling_area(node: &Node) -> Option<f64> {
     .then(|| data.quantity.unwrap_or(0.0))
 }
 
+/// Whether `panel` sits inside a dwelling unit over 150 m² (2.20.3.23): the highest panel
+/// above it with its own dwelling general lighting is the unit's root (a unit's panel with
+/// its sub-panels, 2.40.2.4(B)), and the unit's area is all the dwelling lighting in that
+/// panel's subtree. The verdict then holds on every feeder inside the unit, not only the
+/// root's.
+fn dwelling_unit_over_150(graph: &Graph, panel: &Node) -> bool {
+    let mut root: Option<String> = None;
+    let mut above = panel.parent_id.clone();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = above {
+        if !seen.insert(id.clone()) {
+            break;
+        }
+        if graph.children(&id).any(|c| dwelling_area(c).is_some()) {
+            root = Some(id.clone());
+        }
+        above = graph.get(&id).and_then(|n| n.parent_id.clone());
+    }
+    let Some(root) = root else {
+        return false;
+    };
+    let mut area = 0.0;
+    let mut seen = std::collections::HashSet::from([root.clone()]);
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        for child in graph.children(&id) {
+            if seen.insert(child.id.clone()) {
+                area += dwelling_area(child).unwrap_or(0.0);
+                stack.push(child.id.clone());
+            }
+        }
+    }
+    area > 150.0
+}
+
 /// The calculated load, VA, a source carries for `circuits` (each with its row): Article
 /// 2.20's demand factors on all of them together and 25 % of the largest motor
 /// (`Feeder::calculated_va`), as a feeder over them takes it. PEC 2017 7.2.1.4(B) sizes a
 /// standby generator on it, and the service transformer carries it.
 pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
-    feeder_load(&Node::default(), circuits).calculated_va
+    feeder_load(&Node::default(), circuits, false).calculated_va
 }
 
 /// The demand group (`GROUPS`) of a circuit's load, none where it is taken at 100 %:

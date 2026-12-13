@@ -135,6 +135,23 @@ fn a_dwelling_over_150_m2_across_its_sub_panels_keeps_100_percent_2_20_3_23() {
     assert_eq!(at(nodes, "P"), 30.0);
 }
 
+/// 2.20.3.23 (PDF 82, printed 59) puts a dwelling unit over 150 m² at 100 % on its feeder
+/// and service loads, sub-feeders inside the unit included: 10 m² on P and 145 m² on its
+/// sub-panel S1 are one 155 m² unit, so S1's own feeder keeps 3480 VA, 15.13 A → 20 A,
+/// not Table 2.20.3.3's 3168 VA, 13.77 A → 15 A.
+#[test]
+fn a_sub_feeder_inside_a_dwelling_over_150_m2_keeps_100_percent_2_20_3_23() {
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 10.0, false),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 145.0, false),
+    ];
+    assert_eq!(at(nodes.clone(), "P"), 20.0);
+    assert_eq!(at(nodes, "S1"), 20.0);
+}
+
 #[test]
 fn dwelling_lighting_only_on_sub_panels_stays_separate_units() {
     // Two 125 m² units on their own panels under P, none on P (an apartment feeder): each
