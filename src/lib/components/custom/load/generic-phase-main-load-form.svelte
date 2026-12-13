@@ -437,7 +437,7 @@
 					{#snippet children(field)}
 						<div class="flex min-w-0 flex-col gap-2">
 							<Label class={cn(field.errors && 'text-destructive')}>Continuous</Label>
-							<!-- PEC 2017 Art. 1.0: 3 hours or more, a fact of the site, so presets leave it editable. -->
+							<!-- PEC 2017 Article 1.1 ("Continuous Load" defined there): 3 hours or more, a fact of the site, so presets leave it editable. -->
 							<div class="flex h-9 items-center">
 								<Checkbox
 									checked={is_heating || (field.input ?? false)}
