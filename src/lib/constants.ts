@@ -203,7 +203,7 @@ export const load_type_to_quantity_label = {
 	[default_load_types.GENERAL_LIGHTING]: 'Floor area'
 } as const as Record<LoadType, QuantityLabel>;
 
-// PEC 2017 App. D Ex. D14 step 3: source short-circuit level of the Metro Manila grid.
+// PEC 2017 App. D Ex. D14 step 3: the 34.5 kV Meralco line's 1000 MVA short-circuit capacity, in kVA.
 export const METRO_MANILA_UTILITY_SC_KVA = 1_000_000;
 
 export const DEFAULT_THREE_PHASE_TYPES_ENUMS = toLabelValueArray(default_three_phase_types);

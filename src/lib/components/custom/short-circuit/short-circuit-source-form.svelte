@@ -19,7 +19,7 @@
 			label: 'Utility short-circuit level',
 			unit: 'kVA',
 			placeholder: '1000000',
-			hint: 'From the utility; 1,000,000 for Metro Manila (Ex. D14 step 3).'
+			hint: 'From the utility; Ex. D14 step 3 takes a 34.5 kV Meralco line at 1000 MVA (1,000,000 kVA).'
 		},
 		{
 			path: ['transformer_kva'],
