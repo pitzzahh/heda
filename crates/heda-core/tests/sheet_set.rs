@@ -560,7 +560,7 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
     );
     // What heda does not size, each with its clause.
     assert!(has(
-        "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size."
+        "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size; elevator selective coordination (6.20.7.2); fire pump feeder-source transformers (6.95.1.3(C)); health care life-safety branch coordination under Article 7.0 (5.17.3.2)."
     ));
 }
 

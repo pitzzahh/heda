@@ -138,7 +138,7 @@ pub fn line_currents_text(lines: LineCurrent) -> String {
 /// What heda does not size, with the clause each is sized by: the general note of the
 /// sheet set and the workbook. Compressors, capacitors, elevators, welders and nonlinear
 /// neutrals it sizes (equipment kinds, the panel's nonlinear-loads box).
-pub const NOT_COVERED: &str = "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size.";
+pub const NOT_COVERED: &str = "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size; elevator selective coordination (6.20.7.2); fire pump feeder-source transformers (6.95.1.3(C)); health care life-safety branch coordination under Article 7.0 (5.17.3.2).";
 
 /// The caveat on a wiring note that names PVC conduit.
 pub const PVC_CAVEAT: &str = "PVC conduit is not for health care patient care spaces (metal raceway, PEC 2017 5.17.2.4(A)) or hazardous locations (5.0 to 5.16).";
