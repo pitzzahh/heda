@@ -205,7 +205,7 @@ export const load_type_to_varies_label = {
 	[default_load_types.HEATING_EQUIPMENT]: 'Unit Wattage',
 	[default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER]: 'Horsepower Rating',
 	[default_load_types.THREE_P_MOTOR__RATED_CURRENT]: 'Current Rating',
-	[default_load_types.THREE_P_EQUIPMENT]: 'Unit Wattage'
+	[default_load_types.THREE_P_EQUIPMENT]: 'Unit VA'
 } as const satisfies Record<LoadType, VariesLabel>;
 
 export const load_type_to_quantity_label = {

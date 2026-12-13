@@ -13,7 +13,8 @@
 </script>
 
 <script lang="ts">
-	import { Field } from '@formisch/svelte';
+	import { Field, getInput } from '@formisch/svelte';
+	import { default_load_types } from '#lib/constants.js';
 	import { CaretUpDownIcon, CheckIcon } from '#lib/assets/icons.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -30,6 +31,7 @@
 	let { form, load_type, varies_label, hp_currents }: Props = $props();
 
 	const hp_options = $derived(hp_currents.map(([hp]) => hp));
+	const selected_load_type = $derived(getInput(form, { path: ['load_type'] }));
 
 	let open = $state(false);
 	const trigger_id = useId();
@@ -118,10 +120,22 @@
 					value={(field.input ?? '') as string}
 					placeholder="Enter {varies_label.toLowerCase()}"
 				/>
-				{#if varies_label === 'Unit VA'}
+				{#if selected_load_type === default_load_types.THREE_P_EQUIPMENT}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Volt-amperes, not watts: nameplate amps × line voltage × 1.732 (400 V on 3P-Y, 230 V on
+						delta).
+					</p>
+				{:else if varies_label === 'Unit VA'}
 					<p class="text-[0.8rem] text-muted-foreground">
 						Volt-amperes, not lamp watts: a luminaire at its maximum VA rating (PEC 2017
 						2.20.2.5(D)), ballasts and LED drivers by their ampere ratings (2.20.2.9(B)).
+					</p>
+				{/if}
+				{#if selected_load_type === default_load_types.ONE_P_MOTOR__RATED_CURRENT || selected_load_type === default_load_types.THREE_P_MOTOR__RATED_CURRENT}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Motor conductors are sized on the table full-load current (PEC 2017 4.30.1.6(A)(1),
+						Tables 4.30.14.2 and 4.30.14.4), not nameplate amps: the horsepower motor types take the
+						table value.
 					</p>
 				{/if}
 			{/if}
