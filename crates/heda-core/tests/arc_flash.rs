@@ -169,7 +169,8 @@ fn ieee_1584_2002_leaves_out_single_phase_and_small_240_v_systems() {
         ),
     ]);
     assert_eq!(rows[0].status, Status::SinglePhase);
-    // Below 240 V on a transformer under 125 kVA: IEEE 1584-2002 does not require it.
+    // Below 240 V on a transformer under 125 kVA: outside IEEE 1584-2002's model (its
+    // scope note, not a PEC exemption; the sheet words it so).
     let (rows, _) = study(vec![
         root("three_phase_delta", 112.5),
         panel(

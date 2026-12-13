@@ -1105,11 +1105,18 @@ fn arc_flash_status_label(status: arc_flash::Status) -> &'static str {
         arc_flash::Status::Computed { .. } => "",
         arc_flash::Status::ClearingTimeNotSet => "Clearing time not set",
         arc_flash::Status::NoFaultCurrent => "No fault current: enter the source",
-        arc_flash::Status::SinglePhase => "Single-phase: outside IEEE 1584-2002 (three-phase)",
-        arc_flash::Status::Below240VUnder125Kva => {
-            "Below 240 V, under 125 kVA: not required by IEEE 1584-2002"
+        // Outside IEEE 1584-2002's model is not an exemption: PEC 2017 1.3.2.1(F)(6)
+        // requires the assessment and names no scope exceptions, so PPE stays the
+        // engineer's to determine.
+        arc_flash::Status::SinglePhase => {
+            "Single-phase: outside the IEEE 1584-2002 model (three-phase); PPE by the engineer"
         }
-        arc_flash::Status::OutsideRange => "Fault outside IEEE 1584-2002's 0.7-106 kA",
+        arc_flash::Status::Below240VUnder125Kva => {
+            "Below 240 V, under 125 kVA: outside the IEEE 1584-2002 model; PPE by the engineer"
+        }
+        arc_flash::Status::OutsideRange => {
+            "Fault outside IEEE 1584-2002's 0.7-106 kA model; PPE by the engineer"
+        }
     }
 }
 
