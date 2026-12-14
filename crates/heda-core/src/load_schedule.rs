@@ -468,6 +468,18 @@ fn panel_row<'g>(
     let feeder = feeder_load(node, &circuits, dwelling_unit_over_150(graph, node));
     let motors = feeder.share.has_motor();
     let motor_only = motors && !feeder.share.others;
+    // Service equipment: a panel directly on the supply when it is the service (as the
+    // arc-flash label reads it too). Its main is the service disconnecting means, which
+    // PEC 2017 2.30.6.10 gives a minimum rating only, and Article 2.30 governs it: not
+    // 4.30.5.2(A)'s motor feeder ceiling, which caps the devices of feeders.
+    let service = graph.root().is_some_and(|root| {
+        node.parent_id.as_deref() == Some(root.id.as_str())
+            && root
+                .highest_unit_form
+                .as_ref()
+                .and_then(|form| form.is_service)
+                != Some(false)
+    });
     let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
     let service_minimum = service_minimum(graph, node, memo);
     let service_at = trip.max(service_minimum);
@@ -545,7 +557,8 @@ fn panel_row<'g>(
     if feeder.share.fire_pump {
         breaker_notes.push(FIRE_PUMP_MAIN.to_owned());
     }
-    if motors && overridden_at.is_some() && main_at > feeder.ceiling + 1e-9 {
+    // A service main is no motor feeder (2.30.6.10): an overridden one is not capped here.
+    if motors && !service && overridden_at.is_some() && main_at > feeder.ceiling + 1e-9 {
         breaker_warnings.push(format!(
             "The {main_at} A main is over the {} A ceiling of PEC 2017 4.30.5.2(A) for a motor feeder (the largest branch breaker plus the other motors' full-load currents)",
             num::round(feeder.ceiling, 2)

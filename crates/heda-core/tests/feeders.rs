@@ -341,6 +341,32 @@ fn an_overridden_main_is_checked_against_the_motor_feeder_ceiling() {
     assert!(warning(1600.0).is_some_and(|w| w.contains("4.30.5.2(A)")));
 }
 
+/// PEC 2017 2.30.6.10 (PDF p. 102): the service disconnecting means has a rating not
+/// less than the calculated load, a minimum only, and Article 2.30 governs it: an
+/// overridden service main is not flagged against 4.30.5.2(A)'s motor feeder ceiling
+/// (the same panel one level down, or on a supply that is no service, still is).
+#[test]
+fn an_overridden_service_main_is_not_capped_by_the_motor_feeder_ceiling() {
+    let warning = |is_service: Option<bool>| {
+        let mut p = panel("one_phase");
+        p["overrided_at"] = json!(1600);
+        let supply = json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "one_phase", "is_service": is_service } });
+        let nodes = vec![
+            supply,
+            p,
+            load("m", 1.0, "one_phase_motor_rated_current", 12.0, false),
+        ];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["P"]
+            .breaker_warning
+            .clone()
+    };
+    assert_eq!(warning(None), None);
+    assert_eq!(warning(Some(true)), None);
+    assert!(warning(Some(false)).is_some_and(|w| w.contains("4.30.5.2(A)")));
+}
+
 /// 2.15.1.2(A)(1), 4.30.2.4: an overridden main conductor still carries the feeder load.
 /// The same 12 A motor and 4000 VA of continuous lighting are 36.74 A; a 2.0 mm²
 /// conductor (15 A) does not, 8 mm² (40 A) does.
