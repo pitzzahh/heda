@@ -1,9 +1,7 @@
 import { default_load_types, default_phases, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
 import { getCatalog } from '#lib/core/catalog.js';
 import type { MotorTable } from '#lib/types/catalog.js';
-
-/** A motor's type and, for a low-speed synchronous one, its power factor. */
-type Motor = { motor_type?: string; synchronous_power_factor?: number };
+import type { Motor } from '#lib/types/load.js';
 
 /**
  * Horsepower → full-load current table of a motor type under a supply: PEC 2017

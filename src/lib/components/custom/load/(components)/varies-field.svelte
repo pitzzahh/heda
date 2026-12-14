@@ -32,6 +32,7 @@
 
 	const hp_options = $derived(hp_currents.map(([hp]) => hp));
 	const selected_load_type = $derived(getInput(form, { path: ['load_type'] }));
+	const selected_equipment = $derived(getInput(form, { path: ['equipment'] }));
 
 	let open = $state(false);
 	const trigger_id = useId();
@@ -131,7 +132,17 @@
 						2.20.2.5(D)), ballasts and LED drivers by their ampere ratings (2.20.2.9(B)).
 					</p>
 				{/if}
-				{#if selected_load_type === default_load_types.ONE_P_MOTOR__RATED_CURRENT || selected_load_type === default_load_types.THREE_P_MOTOR__RATED_CURRENT}
+				{#if selected_equipment === 'hermetic_compressor'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						A hermetic motor-compressor is sized on this rated-load current, not the table full-load
+						current: conductors at 125 % (PEC 2017 4.40.4.2), breaker at 175 % (4.40.3.2(A)).
+					</p>
+				{:else if selected_equipment === 'elevator'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						An elevator motor's conductors are sized at 140 % of this nameplate current (PEC 2017
+						6.20.2.3(A)), not the table full-load current.
+					</p>
+				{:else if selected_load_type === default_load_types.ONE_P_MOTOR__RATED_CURRENT || selected_load_type === default_load_types.THREE_P_MOTOR__RATED_CURRENT}
 					<p class="text-[0.8rem] text-muted-foreground">
 						Motor conductors are sized on the table full-load current (PEC 2017 4.30.1.6(A)(1),
 						Tables 4.30.14.2 and 4.30.14.4), not nameplate amps: the horsepower motor types take the

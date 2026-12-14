@@ -2,8 +2,9 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-const { addNode, toast_error } = vi.hoisted(() => ({
+const { addNode, updateNode, toast_error } = vi.hoisted(() => ({
 	addNode: vi.fn(),
+	updateNode: vi.fn(async () => ({})),
 	toast_error: vi.fn()
 }));
 
@@ -13,11 +14,12 @@ vi.mock('$app/state', () => ({
 
 vi.mock('#lib/db/mutations/index.js', () => ({
 	addNode,
-	updateNode: vi.fn()
+	updateNode
 }));
 
 vi.mock('#lib/db/queries/index.js', () => ({
-	checkNodeExists: () => false
+	checkNodeExists: () => false,
+	getNode: () => undefined
 }));
 
 vi.mock('svelte-sonner', () => ({
@@ -42,6 +44,7 @@ Object.defineProperty(Element.prototype, 'animate', {
 
 import { DEFAULT_LOADS } from '#lib/constants.js';
 import LoadFormFixture from './generic-phase-main-load-form.fixture.svelte';
+import LoadFormEditFixture from './generic-phase-main-load-form-edit.fixture.svelte';
 import { synchronousPfApplies, withoutStaleNameplate } from './generic-phase-main-load-form.svelte';
 
 const MOTOR_EQUIPMENT = ['hermetic_compressor', 'elevator', 'fire_pump'];
@@ -153,6 +156,25 @@ describe('GenericPhaseMainLoadForm', () => {
 		unmount(component);
 	});
 
+	test('a load with no continuous key (an upgraded v1 file) still saves', async () => {
+		const component = mount(LoadFormEditFixture, { target: document.body });
+		flushSync();
+		// The Continuous box is hidden on a motor, so nothing can tick it: the form must
+		// hold the engine's reading of an absent key (continuous) itself.
+		document
+			.querySelector('form')
+			?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		flushSync();
+		expect(toast_error).not.toHaveBeenCalledWith('Form is invalid');
+		expect(updateNode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				load_data: expect.objectContaining({ continuous: true })
+			})
+		);
+		unmount(component);
+	});
+
 	test('a load that stops being a motor drops its nameplate (PEC 2017 4.30.3.2(A)(1))', () => {
 		const nameplate = { nameplate_current: 31.6, nameplate_marked: true };
 		const typed = { ...nameplate, motor_type: 'wound_rotor' };
@@ -231,6 +253,14 @@ describe('GenericPhaseMainLoadForm', () => {
 			MOTOR_EQUIPMENT
 		);
 		expect(lighting.continuous).toBe(false);
+	});
+
+	test('equipment never stays on general lighting, where its field is hidden', () => {
+		const stale = withoutStaleNameplate(
+			{ load_type: 'general_lighting', equipment: 'welder' },
+			MOTOR_EQUIPMENT
+		);
+		expect(JSON.parse(JSON.stringify(stale))).toEqual({ load_type: 'general_lighting' });
 	});
 
 	test('equipment stays only on a load of its kind, motor or not', () => {

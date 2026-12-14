@@ -1,6 +1,7 @@
 <script lang="ts" module>
 	import { default_load_types, default_phases, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
 	import type { MotorTable } from '#lib/types/catalog.js';
+	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 
 	interface Props {
 		closeDialog: () => void;
@@ -46,10 +47,16 @@
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
 	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
-	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not, and
-	 * a power factor only on a low-speed synchronous motor. */
+	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not,
+	 * and never on general lighting (its field is hidden there), and a power factor only
+	 * on a low-speed synchronous motor. */
 	export function withoutStaleNameplate<
-		T extends { load_type: string; equipment?: string; motor_type?: string }
+		T extends { load_type: string } & Partial<
+			Pick<
+				GenericPhaseMainLoadSchema,
+				'equipment' | 'motor_type' | 'synchronous_power_factor' | 'continuous'
+			>
+		>
 	>(load_data: T, motor_equipment: readonly string[]): T {
 		// Fixed space heating is a continuous load whatever the box says (PEC 2017
 		// 4.24.1.3(B)): store it true so the file says what the engine sizes at.
@@ -64,8 +71,9 @@
 			load_data = { ...load_data, synchronous_power_factor: undefined };
 		if (
 			load_data.equipment &&
-			motor_equipment.includes(load_data.equipment) !==
-				MOTOR_LOAD_TYPES.includes(load_data.load_type)
+			(load_data.load_type === default_load_types.GENERAL_LIGHTING ||
+				motor_equipment.includes(load_data.equipment) !==
+					MOTOR_LOAD_TYPES.includes(load_data.load_type))
 		)
 			load_data = { ...load_data, equipment: undefined };
 		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
@@ -124,7 +132,6 @@
 	import { GENERIC_PHASE_MAIN_LOAD_SCHEMA } from '#lib/validators/load.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { getCatalog } from '#lib/core/catalog.js';
-	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 	import { page } from '$app/state';
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
 	import { checkNodeExists, getNode } from '#lib/db/queries/index.js';
@@ -169,7 +176,10 @@
 			varies:
 				(horsepowerTable(load_data.load_type, parent_phase) && load_data.horsepower) ||
 				horsepowerOfCurrent(load_data.load_type, load_data.varies, parent_phase),
-			continuous: node_to_edit.load_data.continuous,
+			// Absent (an upgraded v1 file) reads as continuous in the engine, so the form
+			// starts there: the box (hidden on a motor) can hold the required boolean
+			// the schema asks for, and saving an untouched load keeps its sizing.
+			continuous: node_to_edit.load_data.continuous ?? true,
 			dwelling_circuit: node_to_edit.load_data.dwelling_circuit as DwellingCircuit | undefined,
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
