@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0-11] - 2026-12-14
+
+### Changed
+
+- A schedule pass indexes the project root instead of scanning every node for it: large projects calculate faster, with the same results
+
 ## [2.9.0-10] - 2026-12-14
 
 Files saved by this version are migrated to PEC revision 7 when opened: a low-speed synchronous motor picked by horsepower records the 80 % power factor column (Table 4.30.14.4 note 1), and the stored terminal temperature is dropped, every termination being sized by 1.10.1.15(C)(1).
