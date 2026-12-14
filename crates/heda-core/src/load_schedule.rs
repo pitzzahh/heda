@@ -552,10 +552,12 @@ fn panel_row<'g>(
         ));
     }
     // No standard rating between the load and the 4.30.5.2(A) ceiling (the two fall
-    // between adjacent ratings): 2.15.1.3's "not less than the load" puts the main a
-    // rating over the ceiling; say so.
+    // between adjacent ratings): 2.15.1.3's "not less than the load" puts the computed
+    // main a rating over the ceiling. A note, not a warning: heda chose this rating and
+    // no rating fits, so the AT is not an error (an overridden main over the ceiling,
+    // above, still is).
     if motors && !motor_only && overridden_at.is_none() && trip > feeder.ceiling + 1e-9 {
-        breaker_warnings.push(format!(
+        breaker_notes.push(format!(
             "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load",
             num::round(feeder.load, 2),
             num::round(feeder.ceiling, 2)

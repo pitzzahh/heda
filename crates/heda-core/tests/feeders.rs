@@ -409,9 +409,11 @@ fn a_motor_feeder_breaker_past_its_ceiling_says_so() {
     let mut session = Session::default();
     let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
     assert_eq!(row.at, 1200.0);
-    let warning = row.breaker_warning.expect("breaker warning");
-    assert!(warning.contains("1015 A ceiling"), "{warning}");
-    assert!(warning.contains("1200 A main"), "{warning}");
+    // A computed main no rating fits under is a note, not an error: its AT draws no red.
+    assert_eq!(row.breaker_warning, None);
+    let note = row.breaker_note.expect("breaker note");
+    assert!(note.contains("1015 A ceiling"), "{note}");
+    assert!(note.contains("1200 A main"), "{note}");
 }
 
 /// Opening a file whose tree the edit rules refuse (a 3P-Y panel under a delta
