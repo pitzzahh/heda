@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0-10] - 2026-12-14
+
+Files saved by this version are migrated to PEC revision 7 when opened: a low-speed synchronous motor picked by horsepower records the 80 % power factor column (Table 4.30.14.4 note 1), and the stored terminal temperature is dropped, every termination being sized by 1.10.1.15(C)(1).
+
+### Added
+
+- A load records the equipment it is: hermetic motor-compressors are protected by 4.40.3.2(A), capacitor conductors sized at 135 % (4.60.1.8(A)), elevator motor conductors at 140 % (6.20.2.3(A)) and arc welders by 6.30.2; fire pump and X-ray breakers are left to the engineer
+- Low-speed synchronous motors are sized at their power factor
+- A nonlinear wye neutral counts as a current-carrying conductor
+- A main of 1200 A or more is noted for arc-energy reduction (2.40.7.8)
+- Rows say why a breaker or conductor is not sized, and exports number the row warnings and voltage-drop notes under each table and say what heda does not size
+
+### Changed
+
+- Breaker and conductor notes are shown apart from errors, and every finding on a breaker shows
+- A computed main past the motor feeder ceiling, where no standard rating fits between load and ceiling (4.30.5.2(A)), is a note, and its conductors are sized so the main protects them (4.30.5.2(B))
+- An overridden main past the motor ceiling, a service main included, is flagged where it does not protect its conductors (4.30.5.2(B), 2.30.7.1(A))
+- Short-circuit impedances add as phasors, line-to-ground faults below the root take the phase-and-neutral loop, and 400Y breakers under three poles are checked against the line-to-ground fault
+- A wye feeder's voltage drop includes its neutral return
+- Ampere-frame choices, insulations, table power factors and the TW limit come from the engine
+- The sample projects draw nothing red: their incoming sections are sized by heda on parallel sets, their general lighting runs on 20 A circuits
+- Frontend dependencies updated (SvelteKit, Valibot)
+
+### Fixed
+
+- Sizing snaps currents and ampacities before picking a standard rating, sizes a cooking appliance circuit on its breaker rating, takes no next rating up on transformer secondary conductors, sizes a synchronous motor picked by horsepower on its own column and keeps the 15 A floor under the compressor 225 % ceiling
+- The 25 % motor adder goes on each line's largest motor, through sub-panels too
+- Dwelling demand factors apply to dwelling units only, a dwelling unit's area carries across its sub-panels, and one over 150 m² keeps 100 % on its sub-feeders
+- A panel total rounds once, and a supply that does not match shows on the row
+- The 1.10.1.17(B) arc-flash label reads frame or trip, whichever is larger, and out-of-model statuses are not exemptions
+- Exports dash an unsized breaker rating, leave a non-finite phase VA cell empty and wrap notes to the sheet's width
+- Voltage drop leaves the total unknown for an unlisted size and says when a run has no length
+- Forms read 3P equipment in VA, give units on length, ambient, floor area and unit load, keep heat continuous, hide the Continuous box for motors and show the supplying panel's phase
+
 ## [2.9.0-9] - 2026-12-05
 
 Files saved by this version are migrated to PEC revision 5 when opened: rows named after the dryer preset are marked as dryers.
