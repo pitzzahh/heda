@@ -1,8 +1,9 @@
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';
-import type { ColumnDef } from '@tanstack/table-core';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import type { ColumnDef } from '#lib/types/table.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import VdCurrentCell from '../(components)/vd-current-cell.svelte';
 import { ActionsColumnDropdown } from '../(components)/index.js';
+import { dashIfNone } from '#lib/utils/format.js';
 
 export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 	{
@@ -31,9 +32,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 			{
 				accessorKey: 'conductor_size',
 				header: () => 'Size (mm²)',
-				cell: (info) => {
-					return info.getValue();
-				}
+				cell: (info) => dashIfNone(info.getValue())
 			}
 		]
 	},
@@ -42,7 +41,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 		columns: [
 			{
 				accessorKey: 'z',
-				cell: (info) => info.getValue(),
+				cell: (info) => dashIfNone(info.getValue()),
 				header: () => '(Ω/305m)'
 			}
 		]
@@ -63,7 +62,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 			{
 				accessorKey: 'current',
 				cell: (info) => {
-					const current = info.getValue();
+					const current = info.getValue<number>();
 					const node = info.row.original;
 
 					return renderComponent(VdCurrentCell, {
@@ -81,7 +80,7 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 		columns: [
 			{
 				accessorKey: 'actual_z',
-				cell: (info) => info.getValue(),
+				cell: (info) => dashIfNone(info.getValue()),
 				header: () => '(Ω)'
 			}
 		]
@@ -91,12 +90,12 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 		columns: [
 			{
 				accessorKey: 'voltage_per_segment',
-				cell: (info) => info.getValue(),
+				cell: (info) => dashIfNone(info.getValue()),
 				header: () => 'Per Segment'
 			},
 			{
 				accessorKey: 'voltage_at_end_circuit',
-				cell: (info) => info.getValue(),
+				cell: (info) => dashIfNone(info.getValue()),
 				header: () => 'At End Circuit'
 			}
 		]
@@ -104,12 +103,18 @@ export const voltageDropColumns = <T extends VoltageDrop>(): ColumnDef<T>[] => [
 	{
 		header: 'VOLTAGE AT RECEIVING END (V)',
 		accessorKey: 'voltage_at_receiving_end',
-		cell: (info) => info.getValue()
+		cell: (info) => dashIfNone(info.getValue())
 	},
 	{
 		header: 'PERCENT VOLTAGE DROP (%)',
 		accessorKey: 'percent_voltage_drop',
-		cell: (info) => info.getValue()
+		cell: (info) => dashIfNone(info.getValue())
+	},
+	{
+		// 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2: recommendations, shown as notes.
+		header: 'NOTES',
+		accessorKey: 'notes',
+		cell: (info) => info.getValue<string[] | undefined>()?.join('; ') ?? ''
 	},
 
 	{

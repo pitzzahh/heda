@@ -2,6 +2,9 @@
 	interface Props {
 		at: string;
 		has_greater_child_at: boolean;
+		/** What a rule asks of this main (the engine's breaker note), shown plainly beside
+		 * a greater child AT's error. */
+		note?: string;
 	}
 </script>
 
@@ -10,7 +13,8 @@
 	import { cn } from '#lib/utils/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 
-	let { at, has_greater_child_at }: Props = $props();
+	let { at, has_greater_child_at, note }: Props = $props();
+	const has_note = $derived(!!note);
 </script>
 
 <Tooltip.Root>
@@ -19,7 +23,7 @@
 			{at}
 			<InfoIcon
 				class={cn('size-3.5', {
-					hidden: !has_greater_child_at
+					hidden: !has_greater_child_at && !has_note
 				})}
 			/>
 		</p>
@@ -27,6 +31,10 @@
 	{#if has_greater_child_at}
 		<Tooltip.Content class="bg-destructive text-destructive-foreground">
 			The AT of this unit should be greater than its loads
+		</Tooltip.Content>
+	{:else if note}
+		<Tooltip.Content>
+			{note}
 		</Tooltip.Content>
 	{/if}
 </Tooltip.Root>

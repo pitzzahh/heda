@@ -3,10 +3,12 @@
 		CheckIcon,
 		CircleNotchIcon,
 		ExportIcon,
+		FilePdfIcon,
 		HouseIcon,
 		LockKeyIcon,
 		FloppyDiskIcon,
-		TableIcon
+		TableIcon,
+		XIcon
 	} from '#lib/assets/icons.js';
 	import type { Node } from '#lib/types/db.js';
 
@@ -23,6 +25,8 @@
 	import { UndoRedoButtons } from './(components)/index.js';
 	import { exportToExcel } from '#lib/helpers/export/index.js';
 	import { showInFolderAction } from '#lib/helpers/file/reveal.js';
+	import { UNTITLED_PROJECT_NAME } from '#lib/helpers/file/library.js';
+	import { isAndroidApp } from '#lib/helpers/platform.js';
 	import type { ButtonState } from '#lib/types/misc.js';
 	import {
 		allowProjectFolder,
@@ -38,10 +42,13 @@
 	import { Portal } from 'bits-ui';
 	import { cn } from '#lib/utils/index.js';
 	import PasswordDialog from '../password-dialog.svelte';
+	import SheetSetDialog from '../sheet-set-dialog.svelte';
 	import { getAllChildNodes, getCurrentProject } from '#lib/db/queries/index.js';
 	import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 	import { untrack } from 'svelte';
+	import { useSidebar } from '#lib/components/ui/sidebar/index.js';
 	let { root_node }: Props = $props();
+	const sidebar = useSidebar();
 
 	let component_state = $state({
 		export_to_excel: 'idle' as ButtonState,
@@ -80,6 +87,7 @@
 	}
 
 	let share_open = $state(false);
+	let sheet_set_open = $state(false);
 	let share_error = $state<string | null>(null);
 	let share_busy = $state(false);
 
@@ -91,13 +99,20 @@
 		try {
 			const current = getCurrentProject();
 			if (!current) throw new Error('No project found');
-			const path = await saveDialog({
-				filters: [{ name: 'Heda file', extensions: [EXTENSION] }]
-			});
+			const path = await saveDialog(
+				android
+					? {
+							// Android's picker types files by MIME, and has none for .heda.
+							defaultPath: `${project_state.current_project_name || UNTITLED_PROJECT_NAME}.${EXTENSION}`,
+							filters: [{ name: 'Heda file', extensions: ['application/octet-stream'] }]
+						}
+					: { filters: [{ name: 'Heda file', extensions: [EXTENSION] }] }
+			);
 			if (!path) return;
-			const file_path = path.endsWith(`.${EXTENSION}`) ? path : `${path}.${EXTENSION}`;
+			// Android returns a content:// document, which takes no extension and has no folder.
+			const file_path = android || path.endsWith(`.${EXTENSION}`) ? path : `${path}.${EXTENSION}`;
 			// The dialog granted only the picked path, which may lack the extension.
-			await allowProjectFolder(file_path);
+			if (!android) await allowProjectFolder(file_path);
 			await writeEncryptedFile(
 				{ project: current, nodes: getAllChildNodes(current.root_node_id, true) },
 				password,
@@ -132,6 +147,8 @@
 		last_autosaved_version = version;
 		untrack(handleSave);
 	});
+
+	const android = isAndroidApp();
 </script>
 
 <svelte:window
@@ -277,6 +294,10 @@
 							/>
 							Export whole project voltage drop</DropdownMenu.Item
 						>
+						<DropdownMenu.Item onclick={() => (sheet_set_open = true)}>
+							<FilePdfIcon class="mr-0.5 block h-4 w-4" />
+							Export sheet set (PDF)</DropdownMenu.Item
+						>
 						<DropdownMenu.Item onclick={() => (share_open = true)}>
 							<LockKeyIcon class="mr-0.5 block h-4 w-4" />
 							Export password-protected copy</DropdownMenu.Item
@@ -292,7 +313,23 @@
 			</div>
 		{/snippet}
 	</svelte:boundary>
+	{#if sidebar.isMobile}
+		<!-- Full width on phones: no backdrop is left to tap, so it closes here. -->
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			class="ml-auto"
+			aria-label="Close sidebar"
+			onclick={() => sidebar.setOpenMobile(false)}
+		>
+			<XIcon class="size-4" />
+		</Button>
+	{/if}
 </div>
+
+{#if sheet_set_open}
+	<SheetSetDialog bind:open={sheet_set_open} />
+{/if}
 
 <PasswordDialog
 	bind:open={share_open}

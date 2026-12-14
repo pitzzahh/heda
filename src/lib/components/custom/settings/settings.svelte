@@ -33,6 +33,10 @@
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Update } from '@tauri-apps/plugin-updater';
+	import { isAndroidApp, isPreviewVersion } from '#lib/helpers/platform.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { FlaskIcon } from '#lib/assets/icons.js';
+	import { version } from '#lib/version.js';
 	import { PreferencesSection, ProjectSection, UpdatesSection } from './(components)/index.js';
 
 	const component_state = new PersistedState<Pick<SettingsComponentType, 'active_setting'>>(
@@ -46,6 +50,13 @@
 
 	// Open/close is session-only: a persisted dialog would reopen on every load.
 	let settings_open = $state(false);
+
+	// The Android app has no in-app updater: it updates through a new APK.
+	const show_updates = !isAndroidApp();
+	const is_preview = isPreviewVersion(version);
+	const nav_items = show_updates
+		? settings_links.nav
+		: settings_links.nav.filter((item) => item.name !== 'Updates');
 </script>
 
 <Dialog.Root bind:open={settings_open}>
@@ -61,7 +72,9 @@
 			<Tooltip.Content>Settings</Tooltip.Content>
 		</Tooltip.Root>
 	</Tooltip.Provider>
-	<Dialog.Content class="w-full overflow-hidden p-0 md:max-h-125 md:max-w-175 lg:max-w-200">
+	<Dialog.Content
+		class="w-full overflow-hidden p-0 max-lg:p-0 md:max-h-125 md:max-w-175 lg:max-w-200"
+	>
 		<Dialog.Title class="sr-only">Settings</Dialog.Title>
 		<Dialog.Description class="sr-only">Customize your settings here.</Dialog.Description>
 		<Sidebar.Provider
@@ -73,7 +86,7 @@
 					<Sidebar.Group>
 						<Sidebar.GroupContent>
 							<Sidebar.Menu>
-								{#each settings_links.nav as item (item.name)}
+								{#each nav_items as item (item.name)}
 									<Sidebar.MenuItem>
 										<Sidebar.MenuButton
 											isActive={item.name === component_state.current.active_setting}
@@ -100,7 +113,27 @@
 				<header
 					class="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12"
 				>
-					<div class="flex items-center gap-2 px-4">
+					<!-- Phones: the side nav is hidden, so the sections switch here. -->
+					<nav class="flex gap-1 overflow-x-auto px-4 md:hidden" aria-label="Settings sections">
+						{#each nav_items as item (item.name)}
+							<button
+								type="button"
+								class={buttonVariants({
+									size: 'sm',
+									variant:
+										item.name === component_state.current.active_setting ? 'secondary' : 'ghost'
+								})}
+								aria-current={item.name === component_state.current.active_setting
+									? 'page'
+									: undefined}
+								onclick={() => (component_state.current.active_setting = item.name)}
+							>
+								<item.icon />
+								{item.name}
+							</button>
+						{/each}
+					</nav>
+					<div class="hidden items-center gap-2 px-4 md:flex">
 						<Breadcrumb.Root>
 							<Breadcrumb.List>
 								<Breadcrumb.Item class="hidden md:block">
@@ -119,11 +152,22 @@
 
 				{#key component_state.current.active_setting}
 					<div class="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
+						{#if is_preview}
+							<!-- On every section: preview builds go to testers, never to real designs. -->
+							<Alert.Root variant="warning">
+								<FlaskIcon class="size-4" />
+								<Alert.Title>Preview build · v{version}</Alert.Title>
+								<Alert.Description>
+									Not production ready. Results can change between previews and may be wrong; check
+									them against PEC 2017 before using them on a real design.
+								</Alert.Description>
+							</Alert.Root>
+						{/if}
 						{#if component_state.current.active_setting === 'Project'}
 							<ProjectSection close_settings={() => (settings_open = false)} />
 						{:else if component_state.current.active_setting === 'Preferences'}
 							<PreferencesSection />
-						{:else if component_state.current.active_setting === 'Updates'}
+						{:else if component_state.current.active_setting === 'Updates' && show_updates}
 							<UpdatesSection bind:update_state bind:app_update />
 						{/if}
 					</div>

@@ -6,7 +6,10 @@
 	const TABS = [
 		{ value: 'load-sched', label: 'Load Schedule' },
 		{ value: 'voltage-drop', label: 'Voltage Drop' },
-		{ value: 'short-circuit', label: 'Short Circuit' }
+		{ value: 'short-circuit', label: 'Short Circuit' },
+		{ value: 'riser', label: 'Riser' },
+		{ value: 'coordination', label: 'Coordination' },
+		{ value: 'arc-flash', label: 'Arc Flash' }
 	] as const;
 	type TabValue = (typeof TABS)[number]['value'];
 </script>
@@ -16,14 +19,13 @@
 	import { DataTable } from '#lib/components/custom/table/index.js';
 	import { page } from '$app/state';
 	import { DEFAULT_PHASES, default_phases } from '#lib/constants.js';
-	import { supplyPhaseOf } from '#lib/utils/computations/index.js';
-	import { threePhaseWyeCols } from '#lib/components/custom/table/three-phase-wye-cols.js';
+	import { isThreePhaseSupply, supplyPhaseOf } from '#lib/utils/computations/index.js';
+	import { threePhaseCols } from '#lib/components/custom/table/three-phase-cols.js';
 	import { getOptionLabel } from '#lib/utils/format.js';
 	import { onePhaseMainOrWyeCols } from '#lib/components/custom/table/one-phase-load-cols/one-phase-main-or-wye-cols.js';
 	import {
 		getComputedLoads,
-		getComputedShortCircuits,
-		peekComputedShortCircuits,
+		getComputedShortCircuitsAsync,
 		getComputedVoltageDropsAsync,
 		getNode,
 		getNodeById,
@@ -34,11 +36,15 @@
 	import { voltageDropColumns } from '#lib/components/custom/table/voltage-drop-cols/voltage-drop-cols.js';
 	import { shortCircuitColumns } from '#lib/components/custom/table/short-circuit-cols/index.js';
 	import { ShortCircuitSourceForm } from '#lib/components/custom/short-circuit/index.js';
+	import { RiserDiagram } from '#lib/components/custom/riser/index.js';
+	import { CoordinationStudy } from '#lib/components/custom/coordination/index.js';
+	import { ArcFlashStudy } from '#lib/components/custom/arc-flash/index.js';
 	import { ArrowSquareOutIcon, LightningAIcon } from '#lib/assets/icons.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Poppable } from '#lib/components/custom/popout/index.js';
 	import { getProjectState } from '#lib/hooks/project-state.svelte.js';
 	import { nodeIdFromRouteId } from '#lib/helpers/navigation.js';
+	import { isAndroidApp } from '#lib/helpers/platform.js';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -51,7 +57,10 @@
 	let visited_tabs = $state<Record<string, boolean>>({
 		'load-sched': true,
 		'voltage-drop': false,
-		'short-circuit': false
+		'short-circuit': false,
+		riser: false,
+		coordination: false,
+		'arc-flash': false
 	});
 	let voltage_activated = $state(false);
 	// Any tab's content can move into its own window; see Poppable.
@@ -59,12 +68,18 @@
 	let popped_tabs = $state<Record<TabValue, boolean>>({
 		'load-sched': false,
 		'voltage-drop': false,
-		'short-circuit': false
+		'short-circuit': false,
+		riser: false,
+		coordination: false,
+		'arc-flash': false
 	});
 	const panels = {
 		'load-sched': loadSchedulePanel,
 		'voltage-drop': voltageDropPanel,
-		'short-circuit': shortCircuitPanel
+		'short-circuit': shortCircuitPanel,
+		riser: riserPanel,
+		coordination: coordinationPanel,
+		'arc-flash': arcFlashPanel
 	} satisfies Record<TabValue, unknown>;
 
 	// A fresh page starts on its first tab; tell the workspace header, which outlives the page.
@@ -105,36 +120,40 @@
 
 	// Column definitions are expensive to rebuild and invalidate TanStack's
 	// row model, so keep them stable across tab switches.
-	// A 400Y/230 V panel (or a wye root) lists each circuit's phase and VA per phase.
-	const is_wye_schedule = $derived(
-		supplyPhaseOf(current_node ?? undefined) === default_phases.THREE_PHASE_WYE
-	);
+	// A three-phase panel (or root) lists each circuit's phase and VA per phase or line pair.
+	const supply_phase = $derived(supplyPhaseOf(current_node ?? undefined));
+	// The motors' overload relay column (PEC 2017 4.30.3.2(A)(1)), only when one has a nameplate current.
+	const has_overload = $derived(loads.some((load) => load.overload !== undefined));
 	const load_columns = $derived(
 		current_node
-			? is_wye_schedule
-				? threePhaseWyeCols(current_node as PhaseLoadSchedule)
-				: onePhaseMainOrWyeCols(current_node as PhaseLoadSchedule)
+			? isThreePhaseSupply(supply_phase)
+				? threePhaseCols(current_node as PhaseLoadSchedule, supply_phase, has_overload)
+				: onePhaseMainOrWyeCols(current_node as PhaseLoadSchedule, has_overload)
 			: []
 	);
 	const voltage_drop_columns = voltageDropColumns();
 	const short_circuit_columns = shortCircuitColumns<ShortCircuit>();
 
-	// Recomputes on each snapshot revision only while the tab shows (here or in its
-	// popout window); hidden, the table keeps the last result instead of walking
-	// the whole tree on every edit.
-	const short_circuits = $derived(
-		active_tab === 'short-circuit' || popped_tabs['short-circuit']
-			? getComputedShortCircuits()
-			: visited_tabs['short-circuit']
-				? peekComputedShortCircuits()
-				: ([] as ShortCircuit[])
+	// Recomputed on each snapshot revision only while the tab shows (here or in its
+	// popout window); hidden, the table keeps the last result.
+	let short_circuits = $state<ShortCircuit[]>([]);
+	const short_circuits_shown = $derived(
+		active_tab === 'short-circuit' || !!popped_tabs['short-circuit']
 	);
+	// The engine answers asynchronously; stale answers are dropped (external async, so an effect).
+	$effect(() => {
+		const revision = getSnapshotRevision();
+		if (!short_circuits_shown) return;
+		void getComputedShortCircuitsAsync()
+			.then((faults) => {
+				if (getSnapshotRevision() === revision) short_circuits = faults;
+			})
+			.catch((error: unknown) => console.error('Short-circuit calculation failed:', error));
+	});
 
-	// Async worker fetch keyed to the revision. Snapshot load and worker clone
-	// are synchronous costs, so dispatch them off the reactive flush to keep the
-	// UI responsive. `revision` is read here to track changes; stale results are
-	// dropped. External async coordination (not derivable state) requires an
-	// effect.
+	// Engine fetch keyed to the revision, dispatched off the reactive flush.
+	// `revision` is read here to track changes; stale results are dropped.
+	// External async coordination (not derivable state) requires an effect.
 	$effect(() => {
 		const revision = getSnapshotRevision();
 		const timer = setTimeout(() => {
@@ -184,13 +203,18 @@
 			goto(resolve(`/`));
 		}
 	});
+
+	// Android gives an app one window: no popouts there.
+	const can_pop_out = !isAndroidApp();
 </script>
 
 <div class="flex min-h-0 w-full flex-1 flex-col gap-4">
 	<div
-		class="flex flex-col gap-4 rounded-2xl border border-border bg-card px-5 py-4 shadow-(--surface-shadow) lg:flex-row lg:items-center"
+		class="flex flex-col gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-(--surface-shadow) sm:gap-4 sm:px-5 sm:py-4 lg:flex-row lg:items-center"
 	>
-		<div class="flex items-center gap-3 border-b pb-4 lg:border-r lg:border-b-0 lg:pr-5 lg:pb-0">
+		<div
+			class="flex items-center gap-3 border-b pb-3 sm:pb-4 lg:border-r lg:border-b-0 lg:pr-5 lg:pb-0"
+		>
 			<div
 				class="grid size-11 shrink-0 place-items-center rounded-xl border border-primary/15 bg-primary/10 text-primary"
 			>
@@ -206,7 +230,7 @@
 			</div>
 		</div>
 
-		<dl class="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:gap-0">
+		<dl class="grid flex-1 grid-cols-2 gap-4 lg:gap-0">
 			<div class="grid gap-0.5 lg:border-r lg:px-5">
 				<dt class="text-[9px] font-semibold tracking-[0.24em] text-muted-foreground uppercase">
 					Phase System
@@ -215,6 +239,8 @@
 					{getOptionLabel(DEFAULT_PHASES, root_node?.highest_unit_form?.phase) || '-'}
 					{#if root_node?.highest_unit_form?.phase === default_phases.THREE_PHASE_WYE}
 						<span class="text-muted-foreground">· 400Y/230 V</span>
+					{:else if root_node?.highest_unit_form?.phase === default_phases.THREE_PHASE_DELTA}
+						<span class="text-muted-foreground">· 230 V</span>
 					{/if}
 				</dd>
 			</div>
@@ -242,18 +268,21 @@
 		<div class="flex items-center justify-end gap-2">
 			<Tabs.List>
 				{#each TABS as tab (tab.value)}
-					<Tabs.Trigger value={tab.value}>{tab.label}</Tabs.Trigger>
+					<!-- Tighter on phones, so less of the list scrolls. -->
+					<Tabs.Trigger value={tab.value} class="px-2 sm:px-3">{tab.label}</Tabs.Trigger>
 				{/each}
 			</Tabs.List>
-			<Button
-				variant="outline"
-				size="icon-sm"
-				aria-label="Open this tab in a new window"
-				title="Open in a new window"
-				onclick={() => popouts[active_tab as TabValue]?.popOut()}
-			>
-				<ArrowSquareOutIcon />
-			</Button>
+			{#if can_pop_out}
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label="Open this tab in a new window"
+					title="Open in a new window"
+					onclick={() => popouts[active_tab as TabValue]?.popOut()}
+				>
+					<ArrowSquareOutIcon />
+				</Button>
+			{/if}
 		</div>
 		{#each TABS as tab (tab.value)}
 			<Tabs.Content
@@ -318,5 +347,23 @@
 			columns={short_circuit_columns}
 			is_in_vd_table
 		/>
+	{/if}
+{/snippet}
+
+{#snippet riserPanel()}
+	{#if visited_tabs['riser'] || popped_tabs['riser']}
+		<RiserDiagram {node_id} />
+	{/if}
+{/snippet}
+
+{#snippet coordinationPanel()}
+	{#if visited_tabs['coordination'] || popped_tabs['coordination']}
+		<CoordinationStudy />
+	{/if}
+{/snippet}
+
+{#snippet arcFlashPanel()}
+	{#if visited_tabs['arc-flash'] || popped_tabs['arc-flash']}
+		<ArcFlashStudy />
 	{/if}
 {/snippet}

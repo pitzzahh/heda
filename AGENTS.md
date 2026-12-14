@@ -1,13 +1,23 @@
 # heda AGENTS.md
 
-SvelteKit 3 + Svelte 5 (runes) + Tauri 2 (desktop) + SignalDB + Valibot + Formisch. Package manager: `bun`.
+SvelteKit 3 + Svelte 5 (runes) + Tauri 2 (desktop, Android) + a Rust engine (`crates/heda-core`) + Valibot + Formisch. Package manager: `bun`.
 
 ## Commands
 
-- Web dev: `bun run dev` · production web build: `bun run build` · desktop dev: `bunx tauri dev` · desktop build: `bunx tauri build`
+- Desktop dev: `bunx tauri dev` (it starts `bun run dev`, the Vite server; the app needs the Tauri backend and does not run in a plain browser) · desktop build: `bunx tauri build` (runs `bun run build`)
 - Tests (vitest, colocated `*.test.ts`): `bun run test`
+- End-to-end (the real desktop app through tauri-driver + WebKitWebDriver, `e2e/*.e2e.ts`): `bun run e2e`. Builds a debug binary when stale and runs the app in a throwaway HOME on its own D-Bus session and its own X display (`xvfb-run`, `GDK_BACKEND=x11`; needs `xorg-server-xvfb`); native dialogs are answered in the page, exports go through the real `heda_file`. `e2e/90-bugs.e2e.ts` keeps the app bugs the flows found as regression tests.
 - Formatting: `bun run format` (`bun fmt`, built into bun). Settings live in the `[fmt]` section of `bunfig.toml`; never reintroduce Prettier or its plugins.
 - `.env` is optional: `BASE_PATH` (web builds only; dev and Tauri builds ignore it) and the legacy v1 migration keys `VITE_LEGACY_FILE_*` (production web builds define them empty; dev servers and tests still read them). Without those keys, v1 `.heda` files cannot be upgraded; v2/v3 files never need `.env`. See `.env.example`.
+
+## Android
+
+- Build: `ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/29.0.14206865 bunx tauri android build --apk --target aarch64`, then `adb -s <serial> install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk` (`arm64/release` holds stale `dev --release` output). Always pin `adb -s`. Live runs: `bunx tauri android dev <model>` (e.g. `SM-A066B`; without a name it looks for an emulator); it still loads the Vite dev server, so judge speed on an installed build. Local release builds without `keystore.properties` are signed with the debug key; CI never is.
+- Identifier is `com.peterjohnarao.heda` via `src-tauri/tauri.android.conf.json`. The desktop keeps `me.araopj.heda`: changing it moves `$APPLOCALDATA` and strands every install's device key.
+- `src-tauri/gen/android` is committed and hand-edited (insets in `MainActivity.kt`, `DocumentsPlugin.kt`, backups off, signing from `keystore.properties`). Re-running `tauri android init` overwrites it.
+- Detect with `isAndroidApp()` (`#lib/helpers/platform.ts`). Desktop-only there: popouts, Updates, single-instance, updater, "Show in folder".
+- Projects live in `$APPLOCALDATA/projects` (`#lib/helpers/file/library.ts`). Picked files are `content://` URIs: import (copy) them in, export through the save dialog; never keep or save back to a picked URI.
+- The back button is handled entirely in JS (`#lib/helpers/back-button.ts`).
 
 ## SvelteKit 3 notes
 
@@ -44,7 +54,7 @@ SvelteKit 3 + Svelte 5 (runes) + Tauri 2 (desktop) + SignalDB + Valibot + Formis
 - EVERY domain type lives in `src/lib/types/` and is derived from a validator: `export type PanelInput = v.InferOutput<typeof GENERIC_PHASE_PANEL_SCHEMA>;` Compose with `Pick`/`Omit`/`Extract`/intersections only, never redeclare fields by hand.
 - Never hand-write an interface/type that duplicates a schema shape.
 - Composite types (`FileExport`, `PhaseLoadSchedule`, `VoltageDrop`, …) intersect/extend derived types; their leaf domain values still come from validators.
-- Exempt from derivation but still in `lib/types`: SignalDB `Collection<…>` aliases, generic helpers (`LabelValuePair`, …), and tiny UI/persisted shapes with no validation site.
+- Exempt from derivation but still in `lib/types`: engine payload shapes (`EngineComputed`), generic helpers (`LabelValuePair`, …), and tiny UI/persisted shapes with no validation site.
 - `Props` interfaces and per-page types live in `<script module>` of their component, importing leaf types from `#lib/types/*`.
 
 ## Forms (Formisch)
@@ -80,22 +90,27 @@ SvelteKit 3 + Svelte 5 (runes) + Tauri 2 (desktop) + SignalDB + Valibot + Formis
 - `validators.test.ts` (inside `validators/`) is the one place outside Formisch allowed to call `v.safeParse`.
 - Never run `vite build` to validate code, except when touching Vite/adapter/prerender-affecting config (the one area `check` cannot see). No `svelte-kit sync` except as part of `bun run check`.
 
-## Database (SignalDB)
+## Database (session store)
 
-- Store: `@signaldb/core` v2 `Collection<Project>` / `Collection<Node>` on one `DefaultDataAdapter` (see `src/lib/db/index.ts`). Never reintroduce RxDB.
-- Every write goes through `afterWrite()` or the `*Collection` helpers in `src/lib/db/index.ts`: core 2 emits collection events only after storage lands, so that hook is what keeps the load snapshot in sync within the same tick.
-- Persistence: `@pitzzahh/signaldb-adapter-tauri` in Tauri, pure memory in web dev/preview. Detect via `isTauri()` from `@tauri-apps/api/core`.
-- Session encryption key is a per-session random passphrase kept in a Stronghold vault (`tauri-plugin-stronghold`, argon2 snapshot KDF, registered in `src-tauri` builders + `stronghold:default` capability). The vault password is the session secret (the open file's password, or the device key for device-encrypted files). Never hardcoded, never persisted.
-- Never await Stronghold bare: its Rust memory protection can panic (sandboxed kernels, locked-memory limits) and leave the IPC promise unsettled, hanging the UI at loading. Every vault access races `withTimeout` (5s) and degrades to memory-only on timeout: no retry after a hang, only after an active throw (corrupt vault).
-- Session-scoped by design: `databaseInstance()` wipes the session files (including the vault) on launch so every start begins empty. Do NOT add cross-session restore without a product decision.
-- Session files are deliberately nondescript and extensionless (`heda-p`, `heda-n`, `heda-v` in `$APPLOCALDATA`); never rename them to something advertising their contents.
-- The store is schemaless: every insert path MUST merge `withNodeDefaults` / `withProjectDefaults` (in `src/lib/db/mutations/`); that is where the old schema defaults live now.
-- Queries/mutations return plain objects and keep async signatures even though SignalDB calls are sync. After `updateOne`, re-fetch with `findOne` for the updated doc. Sort uses `{ field: 1 | -1 }`, never `'asc'`/`'desc'`.
-- DB changes extend `src/lib/db/db.test.ts` (runs on memory under node).
+- The open project lives in the Rust engine (`Session` in `crates/heda-core/src/session.rs`), held by the Tauri backend, so a webview reload finds it again and a fresh launch starts empty. Never reintroduce SignalDB, RxDB, session files or a Stronghold vault.
+- `src/lib/db/index.ts` keeps a mirror of the documents for synchronous reads. Tree edits (add, update, move, copy, remove, field patches) are engine commands planned in `crates/heda-core/src/edit.rs`, called through `edit()` and the helpers in `#lib/db/mutations/`: the engine checks the supply rules, stores the edit as one undoable step and answers with the documents it wrote and the rows it recomputed, which the mirror then applies; a refusal is the engine's message and changes nothing. Await them. Session-level writes (`closeSession`, `openFile`, `setProject`) change the mirror at once. Never write node documents into the mirror any other way. `await settled()` in tests before reading computed results of non-edit writes.
+- Undo/redo is the engine's history (`Session::commit`, the last 100 edits, cleared on open). `UndoRedoState` only mirrors its depth and the unsaved flag; never record undo entries in TS.
+- Same-session restore: on a webview reload, `initializeDatabase()` takes the engine's `snapshot` only while `getSessionPassword()` is set (cleared on home/reset); otherwise it closes the engine session. There is no browser-only mode: the app needs Tauri (`bunx tauri dev`).
+- Documents are schemaless: the engine fills in node defaults (`crates/heda-core/src/defaults.rs`) on every open and every created node. Opened files and new projects go through `openFile` (engine `open_file`): the engine migrates them (`crates/heda-core/src/migrate.rs`) and completes them with those defaults, and the mirror takes the documents it answers with.
+- Queries/mutations return plain objects. Voltage drops and short circuits come from the engine on demand (`getComputed*Async`, cached per snapshot revision).
+- DB changes extend `src/lib/db/db.test.ts` (runs on the WASM engine under node).
+
+## Rust engine (crates/heda-core)
+
+- New calculations and features go in Rust (`crates/heda-core`, pure, no Tauri deps); Svelte is UI only. Pages read the engine's results; every export (Excel `workbook.rs`, the sheet set PDF, the riser SVG) is written by the engine itself through `engineFile()`, with maintained crates (rust_xlsxwriter, krilla, svg), never in TypeScript. `#lib/utils/computations` keeps only UI helpers (phase picks, supply checks, the horsepower picker); never add a calculation there.
+- Two entry points, both in `src/dispatch.rs`: `dispatch(session, command, args) -> Result<Value, String>` for JSON, and `dispatch_file(...) -> Result<Vec<u8>, String>` for every file the engine writes (exports). The app reaches them through the Tauri `heda` command (`engine()` in `#lib/core/api.ts`, calls run in order) and the async `heda_file` command (`engineFile()`), which copies the `Session` under the lock and builds outside it; `engineFile` starts after every earlier call has answered, and later calls do not wait for it. Never add another Tauri command into the engine. Vitest reaches the same `dispatch` through the WASM build (`bun run core`, run by `test`/`check`; needs `wasm-bindgen-cli` at the exact version pinned in `Cargo.toml`). Only `MODE === 'test'` loads it, so no app build ships it.
+- Plain Rust only, no JavaScript semantics: no ports of `toFixed`, `Number(string)`, `||` truthiness or V8 `Math.hypot`. Shared number rules live in `src/num.rs` (`round` to N decimals, `display`, `positive` for "given" inputs and overrides, `stored` for numbers kept as JSON numbers or text, `is_set` for stored flags); otherwise use `f64` and `Option` directly (`f64::hypot`, `f64::max`, `filter`/`unwrap_or`). `src/lib/core/golden.test.ts` runs every sample through the app's queries (and so the engine) against `src/lib/core/golden/` as a regression lock; a golden only changes in a commit that says why. (`legacy_v1.rs` is the one exception: it must reproduce CryptoJS to open v1 files, until v1 support is dropped.)
+- PEC tables live only in `src/tables.rs`, each citing its table; verify values on rendered page images (`pdftoppm`), the PDF text layer is corrupt in places. Worked examples (App. D) are cargo integration tests in `crates/heda-core/tests/`. The UI reads the choices it offers (override steps, motor horsepower pickers) from the engine's `catalog`, loaded once at startup, through `getCatalog()` (`#lib/core/catalog.ts`); never copy a PEC table into TS.
+- `bun run lint` includes `cargo fmt --check` and `cargo clippy -D warnings`; `bun run test` includes `cargo test`.
 
 ## Crypto & file passwords
 
-- All crypto is WebCrypto ONLY (`src/lib/helpers/security/index.ts`: PBKDF2-SHA256, AES-256-GCM, `getRandomValues`). Never reintroduce `crypto-js`.
+- All crypto is WebCrypto ONLY (`src/lib/helpers/security/index.ts`: PBKDF2-SHA256, AES-256-GCM, `getRandomValues`). Never reintroduce `crypto-js`. The one exception is the legacy v1 reader, `crates/heda-core/src/legacy_v1.rs` (engine commands `is_legacy_v1`/`legacy_v1_decrypt`, called from `legacy/v1.ts`): CryptoJS's 512-bit AES and fractional hex salts fit no WebCrypto or RustCrypto API, so those parts are hand-ported there, around `sha2`/`hmac`. It is temporary; delete it when v1 support is dropped, and never use it for new formats.
 - The device key (`src/lib/helpers/security/device-key.ts`) is one random 256-bit key per installation, stored in an owner-only file (`heda-d` in `$APPLOCALDATA`) on Tauri, else `localStorage`. It is the default file seal, so local files open/save with no password. Never move it into a `.heda` file; it is what keeps files unreadable in text editors.
 - `.heda` format: one JSON envelope. v3 `{v:3,payload}` is sealed with the raw device key (AES-256-GCM, no KDF, milliseconds). v2 `{v:2,salt,payload}` is sealed with the user's file password (PBKDF2 100k + GCM) and exists for files that must be shared with other devices. Format code lives in `src/lib/helpers/file/format.ts` (pure, tested). Password problems surface as `FilePasswordError` (`required`/`invalid`); a v3 file sealed on another device surfaces as `FileDeviceKeyError`; v1 bytes surface as `FileLegacyError` from the format code; the open flow then upgrades them through `legacy/migration.ts` when the `VITE_LEGACY_FILE_*` keys are present.
 - The file password (when a file has one) lives ONLY in `src/lib/db/session.ts` (memory, cleared on home/reset) and the file seal. The one exception is that module's own `sessionStorage` mirror (`heda-session`, tab-scoped, cleared with the session) so a same-tab reload can re-unlock the session store. Never persist it anywhere else (no localStorage, no `highest_unit_form`, no logs), never read the mirror directly, never pass it through props; call `getSessionPassword()` at the call site. File protection mode (`device`|`password`) is stored in the same entry, so the two are always written together (`setSession`).

@@ -16,11 +16,8 @@
 	import { DEFAULT_PHASES } from '#lib/constants.js';
 	import { getOptionLabel } from '#lib/utils/format.js';
 	import ParentPanelPopover from '#lib/components/custom/parent-panel-popover.svelte';
-	import { cn } from '#lib/utils/index.js';
-	import Separator from '#lib/components/ui/separator/separator.svelte';
 	import { toast } from 'svelte-sonner';
 	import OverrideSelectors from '#lib/components/custom/override/override-selectors.svelte';
-	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
 	import { getSelectNodesToDeleteState } from '#lib/hooks/select-nodes-to-delete.svelte.js';
 	import { getTableActions } from './table-actions.svelte.js';
 	import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
@@ -29,7 +26,6 @@
 	let { highest_unit, is_in_vd_table }: Props = $props();
 
 	const table_actions = getTableActions();
-	const undo_redo_state = getUndoRedoState();
 	const select_nodes_to_delete_state = getSelectNodesToDeleteState();
 
 	const phase = $derived(highest_unit?.phase);
@@ -49,17 +45,10 @@
 				: null)
 	);
 
-	function handleRemoveLoad() {
+	async function handleRemoveLoad() {
 		const node = table_actions.node;
 		if (!node) return;
-		const result = removeNode(node.id);
-		if (result) {
-			undo_redo_state.setActionToUndo({
-				action: 'delete_node',
-				data: node,
-				children_nodes: result.children_nodes
-			});
-		}
+		await removeNode(node.id);
 
 		toast.success(`Load ${node.load_data?.load_description ?? 'Unknown'} removed successfully.`);
 		select_nodes_to_delete_state.removeNodeId(node.id); //remove the node id in the list of ever it is selected
@@ -86,12 +75,16 @@
 				<Dialog.Header>
 					<Dialog.Title>Update load</Dialog.Title>
 					<Dialog.Description>Edit the load details.</Dialog.Description>
-					<div class={cn('flex flex-col items-center justify-start')}>
-						<h4 class="mb-1 font-bold">MAIN</h4>
-						<div class="grid w-full grid-cols-2 justify-items-start">
-							<div>
-								<div class="flex items-center gap-1">
-									<h4 class="font-semibold">Supply From:</h4>
+					<div class="grid gap-1.5 pt-1">
+						<span class="text-[9px] font-semibold tracking-[0.24em] text-muted-foreground uppercase"
+							>Main</span
+						>
+						<dl
+							class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 text-sm sm:grid-cols-2 sm:gap-x-4"
+						>
+							<div class="grid min-w-0 gap-0.5">
+								<dt class="text-xs text-muted-foreground">Supply from</dt>
+								<dd class="min-w-0 font-medium [&>p]:truncate">
 									<!-- <p>{distribution_unit ?? 'N/A'}</p> -->
 									{#if parent_display}
 										<ParentPanelPopover
@@ -101,20 +94,15 @@
 											excluded_node_id={node.id}
 										/>
 									{/if}
-								</div>
+								</dd>
 							</div>
-							<div>
-								<div class="flex gap-1">
-									<h4 class="font-semibold">Phase:</h4>
-									<p>
-										{getOptionLabel(DEFAULT_PHASES, phase) || 'N/A'}
-									</p>
-								</div>
+							<div class="grid gap-0.5">
+								<dt class="text-xs text-muted-foreground">Phase</dt>
+								<dd class="font-medium">{getOptionLabel(DEFAULT_PHASES, phase) || 'N/A'}</dd>
 							</div>
-						</div>
+						</dl>
 					</div>
 				</Dialog.Header>
-				<Separator class="mb-4" />
 				<GenericPhaseMainLoadForm
 					action="edit"
 					selected_parent_id={parent_display?.id}
@@ -135,7 +123,6 @@
 						Override the data of <span class="font-semibold">{node.load_description}</span>
 					</Dialog.Description>
 				</Dialog.Header>
-				<Separator class="mb-4" />
 				<OverrideSelectors
 					closeDialog={() => (table_actions.override_open = false)}
 					node_id={node.id}
@@ -146,6 +133,7 @@
 					current_ampere_frames={node.overrided_ampere_frames || node.ampere_frames}
 					current_z={node.overrided_z || (isVoltageDrop(node) && node.z) || 0}
 					current_length={(node.overrided_length || node.length) as number}
+					current_power_factor={node.power_factor}
 					overridden_fields={{
 						egc_size: !!node.overrided_egc_size,
 						at: !!node.overrided_at,
@@ -153,7 +141,8 @@
 						conduit_size: !!node.overrided_conduit_size,
 						ampere_frames: !!node.overrided_ampere_frames,
 						z: !!node.overrided_z,
-						length: !!node.overrided_length
+						length: !!node.overrided_length,
+						power_factor: node.power_factor != null
 					}}
 					{is_in_vd_table}
 				/>

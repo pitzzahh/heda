@@ -16,7 +16,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { checkForUpdates, installUpdate } from '#lib/helpers/update.js';
-	import * as pj from '../../../../../../package.json';
+	import { version } from '#lib/version.js';
 	import { cn } from '#lib/utils/index.js';
 	import { toast } from 'svelte-sonner';
 
@@ -77,7 +77,7 @@
 	{/if}
 	<div>
 		<p class="font-semibold">App Version</p>
-		<span class="text-sm text-muted-foreground tabular-nums">v{pj.version}</span>
+		<span class="text-sm text-muted-foreground tabular-nums">v{version}</span>
 	</div>
 	<svelte:boundary>
 		{#if update_state === 'downloading'}

@@ -3,7 +3,7 @@ import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { loadEnv } from 'vite';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig(({ command, mode, isPreview }) => ({
 	// Component tests use a per-file `// @vitest-environment jsdom` comment, so the
@@ -17,7 +17,11 @@ export default defineConfig(({ command, mode, isPreview }) => ({
 			preprocess: vitePreprocess(),
 			adapter: adapter(),
 			paths: {
-				base: basePath(command === 'serve' && !isPreview, mode)
+				base: basePath(command === 'serve' && !isPreview, mode),
+				// Root-relative assets: Tauri answers a reload on a deep route
+				// (/workspace/load-schedule/<id>) with the root fallback page, where
+				// `./_app/...` would resolve under that route and get HTML back.
+				relative: false
 			}
 		})
 	],
@@ -30,18 +34,21 @@ export default defineConfig(({ command, mode, isPreview }) => ({
 					'import.meta.env.VITE_LEGACY_FILE_SALT': '""'
 				}
 			: undefined,
-	// ES output keeps the export worker's `import('exceljs')` as a separate
-	// lazy chunk instead of inlining ~1 MB into the worker entry (the default
-	// worker format is iife, which has no code splitting).
-	worker: {
-		format: 'es'
+	// The Rust engine needs its `.wasm` before any test computes; see the setup file.
+	test: {
+		setupFiles: ['./src/lib/core/vitest-setup.ts'],
+		// Local worktrees under .claude/ are other checkouts, not part of this suite.
+		exclude: [...configDefaults.exclude, '.claude/**']
 	},
+	// `tauri android dev` on a phone sets TAURI_DEV_HOST to this machine's LAN
+	// address: the phone loads the page and hot reload from there, not localhost.
 	server: {
+		host: process.env.TAURI_DEV_HOST || undefined,
 		fs: {
 			allow: ['package.json']
 		},
 		hmr: {
-			host: 'localhost'
+			host: process.env.TAURI_DEV_HOST || 'localhost'
 		}
 	}
 }));

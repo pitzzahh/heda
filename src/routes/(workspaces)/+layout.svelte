@@ -27,17 +27,19 @@
 		getRootNode
 	} from '#lib/db/queries/index.js';
 	import { BalancePhasesMenu } from '#lib/components/custom/table/(components)/index.js';
-	import { supplyPhaseOf } from '#lib/utils/computations/index.js';
+	import { isThreePhaseSupply, supplyPhaseOf } from '#lib/utils/computations/index.js';
 	import { nodeIdFromRouteId } from '#lib/helpers/navigation.js';
-	import { default_phases } from '#lib/constants.js';
 	import { page } from '$app/state';
 	import {
 		CaretRightIcon,
 		CheckCircleIcon,
+		FlaskIcon,
 		LightningAIcon,
 		WarningCircleIcon
 	} from '#lib/assets/icons.js';
 	import { cn } from '#lib/utils/index.js';
+	import { isPreviewVersion } from '#lib/helpers/platform.js';
+	import { version } from '#lib/version.js';
 
 	let { data, children } = $props();
 
@@ -50,18 +52,22 @@
 	const on_load_schedule = $derived(page.url.pathname.includes('load-schedule'));
 	const project_id = $derived(page.url.searchParams.get('project_id') ?? undefined);
 
-	// The circuits of the open schedule when it is 3P-Y and its Load Schedule tab shows, for the
-	// header's Phases menu.
-	const wye_schedule_loads = $derived.by(() => {
+	// The open schedule's phase and circuits when it is three-phase and its Load Schedule tab
+	// shows, for the header's Phases menu.
+	const three_phase_schedule = $derived.by(() => {
 		const on_load_tab = on_load_schedule && project_state.schedule_tab === 'load-sched';
 		const node_id = on_load_tab ? nodeIdFromRouteId(page.params.id) : undefined;
-		if (!node_id) return [];
-		const is_wye =
-			supplyPhaseOf(getNodeById(node_id) ?? undefined) === default_phases.THREE_PHASE_WYE;
-		return is_wye ? getComputedLoads(node_id) : [];
+		const node = node_id ? (getNodeById(node_id) ?? undefined) : undefined;
+		const supply_phase = supplyPhaseOf(node);
+		return {
+			node_id,
+			supply_phase,
+			unbalance: node?.unbalance,
+			loads: node_id && isThreePhaseSupply(supply_phase) ? getComputedLoads(node_id) : []
+		};
 	});
 
-	// Live workspace rows: the SignalDB cursor subscribes to collection changes
+	// Live workspace rows: the session snapshot subscribes to every write
 	// inside this derived, so a mutation recomputes only this layout.
 	const workspace = $derived({
 		project: getCurrentProject(project_id),
@@ -81,7 +87,7 @@
 		<AppSidebar project={workspace.project} root_node={workspace.root_node as Node} />
 		<Sidebar.Inset class="overflow-y-auto">
 			<header
-				class="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-3 sm:px-4"
+				class="sticky top-0 z-10 flex h-[calc(3.5rem+var(--safe-area-top))] shrink-0 items-center justify-between gap-3 border-b bg-background/95 pt-(--safe-area-top) pr-[calc(0.75rem+var(--safe-area-right))] pl-[calc(0.75rem+var(--safe-area-left))] sm:pr-[calc(1rem+var(--safe-area-right))] sm:pl-[calc(1rem+var(--safe-area-left))]"
 			>
 				<div class="flex min-w-0 items-center gap-2">
 					<Sidebar.Trigger class="-ml-1" />
@@ -101,9 +107,7 @@
 						</p>
 						{#if on_load_schedule}
 							<CaretRightIcon class="size-3.5 shrink-0 text-muted-foreground" />
-							<p
-								class="hidden text-sm font-medium whitespace-nowrap text-muted-foreground md:inline"
-							>
+							<p class="shrink-0 text-sm font-medium whitespace-nowrap text-muted-foreground">
 								{SCHEDULE_TAB_LABELS[project_state.schedule_tab] ?? 'Load Schedule'}
 							</p>
 						{/if}
@@ -111,8 +115,23 @@
 				</div>
 
 				<div class="flex shrink-0 items-center gap-2">
-					{#if wye_schedule_loads.length > 0}
-						<BalancePhasesMenu loads={wye_schedule_loads} />
+					{#if three_phase_schedule.node_id && three_phase_schedule.loads.length > 0}
+						<BalancePhasesMenu
+							panel_id={three_phase_schedule.node_id}
+							loads={three_phase_schedule.loads}
+							supply_phase={three_phase_schedule.supply_phase}
+							unbalance={three_phase_schedule.unbalance}
+						/>
+					{/if}
+					{#if isPreviewVersion(version)}
+						<!-- Primary, not amber: beside the amber Unsaved pill it must not read as a save warning. -->
+						<div
+							class="hidden shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary sm:flex"
+							title="Preview v{version}: not production ready. Check results against PEC 2017 before using them."
+						>
+							<FlaskIcon class="size-3.5" />
+							Preview
+						</div>
 					{/if}
 					<div
 						class={cn(
@@ -136,7 +155,9 @@
 			</header>
 
 			<svelte:boundary>
-				<div class="flex min-h-0 w-full flex-1 flex-col gap-4 p-4">
+				<div
+					class="flex min-h-0 w-full flex-1 flex-col gap-4 pt-4 pr-[calc(1rem+var(--safe-area-right))] pb-[calc(1rem+var(--safe-area-bottom))] pl-[calc(1rem+var(--safe-area-left))]"
+				>
 					{@render children?.()}
 				</div>
 				{#snippet failed(error, reset)}
@@ -160,9 +181,7 @@
 	<Dialog.Root bind:open={dialogs_state.highestUnit}>
 		<Dialog.Content>
 			<Dialog.Header>
-				<Dialog.Title class="text-center font-bold">
-					Choose the Highest Unit for this project
-				</Dialog.Title>
+				<Dialog.Title>Choose the Highest Unit for this project</Dialog.Title>
 			</Dialog.Header>
 			<HighestUnitForm closeDialog={() => (dialogs_state.highestUnit = false)} />
 			<Dialog.Close />

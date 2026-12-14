@@ -3,8 +3,14 @@
 	import type { PhaseAssignment } from '#lib/types/phase.js';
 
 	interface Props {
-		/** The circuits of one 3P-Y panel (or a 3P-Y root), as the schedule computes them. */
+		/** The three-phase panel (or root) whose circuits are balanced. */
+		panel_id: string;
+		/** The circuits of one three-phase panel (or root), as the schedule computes them. */
 		loads: PhaseLoadSchedule[];
+		/** That panel's phase: delta balances line pairs, 3P-Y phases. */
+		supply_phase: string | undefined;
+		/** The panel's unbalance in % (engine); absent at the supply. */
+		unbalance?: number;
 	}
 
 	type PhaseChange = [node_id: string, PhaseAssignment | undefined];
@@ -16,40 +22,40 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { changePhaseAssignments } from '#lib/db/mutations/index.js';
 	import { getNode } from '#lib/db/queries/index.js';
-	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
-	import { balancedPhaseAssignments, phaseOverride } from '#lib/utils/computations/index.js';
+	import { phaseLabels, phaseOverride } from '#lib/utils/computations/index.js';
+	import { engine } from '#lib/core/api.js';
 	import { toast } from 'svelte-sonner';
 
-	let { loads }: Props = $props();
+	let { panel_id, loads, supply_phase, unbalance }: Props = $props();
+	const labels = $derived(phaseLabels(supply_phase));
 
-	const undo_redo_state = getUndoRedoState();
-
-	function applyChanges(changes: PhaseChange[], message: string) {
+	async function applyChanges(changes: PhaseChange[], message: string) {
 		const changed = changes.filter(([id, phase]) => getNode(id)?.phase_assignment !== phase);
 		if (changed.length === 0) {
 			toast.info('Phases are already set that way');
 			return;
 		}
-		const previous = changed.flatMap(([id]) => getNode(id) ?? []);
-		changePhaseAssignments(changed);
-		undo_redo_state.setActionToUndo({
-			action: 'batch_update',
-			batch_data: previous.map((node) => ({ data: node as unknown as PhaseLoadSchedule }))
-		});
+		await changePhaseAssignments(changed);
 		toast.success(message);
 	}
 
-	function autoBalance() {
-		const assignments = balancedPhaseAssignments(
-			loads.map((load) => ({ id: load.id, va: load.va || 0, phase: load.phase ?? 'ABC' }))
-		);
+	async function autoBalance() {
+		let assignments: [string, PhaseAssignment][];
+		try {
+			// The engine weighs the panel's circuits from its own rows, current with every write.
+			assignments = await engine('balance_panel', { panel_id });
+		} catch (error) {
+			console.error('Auto-balance failed:', error);
+			toast.error('Could not balance the phases');
+			return;
+		}
 		const by_id = new Map(loads.map((load) => [load.id, load]));
 		applyChanges(
-			[...assignments].map(([id, phase]) => [
+			assignments.map(([id, phase]) => [
 				id,
-				phaseOverride(phase, by_id.get(id)?.circuit_number)
+				phaseOverride(phase, by_id.get(id)?.circuit_number, supply_phase)
 			]),
-			'Single-phase circuits balanced across A, B and C'
+			`Single-phase circuits balanced across ${labels.join(', ')}`
 		);
 	}
 
@@ -67,6 +73,16 @@
 			<Button size="sm" variant="outline" {...props}>
 				<ScalesIcon class="size-4" />
 				Phases
+				{#if unbalance !== undefined}
+					<span
+						class="text-xs text-muted-foreground tabular-nums"
+						title="Unbalance: largest deviation of the {labels[0]!.length > 1
+							? 'line pair'
+							: 'phase'} VA from their average (NEMA MG-1 14.35; PEC 2017 sets no limit)"
+					>
+						{unbalance.toFixed(2)} %
+					</span>
+				{/if}
 				<CaretDownIcon class="size-3.5 opacity-60" />
 			</Button>
 		{/snippet}
@@ -76,15 +92,18 @@
 			<ScalesIcon />
 			<div class="grid gap-0.5">
 				<span class="text-sm">Auto-balance</span>
-				<span class="text-xs text-muted-foreground">Largest load first onto the lightest phase</span
-				>
+				<span class="text-xs text-muted-foreground">
+					Largest load first onto the lightest {labels[0]!.length > 1 ? 'line pair' : 'phase'}
+				</span>
 			</div>
 		</DropdownMenu.Item>
 		<DropdownMenu.Item onclick={resetToCircuitNumbers}>
 			<ArrowCounterClockwiseIcon />
 			<div class="grid gap-0.5">
 				<span class="text-sm">By circuit number</span>
-				<span class="text-xs text-muted-foreground">1–2 on A, 3–4 on B, 5–6 on C, then repeat</span>
+				<span class="text-xs text-muted-foreground">
+					1–2 on {labels[0]}, 3–4 on {labels[1]}, 5–6 on {labels[2]}, then repeat
+				</span>
 			</div>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>

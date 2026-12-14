@@ -1,13 +1,7 @@
-import { computed_load_arrays, computed_loads, reuseArrayIfEqual } from './cache.js';
-import {
-	getChildren,
-	getSnapshotRevision,
-	loadSnapshot,
-	peekSnapshot,
-	type LoadSnapshot
-} from './snapshot.js';
-import { computeNodeLoad, type LoadComputationContext } from './compute.js';
-import { supplyError } from '#lib/utils/computations/index.js';
+import { computed_load_arrays, merged_rows, reuseArrayIfEqual } from './cache.js';
+import { getChildren, loadSnapshot } from './snapshot.js';
+import { getRow } from '../index.js';
+import { engine } from '#lib/core/api.js';
 import type { Node } from '#lib/types/db.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 
@@ -17,57 +11,31 @@ export function getChildNodesByParentId(parent_id: string): Node[] {
 	return getChildren(loadSnapshot(), parent_id);
 }
 
-export function getParentNodes(excluded_id?: string): { name: string; id: string }[] {
-	const snapshot = loadSnapshot();
-	const excluded = snapshot.node_by_id.get(excluded_id ?? '');
-	return snapshot.nodes.flatMap((node) => {
-		if (node.id === excluded_id || (node.node_type !== 'panel' && node.node_type !== 'root')) {
-			return [];
-		}
-		// Only panels that can supply it (a three-phase circuit needs 3P-Y).
-		if (excluded && supplyError({ node: excluded, parent: node })) return [];
-		// Never under its own subtree: that would cut the branch off the root.
-		if (excluded_id && isWithinSubtree((id) => snapshot.node_by_id.get(id), node, excluded_id)) {
-			return [];
-		}
-		if (node.panel_data) {
-			return [{ name: node.panel_data.name || '', id: node.id }];
-		}
-		if (node.highest_unit_form) {
-			return [{ name: node.highest_unit_form.distribution_unit || '', id: node.id }];
-		}
-		return [];
-	});
+/**
+ * The panels (and the root) `excluded_id` could move under, from the engine's own
+ * move rules (supply, never its own subtree); with no id, every panel.
+ */
+export function getParentNodes(excluded_id?: string): Promise<{ name: string; id: string }[]> {
+	return engine('parent_choices', { excluded_id: excluded_id ?? null });
 }
 
-/** Whether `node` sits somewhere below `ancestor_id`. */
-export function isWithinSubtree(
-	lookup: (id: string) => Node | undefined,
-	node: Node,
-	ancestor_id: string
-): boolean {
-	let current: Node | undefined = node;
-	// Bounded: a looping parent chain in a tampered file must not spin forever.
-	for (let depth = 0; current && depth < 10_000; depth += 1) {
-		if (current.parent_id === ancestor_id) return true;
-		current = lookup(current.parent_id ?? '');
-	}
-	return false;
+/** The engine's row for `node`, merged onto the stored node; undefined until computed. */
+export function loadRowOf(node: Node): PhaseLoadSchedule | undefined {
+	const row = getRow(node.id);
+	if (!row) return undefined;
+	const cached = merged_rows.get(node.id);
+	if (cached?.node === node && cached.row === row) return cached.value;
+	const value = { ...node, ...row } as PhaseLoadSchedule;
+	merged_rows.set(node.id, { node, row, value });
+	return value;
 }
 
-/** The shared, revision-surviving computation context for the live snapshot. */
-export function liveComputationContext(snapshot: LoadSnapshot): LoadComputationContext {
-	return {
-		children_by_parent: snapshot.children_by_parent,
-		is_dynamic: snapshot.is_dynamic,
-		memo: computed_loads
-	};
-}
-
+/**
+ * A panel's load schedule. A circuit written a moment ago shows once the engine
+ * has answered (the next revision); until then it is left out.
+ */
 export function getComputedLoads(parent_id: string): PhaseLoadSchedule[] {
-	const snapshot = loadSnapshot();
-	const context = liveComputationContext(snapshot);
-	const loads = getChildren(snapshot, parent_id).map((child) => computeNodeLoad(child, context));
+	const loads = getChildren(loadSnapshot(), parent_id).flatMap((child) => loadRowOf(child) ?? []);
 	const value = reuseArrayIfEqual(computed_load_arrays.get(parent_id), loads);
 	computed_load_arrays.set(parent_id, value);
 	return value;
@@ -114,58 +82,4 @@ export function getAllChildNodes(root_node_id: string, include_parent?: boolean)
 		if (parent_node) all_nodes.unshift(parent_node);
 	}
 	return all_nodes;
-}
-
-// Work done per task before yielding back to the event loop.
-const SLICE_MS = 8;
-
-export function nextTask(): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-/**
- * Computes `nodes` into `context.memo` a few milliseconds at a time. Pass
- * children before their parents so every call is O(children) instead of a
- * whole-subtree recursion that cannot be split. Stops (returning false) as
- * soon as `keep_going` says the graph it was given is no longer current.
- */
-export async function computeLoadsInSlices(
-	nodes: Node[],
-	context: LoadComputationContext,
-	keep_going: () => boolean = () => true
-): Promise<boolean> {
-	let slice_start = performance.now();
-	for (const node of nodes) {
-		if (performance.now() - slice_start > SLICE_MS) {
-			await nextTask();
-			if (!keep_going()) return false;
-			slice_start = performance.now();
-		}
-		computeNodeLoad(node, context);
-	}
-	return true;
-}
-
-/**
- * Fills the load cache for the whole project in the background, so the first
- * look at a large schedule (the root above all) is a cache read rather than a
- * long block. Gives up on any write; later reads compute what they need.
- */
-export async function warmComputedLoads(): Promise<void> {
-	await nextTask();
-	const revision = getSnapshotRevision();
-	const snapshot = peekSnapshot();
-	if (!snapshot.root) return;
-	const preorder: Node[] = [];
-	const stack = [...getChildren(snapshot, snapshot.root.id)];
-	while (stack.length > 0) {
-		const node = stack.pop() as Node;
-		preorder.push(node);
-		stack.push(...getChildren(snapshot, node.id));
-	}
-	await computeLoadsInSlices(
-		preorder.reverse(),
-		liveComputationContext(snapshot),
-		() => getSnapshotRevision() === revision
-	);
 }

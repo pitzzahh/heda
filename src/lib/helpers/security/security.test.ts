@@ -6,6 +6,7 @@ import {
 	decryptGcm,
 	deriveKey,
 	encryptGcm,
+	FILE_KEY_ITERATIONS,
 	randomHex
 } from './index.js';
 
@@ -36,6 +37,19 @@ describe('webcrypto primitives', () => {
 		const key = await deriveKey('pw', randomHex(16), 1000);
 		const [nonce, cipher] = (await encryptGcm('secret', key)).split(':');
 		await expect(decryptGcm(`${nonce}:${cipher.slice(0, -4)}AAAA`, key)).rejects.toThrow();
+	});
+
+	it('seals the same plaintext under a fresh nonce each time', async () => {
+		const key = await deriveKey('pw', randomHex(16), 1000);
+		const [nonce_a, cipher_a] = (await encryptGcm('secret', key)).split(':');
+		const [nonce_b, cipher_b] = (await encryptGcm('secret', key)).split(':');
+		expect(base64ToBytes(nonce_a)).toHaveLength(12);
+		expect(nonce_a).not.toBe(nonce_b);
+		expect(cipher_a).not.toBe(cipher_b);
+	});
+
+	it('derives file keys with 100 000 PBKDF2 iterations', () => {
+		expect(FILE_KEY_ITERATIONS).toBe(100_000);
 	});
 
 	it('generates hex salts', () => {

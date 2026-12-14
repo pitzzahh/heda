@@ -20,6 +20,7 @@
 				undo_redo_state.undo().finally(() => (component_state.undo_status = 'idle'));
 			}}
 			disabled={!undo_redo_state.hasUndoActions()}
+			aria-label="Undo"
 		>
 			<CircleNotchIcon
 				class={cn('hidden h-4 w-4 animate-spin', {
@@ -45,6 +46,7 @@
 				undo_redo_state.redo().finally(() => (component_state.redo_status = 'idle'));
 			}}
 			disabled={!undo_redo_state.hasRedoActions()}
+			aria-label="Redo"
 		>
 			<CircleNotchIcon
 				class={cn('hidden h-4 w-4 animate-spin', {

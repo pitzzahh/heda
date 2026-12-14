@@ -19,10 +19,14 @@ export const TRANSFORMER_Z_PERCENT_FIELD = v.pipe(
 	)
 );
 
+/** A primary over 1000 V protects the secondary by PEC 2017 Table 4.50.1.3(A); absent is (B). */
+export const TRANSFORMER_PRIMARY_OVER_1000_V_FIELD = v.optional(v.boolean());
+
 export const SHORT_CIRCUIT_SOURCE_SCHEMA = v.object({
 	utility_sc_kva: UTILITY_SC_KVA_FIELD,
 	transformer_kva: TRANSFORMER_KVA_FIELD,
-	transformer_z_percent: TRANSFORMER_Z_PERCENT_FIELD
+	transformer_z_percent: TRANSFORMER_Z_PERCENT_FIELD,
+	transformer_primary_over_1000_v: TRANSFORMER_PRIMARY_OVER_1000_V_FIELD
 });
 
 /** PEC 2017 1.10.1.9 outcome; `no_source` means the source data is missing. */
@@ -44,6 +48,8 @@ export const SHORT_CIRCUIT_RESULT_SCHEMA = v.object({
 	supply_z_pu: NULLABLE_NUMBER,
 	/** Available symmetrical fault current at the breaker's line terminals, amperes. */
 	supply_fault_current: NULLABLE_NUMBER,
+	/** Its asymmetrical value, symmetrical × 1.25 (App. D Ex. D14 step 9.5); shown only. */
+	supply_fault_current_asymmetrical: NULLABLE_NUMBER,
 	/** Available symmetrical fault current at the end of this node's run, amperes. */
 	node_fault_current: NULLABLE_NUMBER,
 	interrupting_rating_ka: v.number(),

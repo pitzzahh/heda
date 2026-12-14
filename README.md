@@ -13,7 +13,7 @@ Philippine Electrical Code 2017.
 [![Publish](https://img.shields.io/github/actions/workflow/status/pitzzahh/heda/publish.yml?style=flat-square&label=build)](https://github.com/pitzzahh/heda/actions/workflows/publish.yml)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational?style=flat-square)
 
-[Download](https://github.com/pitzzahh/heda/releases/latest) · [Changelog](changelog.md) · [Sample projects](samples/README.md)
+[Download](https://github.com/pitzzahh/heda/releases/latest) · [Changelog](changelog.md) · [Sample projects](samples/README.md) · [Roadmap](https://github.com/pitzzahh/heda/milestones)
 
 </div>
 
@@ -46,6 +46,15 @@ with the column widths already set.
 
 **Large projects.** The tree, undo history and tables stay responsive on
 projects with more than a thousand panels.
+
+## Roadmap
+
+Next up: 3-phase delta load schedules, then permit-ready output (a riser
+diagram generated from the tree, a PDF sheet set and phase balancing), then
+motor circuits, service and transformer sizing and a bill of materials.
+Progress is tracked on the
+[milestones](https://github.com/pitzzahh/heda/milestones) and the
+[project board](https://github.com/users/pitzzahh/projects/10).
 
 ## Download
 
@@ -128,15 +137,23 @@ live in [`AGENTS.md`](AGENTS.md).
 
 ### Releasing
 
-Bump the version in `package.json` and `src-tauri/tauri.conf.json`, add a
-section to `changelog.md`, then push a tag with the bare version number:
+PRs merge into `preview`, the default branch. Bump the version in
+`package.json` and `src-tauri/tauri.conf.json`, add a section to
+`changelog.md`, and merge. No tag push: CI sees the new version, builds every
+platform and attaches the installers to an unpublished release (versions that
+already have a tag or release are skipped).
 
-```sh
-git tag 2.7.1 && git push origin 2.7.1
-```
+- **Preview:** on `preview`, use a numeric pre-release version such as
+  `2.9.0-1` (the Windows installer rejects `2.9.0-beta.1`). It is published as
+  a pre-release on its own once every installer is up; the in-app updater never
+  offers pre-releases. Linux previews have no `.rpm` (RPM rejects the hyphen);
+  the tarball covers those distros.
+- **Stable:** open a PR from `preview` into `main` that drops the suffix
+  (`2.9.0`). Merging it builds the stable release.
 
-CI builds every platform and attaches the installers to an unpublished
-release. Publish it on GitHub to make it available to users and the updater.
+A version in the wrong form for its branch is skipped. Stable releases stay
+drafts: publish them on GitHub to create the tag and make them available. To retry a failed release,
+delete its draft and run the `publish` workflow manually.
 
 ## Authors
 

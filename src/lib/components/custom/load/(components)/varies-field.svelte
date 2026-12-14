@@ -1,18 +1,20 @@
 <script lang="ts" module>
 	import type { FormStore } from '@formisch/svelte';
 	import type { FormLoadTypeOption } from '../generic-phase-main-load-form.svelte';
+	import type { MotorTable } from '#lib/types/catalog.js';
 
 	interface Props {
 		form: FormStore;
 		load_type: FormLoadTypeOption | undefined;
 		varies_label: string;
-		/** Horsepower → full-load current table for the selected motor type. */
-		hp_currents: Readonly<Record<string, string>>;
+		/** Horsepower → full-load current table for the selected motor type, in the table's order. */
+		hp_currents: MotorTable;
 	}
 </script>
 
 <script lang="ts">
-	import { Field } from '@formisch/svelte';
+	import { Field, getInput } from '@formisch/svelte';
+	import { default_load_types } from '#lib/constants.js';
 	import { CaretUpDownIcon, CheckIcon } from '#lib/assets/icons.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -28,11 +30,9 @@
 
 	let { form, load_type, varies_label, hp_currents }: Props = $props();
 
-	// Object keys list integers ('1', '10') before fractions ('1/2'); full-load
-	// current rises with horsepower, so sorting by it restores the table order.
-	const hp_options = $derived(
-		Object.keys(hp_currents).sort((a, b) => Number(hp_currents[a]) - Number(hp_currents[b]))
-	);
+	const hp_options = $derived(hp_currents.map(([hp]) => hp));
+	const selected_load_type = $derived(getInput(form, { path: ['load_type'] }));
+	const selected_equipment = $derived(getInput(form, { path: ['equipment'] }));
 
 	let open = $state(false);
 	const trigger_id = useId();
@@ -64,7 +64,7 @@
 						disabled={load_type === 'DEFAULT'}
 						role="combobox"
 					>
-						{@const varies_output = hp_currents[field.input as string]}
+						{@const varies_output = hp_currents.find(([hp]) => hp === field.input)?.[1]}
 						{#if field.input}
 							<p class="min-w-0 flex-1 truncate text-left">
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -- formatFraction escapes input; only matched digits reach the markup -->
@@ -115,13 +115,40 @@
 				<Label class={cn(field.errors && 'text-destructive')}>{varies_label}</Label>
 				<Input
 					{...field.props}
-					inputmode="numeric"
+					inputmode="decimal"
 					readonly={load_type === 'DEFAULT'}
-					min={1}
 					class={cn('text-muted-foreground', { 'cursor-not-allowed': load_type === 'DEFAULT' })}
 					value={(field.input ?? '') as string}
 					placeholder="Enter {varies_label.toLowerCase()}"
 				/>
+				{#if selected_load_type === default_load_types.THREE_P_EQUIPMENT}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Volt-amperes, not watts: nameplate amps × line voltage × 1.732 (400 V on 3P-Y, 230 V on
+						delta).
+					</p>
+				{:else if varies_label === 'Unit VA'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Volt-amperes, not lamp watts: a luminaire at its maximum VA rating (PEC 2017
+						2.20.2.5(D)), ballasts and LED drivers by their ampere ratings (2.20.2.9(B)).
+					</p>
+				{/if}
+				{#if selected_equipment === 'hermetic_compressor'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						A hermetic motor-compressor is sized on this rated-load current, not the table full-load
+						current: conductors at 125 % (PEC 2017 4.40.4.2), breaker at 175 % (4.40.3.2(A)).
+					</p>
+				{:else if selected_equipment === 'elevator'}
+					<p class="text-[0.8rem] text-muted-foreground">
+						An elevator motor's conductors are sized at 140 % of this nameplate current (PEC 2017
+						6.20.2.3(A)), not the table full-load current.
+					</p>
+				{:else if selected_load_type === default_load_types.ONE_P_MOTOR__RATED_CURRENT || selected_load_type === default_load_types.THREE_P_MOTOR__RATED_CURRENT}
+					<p class="text-[0.8rem] text-muted-foreground">
+						Motor conductors are sized on the table full-load current (PEC 2017 4.30.1.6(A)(1),
+						Tables 4.30.14.2 and 4.30.14.4), not nameplate amps: the horsepower motor types take the
+						table value.
+					</p>
+				{/if}
 			{/if}
 			<FieldErrors errors={field.errors} />
 		</div>

@@ -1,11 +1,12 @@
-import type { ColumnDef } from '@tanstack/table-core';
+import type { ColumnDef } from '#lib/types/table.js';
 import { createLeftMostBaseColumns, createRightMostBaseColumns } from '../base-columns.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
+import { renderComponent } from '@tanstack/svelte-table';
 import { ConductorSetsCell, InsulationsDropdown, ErrorCell } from '../(components)/index.js';
 
 export function onePhaseMainOrWyeCols(
-	current_node: PhaseLoadSchedule
+	current_node: PhaseLoadSchedule,
+	overload = false
 ): ColumnDef<PhaseLoadSchedule>[] {
 	return [
 		...createLeftMostBaseColumns<PhaseLoadSchedule>(current_node),
@@ -39,23 +40,27 @@ export function onePhaseMainOrWyeCols(
 					header: () => 'Size (mm²)',
 					cell: (info) => {
 						const data = info.row.original;
-						if (data.adjusted_current > 530 && !data.overrided_conductor_size) {
+						if (data.conductor_size === -1) {
 							return renderComponent(ErrorCell, {
 								trigger_value: '-',
-								tooltip_content: 'The number of set is not sufficient to size the feeder conductor'
+								tooltip_content:
+									data.conductor_warning ??
+									'No conductor in PEC 2017 Table 3.10.2.6(B)(16) meets this circuit at its ambient and insulation: add conductor sets or change the insulation'
 							});
 						}
-						return info.getValue();
+						return conductorWarning(data) ?? info.getValue();
 					},
 					footer: () => {
-						if (current_node.adjusted_current > 530 && !current_node.overrided_conductor_size) {
+						if (current_node.conductor_size === -1) {
 							return renderComponent(ErrorCell, {
 								trigger_value: '-',
-								tooltip_content: 'The number of set is not sufficient to size the feeder conductor'
+								tooltip_content:
+									current_node.conductor_warning ??
+									'No conductor in PEC 2017 Table 3.10.2.6(B)(16) meets this circuit at its ambient and insulation: add conductor sets or change the insulation'
 							});
 						}
 
-						return current_node.conductor_size;
+						return conductorWarning(current_node) ?? current_node.conductor_size;
 					}
 				},
 				{
@@ -64,7 +69,7 @@ export function onePhaseMainOrWyeCols(
 					cell: (info) => {
 						const data = info.row.original;
 						return renderComponent(InsulationsDropdown, {
-							adjusted_current: data.adjusted_current,
+							at: data.at,
 							type: 'conductor',
 							current_insulation: data.conductor_insulation as string,
 							node: data
@@ -72,7 +77,7 @@ export function onePhaseMainOrWyeCols(
 					},
 					footer: () =>
 						renderComponent(InsulationsDropdown, {
-							adjusted_current: current_node.adjusted_current,
+							at: current_node.at,
 							type: 'conductor',
 							current_insulation: current_node.conductor_insulation as string,
 							node: current_node
@@ -80,6 +85,24 @@ export function onePhaseMainOrWyeCols(
 				}
 			]
 		},
-		...createRightMostBaseColumns<PhaseLoadSchedule>(current_node)
+		...createRightMostBaseColumns<PhaseLoadSchedule>(current_node, overload)
 	];
+}
+
+/** The engine's flag on a conductor, shown on its size: a warning in red, a note plainly. */
+function conductorWarning(row: PhaseLoadSchedule) {
+	if (row.conductor_warning) {
+		return renderComponent(ErrorCell, {
+			trigger_value: String(row.conductor_size),
+			tooltip_content: [row.conductor_warning, row.conductor_note].filter(Boolean).join(' ')
+		});
+	}
+	return (
+		row.conductor_note &&
+		renderComponent(ErrorCell, {
+			trigger_value: String(row.conductor_size),
+			tooltip_content: row.conductor_note,
+			tone: 'note'
+		})
+	);
 }

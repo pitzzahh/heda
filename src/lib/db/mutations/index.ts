@@ -2,27 +2,29 @@ export {
 	addNode,
 	copyAndAddNodeById,
 	copyAndAddNodesById,
-	MAX_COPY_NODES,
+	patchNodes,
+	redoEdit,
 	removeNode,
 	removeNodesById,
-	restoreNodes,
+	undoEdit,
 	updateNode,
-	updateNodeParentById,
-	restoreNodeFields
+	updateNodeParentById
 } from './nodes.js';
-export {
-	createProject,
-	deleteProject,
-	updateProjectSettings,
-	updateProjectTitle
-} from './projects.js';
+export { createProject, deleteProject, updateTitleBlock } from './projects.js';
 export {
 	changeInsulation,
 	changePhaseAssignment,
 	changePhaseAssignments,
 	changePole,
 	overrideField,
+	overrideFields,
+	setGeneratorKva,
+	setServiceEntrance,
+	setSmallDwelling,
+	setSolarPv,
+	setStandbyPanels,
 	updateConductorSets,
+	updateInterruptingRating,
 	updateLoadDescription,
 	updateShortCircuitSource,
 	useAtAsCurrentsValue,

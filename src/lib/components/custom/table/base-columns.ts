@@ -1,5 +1,5 @@
-import { renderComponent } from '#lib/components/ui/data-table/index.js';
-import type { ColumnDef } from '@tanstack/table-core';
+import { renderComponent } from '@tanstack/svelte-table';
+import type { ColumnDef } from '#lib/types/table.js';
 import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 import {
 	PoleDropdown,
@@ -7,7 +7,8 @@ import {
 	ErrorCell,
 	AtFooterCell,
 	InsulationsDropdown,
-	ActionsColumnDropdown
+	ActionsColumnDropdown,
+	KaicCell
 } from './(components)/index.js';
 
 export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
@@ -39,12 +40,20 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 	{
 		accessorKey: 'voltage',
 		header: 'VOLTAGE (V)',
-		// The panel's own voltage: on a 3P-Y panel its rows mix 230 V and 400 V circuits.
+		// The panel's own voltage: on a 3P-Y panel its rows mix 230 V and 400 V circuits (delta: all 230 V).
 		footer: () => current_node.voltage
 	},
 	{
 		accessorKey: 'va',
 		header: 'APPARENT POWER (VA)',
+		cell: (info) => {
+			const { load_warning } = info.row.original;
+			if (!load_warning) return info.getValue();
+			return renderComponent(ErrorCell, {
+				trigger_value: String(info.getValue()),
+				tooltip_content: load_warning
+			});
+		},
 		footer: () => {
 			return current_node.va;
 		}
@@ -64,6 +73,22 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				accessorKey: 'at',
 				cell: (info) => {
 					const at = info.getValue();
+					const { breaker_warning, breaker_note } = info.row.original;
+
+					if (breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: at ? String(at) : '-',
+							tooltip_content: [breaker_warning, breaker_note].filter(Boolean).join(' ')
+						});
+					}
+
+					if (breaker_note) {
+						return renderComponent(ErrorCell, {
+							trigger_value: at ? String(at) : '-',
+							tooltip_content: breaker_note,
+							tone: 'note'
+						});
+					}
 
 					if (!at) {
 						return renderComponent(ErrorCell, {
@@ -76,6 +101,15 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				},
 				header: () => 'AT',
 				footer: (props) => {
+					if (current_node.breaker_warning) {
+						return renderComponent(ErrorCell, {
+							trigger_value: current_node.at ? String(current_node.at) : '-',
+							tooltip_content: [current_node.breaker_warning, current_node.breaker_note]
+								.filter(Boolean)
+								.join(' ')
+						});
+					}
+
 					const child_load_ampere_trips = props.table
 						.getFilteredRowModel()
 						.rows.map((row) => row.original.at || row.original.overrided_at)
@@ -94,7 +128,8 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 
 					return renderComponent(AtFooterCell, {
 						at: !current_node.at ? '' : current_node.at.toString(),
-						has_greater_child_at
+						has_greater_child_at,
+						note: current_node.breaker_note
 					});
 				}
 			},
@@ -124,16 +159,24 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 			},
 			{
 				accessorKey: 'kaic',
-				cell: (info) => info.getValue(),
+				// Unmarked breakers count as 5 kA, as the engine checks them (PEC 2017 1.10.1.9).
+				cell: (info) =>
+					renderComponent(KaicCell, {
+						kaic: Number(info.row.original.kaic) || 5,
+						node: info.row.original
+					}),
 				header: () => 'kAIC',
-				footer: () => current_node.kaic || ''
+				footer: () =>
+					renderComponent(KaicCell, { kaic: Number(current_node.kaic) || 5, node: current_node })
 			}
 		]
 	}
 ];
 
+/** `overload`: add the motors' overload relay column (PEC 2017 4.30.3.2(A)(1)). */
 export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
-	current_node: PhaseLoadSchedule
+	current_node: PhaseLoadSchedule,
+	overload = false
 ): ColumnDef<T>[] => [
 	{
 		header: 'EGC',
@@ -167,7 +210,7 @@ export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
 				cell: (info) => {
 					const data = info.row.original;
 					return renderComponent(InsulationsDropdown, {
-						adjusted_current: data.adjusted_current,
+						at: data.at,
 						type: 'egc',
 						current_insulation: data.egc_insulation as string,
 						node: data
@@ -176,7 +219,7 @@ export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
 				header: () => 'INSULATION',
 				footer: () =>
 					renderComponent(InsulationsDropdown, {
-						adjusted_current: current_node.adjusted_current,
+						at: current_node.at,
 						type: 'egc',
 						current_insulation: current_node.egc_insulation as string,
 						node: current_node
@@ -191,7 +234,7 @@ export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
 				accessorKey: 'conduit_size',
 				cell: (info) => {
 					const data = info.row.original;
-					if (data.adjusted_current > 530 && !data.overrided_conduit_size) {
+					if (data.conductor_size === -1 && !data.overrided_conduit_size) {
 						return renderComponent(ErrorCell, {
 							trigger_value: '-',
 							tooltip_content: 'Insufficient Information'
@@ -209,7 +252,7 @@ export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
 				},
 				header: () => 'SIZE',
 				footer: () => {
-					if (current_node.adjusted_current > 530 && !current_node.overrided_conduit_size) {
+					if (current_node.conductor_size === -1 && !current_node.overrided_conduit_size) {
 						return renderComponent(ErrorCell, {
 							trigger_value: '-',
 							tooltip_content: 'Insufficient Information'
@@ -234,6 +277,16 @@ export const createRightMostBaseColumns = <T extends PhaseLoadSchedule>(
 			}
 		]
 	},
+	...(overload
+		? [
+				{
+					accessorKey: 'overload',
+					header: 'OVERLOAD (A)',
+					cell: (info) => info.getValue() ?? '',
+					footer: () => 'N/A'
+				} satisfies ColumnDef<T>
+			]
+		: []),
 	{
 		header: 'Actions',
 		cell: ({ row }) => {

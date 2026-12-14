@@ -13,6 +13,7 @@
  * them for the machine that ran this script: it opens without a password,
  * but it is tied to the key in the app's data folder.
  */
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,13 +23,14 @@ import {
 	packFileV2,
 	packFileV3
 } from '#lib/helpers/file/format.js';
-import { computeVoltageDropsFromNodes } from '#lib/db/queries/voltage-drop-core.js';
-import { migrateFileExport } from '#lib/helpers/file/migrations.js';
-import { DEFAULT_LOAD_TYPES, DEFAULT_PHASES } from '#lib/constants.js';
+import { dispatch_json, initSync } from '#lib/core/pkg/heda_core.js';
+import { DEFAULT_LOAD_TYPES, DEFAULT_PHASES, METRO_MANILA_UTILITY_SC_KVA } from '#lib/constants.js';
 import type { FileExport } from '#lib/types/main.js';
-import type { LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
-import { buildBusinessPark, buildCondominium } from './large-projects.js';
+import type { Circuit, LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
+import { buildBusinessPark, buildCondominium, generalLighting } from './large-projects.js';
 import type { Node } from '#lib/types/db.js';
+import type { VoltageDrop } from '#lib/types/voltage-drop.js';
+import type { ShortCircuit } from '#lib/types/short-circuit.js';
 
 const LOAD_TYPES = new Set<string>(DEFAULT_LOAD_TYPES.map((option) => option.value));
 const PHASES = new Set<string>(DEFAULT_PHASES.map((option) => option.value));
@@ -37,6 +39,64 @@ const SCRIPT_DIR = new URL('.', import.meta.url).pathname;
 const OUTPUT_DIR = join(SCRIPT_DIR, '..', 'samples');
 const DEVICE_KEY_PATH = join(homedir(), '.local/share/me.araopj.heda/heda-d');
 const SAMPLE_PASSWORD = 'heda-sample-2026';
+
+// The engine's WASM build (`bun run core` writes it), the same `dispatch` the app calls.
+initSync({ module: readFileSync(join(SCRIPT_DIR, '..', 'src/lib/core/pkg/heda_core_bg.wasm')) });
+
+/** A file as the app opens it: migrated to the current format by the engine. */
+function migrated(file_export: FileExport): FileExport {
+	const { project, nodes } = JSON.parse(
+		dispatch_json('open_file', JSON.stringify(file_export))
+	) as FileExport;
+	return { project, nodes };
+}
+
+/** The engine's voltage drop of every run of a tree. */
+function voltageDrops(
+	nodes: Node[]
+): Pick<VoltageDrop, 'id' | 'current' | 'percent_voltage_drop'>[] {
+	dispatch_json('open', JSON.stringify({ project: null, nodes }));
+	return JSON.parse(dispatch_json('voltage_drops', '{}'));
+}
+
+/**
+ * Each sample's fault source, so its short-circuit table opens computed. Homes take the
+ * pole transformer of PEC 2017 App. D Ex. D13 (100 kVA, 2.5 %); the rest take the kVA
+ * their distribution unit names at the 5 % of Ex. D14. A bank's units feed separate
+ * incoming sections, so a bank counts as one of its units.
+ * All sit on the Metro Manila grid level of D14 step 3.
+ */
+const SOURCES: Record<string, { transformer_kva: number; transformer_z_percent: number }> = {
+	'sunrise-apartment-7a.heda': { transformer_kva: 100, transformer_z_percent: 2.5 },
+	'maple-street-residence.heda': { transformer_kva: 100, transformer_z_percent: 2.5 },
+	'meridian-office-building.heda': { transformer_kva: 500, transformer_z_percent: 5 },
+	'northpoint-cold-storage.heda': { transformer_kva: 1500, transformer_z_percent: 5 },
+	'harborview-residences.heda': { transformer_kva: 1500, transformer_z_percent: 5 },
+	'meridian-business-park.heda': { transformer_kva: 2000, transformer_z_percent: 5 }
+};
+
+/**
+ * Interrupting ratings (kA) breakers are commonly sold in. Sample data only, as a designer
+ * picks from a catalog: PEC 2017 1.10.1.9 asks only that the rating cover the fault.
+ */
+const CATALOG_KAIC = [10, 14, 18, 22, 25, 35, 42, 50, 65, 85, 100, 125, 150, 200];
+
+/** Gives every breaker the least catalog rating that covers the fault on its line side. */
+function rateBreakers(file_export: FileExport, name: string): void {
+	dispatch_json('open', JSON.stringify({ project: null, nodes: file_export.nodes }));
+	const rows: Pick<ShortCircuit, 'id' | 'supply_fault_current'>[] = JSON.parse(
+		dispatch_json('short_circuits', '{}')
+	);
+	const by_id = new Map(file_export.nodes.map((node) => [node.id, node]));
+	for (const row of rows) {
+		if (row.supply_fault_current === null) throw new Error(`${name}: ${row.id} has no source`);
+		const kaic = CATALOG_KAIC.find((rating) => rating * 1000 >= row.supply_fault_current!);
+		if (kaic === undefined) {
+			throw new Error(`${name}: ${row.id} sees ${row.supply_fault_current} A, over any rating`);
+		}
+		by_id.get(row.id)!.kaic = String(kaic);
+	}
+}
 
 const NODE_DEFAULTS = {
 	conductor_sets: 1,
@@ -48,6 +108,15 @@ const NODE_DEFAULTS = {
 	kaic: '5',
 	is_at_used_as_currents_value: false
 };
+
+/** A load split over `circuits`: the first keeps its circuit number `first`, the rest
+ * take the panel's free numbers from `next`. */
+function numbered(circuits: Circuit[], first: number, next: number): LoadSpec[] {
+	return circuits.map((circuit, index) => ({
+		...circuit,
+		circuit: index === 0 ? first : next + index - 1
+	}));
+}
 
 function isPanel(spec: PanelSpec | LoadSpec): spec is PanelSpec {
 	return 'children' in spec;
@@ -100,7 +169,12 @@ function buildFile(spec: SampleSpec): FileExport {
 		...NODE_DEFAULTS,
 		id: root_id,
 		node_type: 'root',
-		highest_unit_form: { distribution_unit: spec.distribution_unit, phase: spec.phase },
+		highest_unit_form: {
+			distribution_unit: spec.distribution_unit,
+			phase: spec.phase,
+			utility_sc_kva: METRO_MANILA_UTILITY_SC_KVA,
+			...SOURCES[spec.file_name]!
+		},
 		child_ids: [],
 		length: 0,
 		circuit_number: 0
@@ -118,7 +192,6 @@ function buildFile(spec: SampleSpec): FileExport {
 			circuit_number: panel.circuit,
 			panel_data: {
 				name: panel.name,
-				terminal_temperature: panel.terminal_temperature ?? '75',
 				ambient_temperature: panel.ambient_temperature ?? 30,
 				phase: panel.phase
 			},
@@ -145,7 +218,6 @@ function buildFile(spec: SampleSpec): FileExport {
 				circuit_number: child.circuit,
 				load_data: {
 					load_description: `${child.quantity} - ${child.description}`,
-					terminal_temperature: child.terminal_temperature ?? '75',
 					ambient_temperature: child.ambient_temperature ?? 30,
 					quantity: child.quantity,
 					varies: child.varies,
@@ -199,8 +271,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 10,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 25,
-						terminal_temperature: '60'
+						length: 25
 					},
 					{
 						circuit: 2,
@@ -208,8 +279,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 14,
 						varies: '50',
 						load_type: 'lighting_load',
-						length: 32,
-						terminal_temperature: '60'
+						length: 32
 					},
 					{
 						circuit: 3,
@@ -259,7 +329,7 @@ const SAMPLES: SampleSpec[] = [
 						varies: '100',
 						load_type: 'lighting_load',
 						length: 20,
-						overrides: { at: 20, conductor_size: 3.5, egc_size: 10, conduit_size: 20 }
+						overrides: { at: 20, conductor_size: 3.5, egc_size: 5.5, conduit_size: 20 }
 					},
 					{
 						circuit: 9,
@@ -273,8 +343,7 @@ const SAMPLES: SampleSpec[] = [
 								quantity: 4,
 								varies: '100',
 								load_type: 'lighting_load',
-								length: 12,
-								terminal_temperature: '60'
+								length: 12
 							},
 							{
 								circuit: 2,
@@ -329,14 +398,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 30,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 320,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Open Office Lighting', 320, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -372,14 +434,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 25,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 28
-							},
+							...numbered(generalLighting('Open Office Lighting', 260, 24, 28), 1, 4),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -512,32 +567,18 @@ const SAMPLES: SampleSpec[] = [
 								load_type: 'heating_equipment',
 								length: 15
 							},
-							{
-								circuit: 6,
-								description: 'Cold Room Lighting',
-								quantity: 450,
-								varies: '12',
-								load_type: 'general_lighting',
-								length: 22
-							}
+							...numbered(generalLighting('Cold Room Lighting', 450, 12, 22), 6, 7)
 						]
 					},
 					{
 						circuit: 3,
 						name: 'Packing & Loading Bay MCC',
-						phase: 'three_phase_wye',
+						phase: 'three_phase_delta',
 						length: 25,
 						conductor_sets: 1,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Dock Area Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Dock Area Lighting', 260, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Conveyor Drive Motor (5 HP)',
@@ -587,8 +628,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 4,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 8,
-						terminal_temperature: '60'
+						length: 8
 					},
 					{
 						circuit: 2,
@@ -659,7 +699,7 @@ function checkStructure(file_export: FileExport, name: string): void {
 	}
 
 	// The app's own load and voltage-drop math must run over the tree.
-	const drops = computeVoltageDropsFromNodes(nodes, false);
+	const drops = voltageDrops(nodes);
 	if (drops.length !== nodes.length - 1) {
 		throw new Error(`${name}: voltage drop pass missed ${nodes.length - 1 - drops.length} nodes`);
 	}
@@ -669,10 +709,9 @@ function checkStructure(file_export: FileExport, name: string): void {
 		}
 	}
 
-	// The load path runs every file through the migration before it inserts it.
-	const migrated = migrateFileExport(file_export);
-	if (migrated.nodes.length !== file_export.nodes.length) {
-		throw new Error(`${name}: the migration changed the node count`);
+	// Written in the shape the app stores today, so opening a sample converts nothing.
+	if (JSON.stringify(migrated(file_export)) !== JSON.stringify(file_export)) {
+		throw new Error(`${name}: opening the file would still migrate it`);
 	}
 }
 
@@ -712,7 +751,10 @@ async function main() {
 	}
 
 	for (const spec of SAMPLES) {
-		const file_export = buildFile(spec);
+		// The builder writes the base shape; the engine opens it as the app does, migrated.
+		const file_export = migrated(buildFile(spec));
+		// Rated on the migrated tree: the wye defaults decide which circuits fault three-phase.
+		rateBreakers(file_export, spec.file_name);
 		checkStructure(file_export, spec.file_name);
 
 		const written: string[] = [];
@@ -737,8 +779,8 @@ async function main() {
 
 		const loads = file_export.nodes.filter((node) => node.node_type === 'load').length;
 		const panels = file_export.nodes.filter((node) => node.node_type === 'panel').length;
-		const drops = computeVoltageDropsFromNodes(file_export.nodes, false);
-		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop), 0);
+		const drops = voltageDrops(file_export.nodes);
+		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop ?? 0), 0);
 		console.log(
 			`${spec.project_name}: ${panels} panels, ${loads} circuits, worst voltage drop ${worst.toFixed(2)}%`
 		);

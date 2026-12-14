@@ -1,5 +1,6 @@
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const themes: Record<string, any> = {
+import { syncSystemBars } from '#lib/helpers/system-bars.js';
+
+const themes: Record<string, Record<'light' | 'dark', Record<string, string>>> = {
 	// Excel is the default theme; these values mirror :root / .dark in app.css.
 	excel: {
 		light: {
@@ -134,9 +135,7 @@ export function setGlobalColorTheme(themeMode: 'light' | 'dark' | 'system', colo
 	if (themeMode === 'system') {
 		themeMode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 	}
-	const theme = themes[color][themeMode] as {
-		[key: string]: string;
-	};
+	const theme = themes[color][themeMode];
 	const vars: Record<string, string> = {};
 	for (const key in theme) {
 		// Tailwind reads kebab-case vars (--card-foreground); the table keys are camelCase.
@@ -144,6 +143,7 @@ export function setGlobalColorTheme(themeMode: 'light' | 'dark' | 'system', colo
 		document.documentElement.style.setProperty(name, theme[key]);
 		vars[name] = theme[key];
 	}
+	syncSystemBars(themeMode === 'dark');
 	try {
 		// Pre-paint cache for the blocking theme script in app.html (no flash on boot).
 		localStorage.setItem('heda-theme-v2', JSON.stringify({ dark: themeMode === 'dark', vars }));

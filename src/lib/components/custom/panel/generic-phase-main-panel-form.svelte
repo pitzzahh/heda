@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	import type { CoordinationSystem } from '#lib/types/coordination.js';
+
 	interface Props {
 		main_phase: Phase;
 		parent_id?: string;
@@ -16,26 +18,24 @@
 	import { toast } from 'svelte-sonner';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import FieldErrors from '#lib/components/custom/field-errors.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { cn } from '#lib/utils/index.js';
 	import { default_phases } from '#lib/constants.js';
 	import {
 		AmbientTempField,
-		NumberField,
-		TerminalTempField
+		NearRoofField,
+		NumberField
 	} from '#lib/components/custom/fields/index.js';
-	import { PanelPhaseField } from './(components)/index.js';
+	import { PanelPhaseField, PanelSystemField } from './(components)/index.js';
 	import { GENERIC_PHASE_PANEL_SCHEMA } from '#lib/validators/panel.js';
 	import type { Phase } from '#lib/types/phase.js';
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
-	import { checkNodeExists, getNode } from '#lib/db/queries/index.js';
-	import { supplyError } from '#lib/utils/computations/index.js';
+	import { checkNodeExists } from '#lib/db/queries/index.js';
 	import type { Node } from '#lib/types/db.js';
-	import type { TerminalTemperature } from '#lib/types/load.js';
-	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
-	import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 	import { getCollapsiblesState } from '#lib/hooks/node-collapsibles.svelte.js';
 
 	let {
@@ -48,7 +48,6 @@
 		selected_parent_id
 	}: Props = $props();
 
-	let undo_redo_state = getUndoRedoState();
 	let collapsibles = getCollapsiblesState();
 
 	// Snapshot of props at mount: initial form values never track later prop changes.
@@ -69,10 +68,12 @@
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			name: node_to_edit.panel_data.name ?? 'Unknown',
-			terminal_temperature: node_to_edit.panel_data.terminal_temperature as TerminalTemperature,
 			phase: node_to_edit.panel_data.phase as Phase,
 			ambient_temperature: node_to_edit.panel_data.ambient_temperature,
-			length: node_to_edit.length
+			near_roof: node_to_edit.panel_data.near_roof,
+			nonlinear_loads: node_to_edit.panel_data.nonlinear_loads,
+			length: node_to_edit.length,
+			system: (node_to_edit.panel_data.system ?? null) as CoordinationSystem | null
 		};
 	}
 
@@ -81,8 +82,11 @@
 		initialInput: buildInitialInput()
 	});
 
+	// The supply is picked outside the form, so a move alone must enable Save too.
+	const is_moved = $derived(!!selected_parent_id && selected_parent_id !== node_to_edit?.parent_id);
 	let taken_circuit_number = $state(0);
 	let submitting = $state(false);
+	const form_id = $props.id();
 	const is_circuit_number_taken = $derived(
 		taken_circuit_number !== 0 &&
 			getInput(form, { path: ['circuit_number'] }) === taken_circuit_number
@@ -114,52 +118,35 @@
 				return;
 			}
 
-			const supply_error = supplyError({
-				node: { node_type: 'panel', panel_data: data },
-				parent: getNode(selected_parent_id || parent_id),
-				children: node_to_edit?.child_ids.flatMap((child_id) => getNode(child_id) ?? [])
-			});
-			if (supply_error) {
-				toast.error(supply_error);
-				submitting = false;
-				return;
-			}
-
-			switch (action) {
-				case 'add': {
-					const added_node = addNode({ parent_id, panel_data: data });
-					toast.success(`${data.name} added successfully`);
-					collapsibles.addNodeId(parent_id);
-					undo_redo_state.setActionToUndo({
-						data: added_node as unknown as PhaseLoadSchedule,
-						action: 'create_node'
-					});
-					break;
-				}
-				case 'edit':
-					if (node_to_edit && selected_parent_id) {
-						const updated_node = updateNode({
-							panel_data: data,
-							id: node_to_edit.id,
-							parent_id: selected_parent_id
-						});
-						toast.success('Panel updated successfully');
-						undo_redo_state.setActionToUndo({
-							data: updated_node as unknown as PhaseLoadSchedule,
-							previous_data: node_to_edit as PhaseLoadSchedule,
-							action: 'update_node'
-						});
-					}
-					break;
+			// The engine refuses a panel its supply cannot feed (heda's supply rules).
+			if (action === 'add') {
+				const { error } = await addNode({ parent_id, panel_data: data });
+				if (error) return refuse(error);
+				toast.success(`${data.name} added successfully`);
+				collapsibles.addNodeId(parent_id);
+			} else if (node_to_edit && selected_parent_id) {
+				const { error } = await updateNode({
+					panel_data: data,
+					id: node_to_edit.id,
+					parent_id: selected_parent_id
+				});
+				if (error) return refuse(error);
+				toast.success('Panel updated successfully');
 			}
 
 			closeDialog();
 		}
 		submitting = false;
 	}
+
+	function refuse(error: string) {
+		toast.error(error);
+		submitting = false;
+	}
 </script>
 
 <form
+	id={form_id}
 	onsubmit={(e) => {
 		e.preventDefault();
 		handleSubmit();
@@ -173,44 +160,63 @@
 			>
 		</Alert.Root>
 	{/if}
-	<div class="grid grid-cols-2 gap-2">
-		<div class="flex flex-col gap-2.5">
-			<Field of={form} path={['name']}>
+	<!-- One grid, not two stacked columns, so each pair of fields shares a row. -->
+	<div class="grid items-start gap-4 *:min-w-0 sm:grid-cols-2">
+		<Field of={form} path={['name']}>
+			{#snippet children(field)}
+				<div class="space-y-2">
+					<Label class={cn(field.errors && 'text-destructive')}>Name</Label>
+					<Input {...field.props} value={field.input ?? ''} placeholder="Enter panel name" />
+					<p class="text-[0.8rem] text-muted-foreground">This is the panel name.</p>
+					<FieldErrors errors={field.errors} />
+				</div>
+			{/snippet}
+		</Field>
+		<!-- The phase already says wye or delta, so the panel type picker stays hidden. -->
+		<PanelPhaseField {form} {main_phase} />
+		<NumberField
+			{form}
+			path={['circuit_number']}
+			label="Circuit number"
+			hint="This is the circuit number that will determine the circuit number of the wire to the main."
+			placeholder="Enter the circuit number"
+		/>
+		<NumberField
+			{form}
+			path={['length']}
+			label="Length (m)"
+			hint="This is the length of the panel"
+			placeholder="Enter the length"
+		/>
+		<AmbientTempField {form} />
+		<NearRoofField {form} />
+		{#if getInput(form, { path: ['phase'] }) === default_phases.THREE_PHASE_WYE}
+			<Field of={form} path={['nonlinear_loads']}>
 				{#snippet children(field)}
-					<div class="space-y-2">
-						<Label class={cn(field.errors && 'text-destructive')}>Name</Label>
-						<Input {...field.props} value={field.input ?? ''} placeholder="Enter panel name" />
-						<p class="text-[0.8rem] text-muted-foreground">This is the panel name.</p>
-						<FieldErrors errors={field.errors} />
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Mostly nonlinear loads</Label>
+						<div class="flex h-9 items-center">
+							<Checkbox checked={field.input === true} onCheckedChange={(v) => field.onInput(v)} />
+						</div>
+						<p class="text-[0.8rem] text-muted-foreground">
+							LED drivers, computers, drives: on four wires the neutral counts as a current-carrying
+							conductor (PEC 2017 3.10.2.6(B)(5)(c)).
+						</p>
 					</div>
 				{/snippet}
 			</Field>
-			<NumberField
-				{form}
-				path={['circuit_number']}
-				label="Circuit number"
-				hint="This is the circuit number that will determine the circuit number of the wire to the main."
-				placeholder="Enter the circuit number"
-			/>
-			<TerminalTempField
-				{form}
-				hint="This is the terminal temp that will determine the terminal temp of the panel wire to the main."
-			/>
-		</div>
-
-		<div class="flex flex-col gap-2.5">
-			<!-- The phase already says wye or delta, so the panel type picker stays hidden. -->
-			<PanelPhaseField {form} {main_phase} />
-			<AmbientTempField {form} />
-
-			<NumberField
-				{form}
-				path={['length']}
-				label="Length"
-				hint="This is the length of the panel"
-				placeholder="Enter the length"
-			/>
-		</div>
+		{/if}
+		<PanelSystemField {form} />
 	</div>
-	<Button type="submit" class="w-full" loading={submitting}>Save</Button>
 </form>
+
+<!-- The footer sits outside the scroll area, so drawers keep Save in reach. -->
+<Dialog.Footer>
+	<Button type="button" variant="ghost" onclick={closeDialog}>Cancel</Button>
+	<Button
+		type="submit"
+		form={form_id}
+		loading={submitting}
+		disabled={action === 'edit' && !form.isDirty && !is_moved}>Save</Button
+	>
+</Dialog.Footer>

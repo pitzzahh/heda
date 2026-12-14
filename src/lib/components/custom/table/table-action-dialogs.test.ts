@@ -20,13 +20,9 @@ vi.mock('svelte-sonner', () => ({
 	toast: { warning: vi.fn(), info: vi.fn(), success: vi.fn(), error: vi.fn(), loading: vi.fn() }
 }));
 
-import { initializeDatabase } from '#lib/db/index.js';
+import { initializeDatabase, settled } from '#lib/db/index.js';
 import { addNode, createProject, resetData } from '#lib/db/mutations/index.js';
-import {
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { default_load_types, default_phases } from '#lib/constants.js';
 import Fixture from './table-action-dialogs.fixture.svelte';
 
 vi.stubGlobal(
@@ -58,19 +54,20 @@ async function seed() {
 		distribution_unit: 'DU',
 		phase: default_phases.ONE_PHASE
 	});
-	const panel = addNode({
-		parent_id: created!.root_node_id,
-		panel_data: {
-			name: 'LP-1',
-			circuit_number: 1,
-			ambient_temperature: 30,
-			length: 10,
-			terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
-			phase: default_phases.ONE_PHASE
-		}
-	})!;
+	const panel = (
+		await addNode({
+			parent_id: created!.root_node_id,
+			panel_data: {
+				name: 'LP-1',
+				circuit_number: 1,
+				ambient_temperature: 30,
+				length: 10,
+				phase: default_phases.ONE_PHASE
+			}
+		})
+	).node!;
 	for (const circuit_number of [1, 2]) {
-		addNode({
+		await addNode({
 			parent_id: panel.id,
 			load_data: {
 				load_type: default_load_types.GENERAL_LIGHTING,
@@ -81,11 +78,11 @@ async function seed() {
 				circuit_number,
 				length: 10,
 				ambient_temperature: 30,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				config_preference: 'CUSTOM'
 			}
 		});
 	}
+	await settled();
 	return panel.id;
 }
 
@@ -137,7 +134,7 @@ test('override dialog shows the clicked row load', async () => {
 	unmount(component);
 });
 
-test('delete removes the row and records undo', async () => {
+test('delete removes the row as one undoable edit', async () => {
 	const component = mount(Fixture, { target: document.body, props: { node_id: await seed() } });
 	flushSync();
 	const api = component as unknown as FixtureApi;
@@ -150,6 +147,7 @@ test('delete removes the row and records undo', async () => {
 	);
 	expect(confirm).not.toBeUndefined();
 	confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+	await settled();
 	await tick();
 	flushSync();
 

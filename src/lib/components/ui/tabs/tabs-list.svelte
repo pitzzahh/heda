@@ -50,6 +50,7 @@
 		};
 	}
 
+	// Effect: a ResizeObserver and scroll listener on the mounted list, external DOM APIs.
 	$effect(() => {
 		if (!root || !viewport || !list) return;
 		measure();
@@ -65,7 +66,7 @@
 		};
 	});
 
-	// Keep the selected tab clear of the overlay arrows.
+	// Keep the selected tab clear of the overlay arrows: an imperative scroll, so an effect.
 	$effect(() => {
 		const el = list?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(tabs.value)}"]`);
 		if (!el || !viewport || !edges.overflow) return;

@@ -1,6 +1,14 @@
+<script lang="ts" module>
+	import type { LibraryProject } from '#lib/types/main.js';
+	import type { ImportResult } from '#lib/helpers/file/library.js';
+
+	const MODIFIED = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+</script>
+
 <script lang="ts">
 	import {
 		FileIcon,
+		FlaskIcon,
 		FolderOpenIcon,
 		LockKeyIcon,
 		PlusIcon,
@@ -24,8 +32,14 @@
 		setSessionProtection
 	} from '#lib/db/session.js';
 	import { convertHedaFileToDevice } from '#lib/helpers/file/index.js';
-	import { clearSessionSnapshot } from '#lib/db/index.js';
-	import { PasswordDialog } from '#lib/components/custom/index.js';
+	import { ConfirmationDialog, PasswordDialog } from '#lib/components/custom/index.js';
+	import {
+		IMPORT_REJECTIONS,
+		deleteLibraryProject,
+		importIntoLibrary,
+		listLibraryProjects
+	} from '#lib/helpers/file/library.js';
+	import { isAndroidApp, isPreviewVersion } from '#lib/helpers/platform.js';
 	import type { RecentProject } from '#lib/types/main.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -34,7 +48,7 @@
 	import { getSelectNodesToDeleteState } from '#lib/hooks/select-nodes-to-delete.svelte.js';
 	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
 	import { onMount } from 'svelte';
-	import * as pj from '../../package.json';
+	import { version } from '#lib/version.js';
 
 	const project_state = getProjectState();
 	const select_nodes_to_delete_state = getSelectNodesToDeleteState();
@@ -55,6 +69,10 @@
 	let migrate_path = $state('');
 	let migrate_error = $state<string | null>(null);
 	let migrate_busy = $state(false);
+	// Android: the projects in the app's own folder, listed instead of recent files.
+	let library = $state<LibraryProject[]>([]);
+	let delete_target = $state<LibraryProject | null>(null);
+	let delete_open = $state(false);
 
 	async function convertLoadedFile(recent_project_data: RecentProject) {
 		try {
@@ -88,9 +106,9 @@
 					// The migration only lives in memory until saved: flag it so Save is enabled,
 					// auto-save writes it, and closing asks first.
 					undo_redo_state.setHasUnsavedActions();
-					toast.info('Sizes recalculated with PEC 2017 tables', {
+					toast.info('Sizes recalculated with PEC 2017', {
 						description:
-							'Breaker, conductor and conduit sizes now follow PEC 2017: all standard breaker ratings, 38 mm² at 100 A, heating at 125%, and Chapter 10 conduit fill in 15–150 mm sizes. Review the schedule, then save to keep the update.',
+							'Breakers, conductors and conduits now follow PEC 2017: conductors by insulation, ambient and conduit fill (3.10.2.6(B)) and terminal rating (1.10.1.15(C)), 125% only on continuous loads (2.10.2.3(A)), 20 A dwelling circuits (2.10.1.11(C)), motor feeders by 4.30.2.4 and 4.30.5, and a breaker pole on each ungrounded conductor (2.40.1.15). Review the schedule, then save to keep the update.',
 						duration: 15_000
 					});
 				}
@@ -149,6 +167,54 @@
 		}
 	}
 
+	async function refreshLibrary() {
+		try {
+			library = await listLibraryProjects();
+		} catch (err) {
+			console.error(`Could not list the projects on this device: ${String(err)}`);
+		}
+	}
+
+	async function importFile() {
+		component_state.status = 'processing';
+		let result: ImportResult;
+		try {
+			result = await importIntoLibrary();
+		} catch (err) {
+			console.error(`Failed to import file: ${String(err)}`);
+			return toast.error('Failed to import file', {
+				description: (err as Error)?.message ?? 'Something went wrong.'
+			});
+		} finally {
+			component_state.status = 'idle';
+		}
+		if (result.status === 'cancelled') {
+			return toast.warning('No file selected', {
+				description: 'Cannot proceed, no file is selected.'
+			});
+		}
+		if (result.status === 'rejected') {
+			const { title, description } = IMPORT_REJECTIONS[result.reason];
+			return toast.warning(title, { description });
+		}
+		// Listed now, so it shows even if the password prompt is dismissed.
+		await refreshLibrary();
+		await attemptLoad(result.path);
+	}
+
+	async function deleteProject(project: LibraryProject) {
+		try {
+			await deleteLibraryProject(project.path);
+			toast.success(`${project.name} deleted`);
+		} catch (err) {
+			toast.error(`Could not delete ${project.name}`, {
+				description: (err as Error)?.message ?? 'Something went wrong.'
+			});
+		} finally {
+			await refreshLibrary();
+		}
+	}
+
 	async function handleMigrationSubmit() {
 		const path = migrate_path;
 		migrate_busy = true;
@@ -173,13 +239,12 @@
 		project_state.setProjectLoaded(false);
 		project_state.removeCurrentProject();
 		select_nodes_to_delete_state.removeAllNodeIds();
-		undo_redo_state.resetData();
 		// Unsaved changes belong to the project being left; a new one must not
 		// inherit the flag (which would fire an immediate auto-save).
 		undo_redo_state.resetUnsavedActions();
 		clearSessionPassword();
-		clearSessionSnapshot();
 		void project_state.validateRecentProjects();
+		if (android) void refreshLibrary();
 	});
 
 	// Consumes a .heda path the OS asked us to open; clearing it is an event
@@ -190,6 +255,8 @@
 		open_file_state.pending_path = null;
 		void attemptLoad(path);
 	});
+
+	const android = isAndroidApp();
 </script>
 
 <div class="relative flex min-h-svh flex-col bg-background text-foreground">
@@ -200,18 +267,29 @@
 
 	<!-- Same bar as the workspace header, so home and app read as one product. -->
 	<header
-		class="relative z-10 flex h-14 shrink-0 items-center justify-between border-b bg-background/95 px-4 sm:px-6"
+		class="relative z-10 flex h-[calc(3.5rem+var(--safe-area-top))] shrink-0 items-center justify-between border-b bg-background/95 pt-(--safe-area-top) pr-[calc(1rem+var(--safe-area-right))] pl-[calc(1rem+var(--safe-area-left))] sm:pr-[calc(1.5rem+var(--safe-area-right))] sm:pl-[calc(1.5rem+var(--safe-area-left))]"
 	>
 		<div class="flex items-center gap-2.5">
 			<img src={heda_logo_for_dark} alt="" class="hidden size-7 dark:block" />
 			<img src={heda_logo_for_light} alt="" class="block size-7 dark:hidden" />
 			<span class="text-sm font-semibold tracking-tight">HEDA</span>
 		</div>
-		<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{pj.version}</span>
+		<div class="flex items-center gap-2">
+			{#if isPreviewVersion(version)}
+				<span
+					class="flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary"
+					title="Not production ready: check results against PEC 2017 before using them."
+				>
+					<FlaskIcon class="size-3.5" />
+					Preview
+				</span>
+			{/if}
+			<span class="font-mono text-[11px] text-muted-foreground tabular-nums">v{version}</span>
+		</div>
 	</header>
 
 	<main
-		class="relative z-10 mx-auto grid w-full max-w-5xl flex-1 content-center items-center gap-10 px-6 py-10 lg:grid-cols-2 lg:gap-16"
+		class="relative z-10 mx-auto grid w-full max-w-5xl flex-1 content-center items-center gap-10 pt-10 pr-[calc(1.5rem+var(--safe-area-right))] pb-[calc(2.5rem+var(--safe-area-bottom))] pl-[calc(1.5rem+var(--safe-area-left))] lg:grid-cols-2 lg:gap-16"
 	>
 		<section>
 			<h1 class="text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
@@ -232,16 +310,18 @@
 					variant="outline"
 					disabled={busy}
 					loading={busy}
-					onclick={() => attemptLoad(undefined)}
+					onclick={() => (android ? importFile() : attemptLoad(undefined))}
 				>
 					<FolderOpenIcon class="size-4" />
-					Open file…
+					{android ? 'Import file…' : 'Open file…'}
 				</Button>
 			</div>
 
 			<p class="mt-6 flex items-center gap-2 text-xs text-muted-foreground">
 				<LockKeyIcon class="size-4 shrink-0" />
-				Projects are saved as encrypted .heda files and never leave this computer.
+				{android
+					? 'Projects are saved as encrypted .heda files on this device. Export a password-protected copy to share one.'
+					: 'Projects are saved as encrypted .heda files and never leave this computer.'}
 			</p>
 		</section>
 
@@ -250,9 +330,62 @@
 			class="rounded-xl border bg-card shadow-(--surface-shadow)"
 		>
 			<h2 id="recent-heading" class="border-b px-4 py-3 text-sm font-semibold tracking-tight">
-				Recent projects
+				{android ? 'Projects on this device' : 'Recent projects'}
 			</h2>
-			{#if recent_projects.length}
+			{#if android}
+				{#if library.length}
+					<ScrollArea class="max-h-80">
+						<ul class="p-2">
+							{#each library as project (project.path)}
+								<li class="flex items-center gap-1">
+									<Button
+										variant="ghost"
+										class="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-2"
+										disabled={busy}
+										onclick={() => attemptLoad(project.path)}
+									>
+										<span
+											class="grid size-8 shrink-0 place-items-center rounded-lg border border-primary/15 bg-primary/10 text-primary"
+										>
+											<FileIcon class="size-4" />
+										</span>
+										<span class="flex min-w-0 flex-col items-start leading-tight">
+											<span class="w-full truncate text-left text-sm font-medium">
+												{project.name}
+											</span>
+											{#if project.modified}
+												<span
+													class="w-full truncate text-left text-[11px] font-normal text-muted-foreground"
+												>
+													Saved {MODIFIED.format(project.modified)}
+												</span>
+											{/if}
+										</span>
+									</Button>
+									<!-- Always visible: a touch screen has no hover to reveal it. -->
+									<Button
+										variant="ghost"
+										size="icon"
+										class="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+										disabled={busy}
+										onclick={() => {
+											delete_target = project;
+											delete_open = true;
+										}}
+										aria-label="Delete {project.name}"
+									>
+										<TrashIcon class="size-4" />
+									</Button>
+								</li>
+							{/each}
+						</ul>
+					</ScrollArea>
+				{:else}
+					<p class="px-4 py-10 text-center text-sm text-muted-foreground">
+						Projects you create or import will appear here.
+					</p>
+				{/if}
+			{:else if recent_projects.length}
 				<ScrollArea class="max-h-80">
 					<ul class="p-2">
 						{#each recent_projects as project (project.id)}
@@ -303,6 +436,19 @@
 		</section>
 	</main>
 
+	{#if android}
+		<ConfirmationDialog
+			bind:open_dialog_state={delete_open}
+			trigger_variant="destructive"
+			trigger_text="Delete"
+			title="Delete {delete_target?.name ?? 'this project'}?"
+			description="The project file is removed from this device, along with its backups. Copies you exported are kept."
+			onConfirm={() => {
+				if (delete_target) void deleteProject(delete_target);
+			}}
+		/>
+	{/if}
+
 	<PasswordDialog
 		bind:open={unlock_open}
 		mode="unlock"
@@ -327,13 +473,13 @@
 					</div>
 					<div class="grid gap-0.5">
 						<Dialog.Title>Upgrade legacy file</Dialog.Title>
-						<Dialog.Description>
-							This file uses the old format. Upgrade it to device encryption so it opens without a
-							password. A verified backup of the original is kept next to it.
-						</Dialog.Description>
 					</div>
 				</div>
 			</Dialog.Header>
+			<Dialog.Description class={migrate_error ? 'mb-4' : undefined}>
+				This file uses the old format. Upgrade it to device encryption so it opens without a
+				password. A verified backup of the original is kept next to it.
+			</Dialog.Description>
 			{#if migrate_error}
 				<div
 					class="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs font-medium text-destructive"
@@ -343,14 +489,14 @@
 					<span>{migrate_error}</span>
 				</div>
 			{/if}
-			<div class="mt-5 flex justify-end gap-2">
+			<Dialog.Footer>
 				<Button variant="ghost" onclick={() => (migrate_open = false)} disabled={migrate_busy}
 					>Cancel</Button
 				>
 				<Button onclick={handleMigrationSubmit} disabled={migrate_busy} loading={migrate_busy}>
 					Upgrade file
 				</Button>
-			</div>
+			</Dialog.Footer>
 			<Dialog.Close />
 		</Dialog.Content>
 	</Dialog.Root>

@@ -7,7 +7,7 @@ import {
 	decryptGcm,
 	encryptGcm,
 	randomHex
-} from '../security/index.js';
+} from '#lib/helpers/security/index.js';
 
 export const FILE_FORMAT_VERSION = 2;
 export const FILE_FORMAT_VERSION_DEVICE = 3;

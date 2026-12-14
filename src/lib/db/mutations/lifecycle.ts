@@ -1,52 +1,24 @@
-import {
-	afterWrite,
-	clearCollection,
-	getDatabase,
-	initializeDatabase,
-	insertIntoCollection
-} from '../index.js';
+import { initializeDatabase, openFile, closeSession } from '../index.js';
 import type { Project } from '#lib/types/db.js';
 import type { FileExport } from '#lib/types/main.js';
-import { clearQueryCache, warmComputedLoads } from '../queries/index.js';
-import { migrateFileExport } from '#lib/helpers/file/migrations.js';
-import { withNodeDefaults, withProjectDefaults } from './defaults.js';
+import { clearQueryCache } from '../queries/index.js';
 
 export function resetData(minimumDeletedTime: number = 0) {
 	void minimumDeletedTime;
-	const db = getDatabase();
-	clearCollection(db.projects);
-	clearCollection(db.nodes);
+	closeSession();
 	clearQueryCache();
 }
 
-export async function loadCurrentProject(file_export: FileExport): Promise<Project> {
+/**
+ * Opens a file's project as the session, migrated by the engine to the current format.
+ * `pec_2017_migrated` is whether the file predates the current PEC 2017 revision with
+ * circuits whose sizes may change. A rejected file (duplicate node ids) leaves it empty.
+ */
+export async function loadCurrentProject(
+	file_export: FileExport
+): Promise<{ project: Project; pec_2017_migrated: boolean }> {
 	await initializeDatabase();
-	resetData(0);
-	const db = getDatabase();
-	const { project, nodes } = migrateFileExport(file_export);
-
-	const reconstructed_project = {
-		...project,
-		id: crypto.randomUUID()
-	};
-
-	// Nodes first: a file with duplicate ids throws here, before the
-	// project exists, so a rejected file leaves an empty session behind.
-	insertIntoCollection(
-		db.nodes,
-		nodes.map((node) => withNodeDefaults({ ...node }))
-	);
-
-	const inserted_loaded_project = withProjectDefaults({ ...project });
-	void afterWrite(db.projects.insert(inserted_loaded_project));
-
-	// Verify that the inserted project has the same project_name as the reconstructed project
-	if (inserted_loaded_project.project_name !== reconstructed_project.project_name) {
-		console.error('Project name mismatch after insertion');
-	}
-
-	// Background: the first schedule opened after loading reads a warm cache.
-	void warmComputedLoads();
-
-	return inserted_loaded_project;
+	clearQueryCache();
+	// The first schedule shown reads the engine's results, which come with the answer.
+	return openFile(file_export);
 }

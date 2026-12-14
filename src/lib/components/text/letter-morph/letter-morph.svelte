@@ -28,6 +28,7 @@
 	let track = $state<HTMLElement>();
 	let engine: ReturnType<typeof createLetterMorph> | null = null;
 
+	// Effect: the morph engine owns the mounted letters' DOM, made and destroyed with it.
 	$effect(() => {
 		const f = frame;
 		const t = track;
@@ -36,6 +37,7 @@
 		engine = created;
 		return () => created.destroy();
 	});
+	// Effect: pushes each new text and glyph style into that imperative engine.
 	$effect(() => {
 		engine?.update({ glyph: s.glyph() });
 		engine?.set(text);

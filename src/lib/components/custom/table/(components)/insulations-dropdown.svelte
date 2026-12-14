@@ -2,54 +2,48 @@
 	import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 
 	interface Props {
-		adjusted_current: number;
+		/** The circuit's breaker rating. */
+		at: number;
 		type: 'conductor' | 'egc';
 		current_insulation: string;
 		node: PhaseLoadSchedule;
 	}
 
-	const insulations = ['TW-Cu', 'THWN-Cu', 'THWN-2-Cu', 'THHN-Cu'] as const;
-
-	type Insulations = (typeof insulations)[number];
+	/**
+	 * PEC 2017 1.10.1.15(C)(1)(b): terminations of circuits rated over 100 A take conductors
+	 * rated 75 °C or more, so a 60 °C insulation (TW) is not offered there; the engine shows
+	 * one already on such a circuit as unsizable. An EGC is not held to this. The rating and
+	 * the 100 A split come from the engine catalog (`insulations`, `tw_barred_over_a`).
+	 */
+	export function isTwBarred(
+		type: Props['type'],
+		at: number,
+		insulation_temperature_c: number,
+		tw_barred_over_a: number
+	) {
+		return type === 'conductor' && at > tw_barred_over_a && insulation_temperature_c < 75;
+	}
 </script>
 
 <script lang="ts">
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { changeInsulation } from '#lib/db/mutations/index.js';
-	import { getNode } from '#lib/db/queries/index.js';
+	import { getCatalog } from '#lib/core/catalog.js';
 	import { toast } from 'svelte-sonner';
-	import { getUndoRedoState } from '#lib/hooks/undo-redo.svelte.js';
 
-	let { adjusted_current, type, current_insulation, node }: Props = $props();
+	let { at, type, current_insulation, node }: Props = $props();
 	// User picks override until undo/redo recomputes it.
-	let selected_insulation = $derived(current_insulation as Insulations);
-	let undo_redo_state = getUndoRedoState();
+	let selected_insulation = $derived(current_insulation);
 
+	const { insulations, tw_barred_over_a } = getCatalog();
 	const insulations_to_map = $derived(
-		type === 'egc'
-			? insulations
-			: adjusted_current > 100
-				? insulations.filter((i) => i !== 'TW-Cu')
-				: insulations
+		insulations.filter(
+			(insulation) => !isTwBarred(type, at, insulation.temperature_c, tw_barred_over_a)
+		)
 	);
 
-	// Silent repair: TW-Cu past its rating upgrades without an undo entry, since
-	// it was never a user action; the file is still marked unsaved so it persists.
-	$effect(() => {
-		if (adjusted_current > 100 && current_insulation === 'TW-Cu') {
-			changeInsulation({ node_id: node.id, insulation: 'THHN-Cu', type });
-			undo_redo_state.setHasUnsavedActions();
-		}
-	});
-
-	function handleChangeInsulation(insulation: Insulations) {
-		const previous_node = getNode(node.id);
-		const updated_node = changeInsulation({ node_id: node.id, insulation, type });
-		undo_redo_state.setActionToUndo({
-			action: 'update_node',
-			data: updated_node as unknown as PhaseLoadSchedule,
-			previous_data: previous_node as unknown as PhaseLoadSchedule
-		});
+	async function handleChangeInsulation(insulation: string) {
+		await changeInsulation({ node_id: node.id, insulation, type });
 	}
 </script>
 
@@ -73,9 +67,9 @@
 		{/if}
 	</Select.Trigger>
 	<Select.Content class="text-sm">
-		{#each insulations_to_map as insulation (insulation)}
-			<Select.Item value={insulation} disabled={selected_insulation === insulation}>
-				{insulation}
+		{#each insulations_to_map as insulation (insulation.value)}
+			<Select.Item value={insulation.value} disabled={selected_insulation === insulation.value}>
+				{insulation.label}
 			</Select.Item>
 		{/each}
 	</Select.Content>

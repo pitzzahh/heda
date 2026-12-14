@@ -43,17 +43,14 @@
 		}
 	});
 
-	let root = $state<HTMLElement | null>(null);
-	let pill = $state<HTMLSpanElement | null>(null);
-	$effect(() => {
-		if (variant !== 'list' || !root || !pill) return;
-		return attachRadioPill(root, pill);
-	});
+	// The pill glides inside the group element it sits in.
+	function glide(pill: HTMLElement) {
+		if (pill.parentElement) return attachRadioPill(pill.parentElement, pill);
+	}
 </script>
 
 <RadioGroupPrimitive.Root
 	{...rest}
-	bind:ref={root}
 	bind:value
 	orientation={orientation === 'grid' ? 'vertical' : orientation}
 	{disabled}
@@ -63,7 +60,7 @@
 	class={cn(radioGroup({ orientation, variant }).root(), disabled && 'opacity-50', classProp)}
 >
 	{#if variant === 'list'}<span
-			bind:this={pill}
+			{@attach glide}
 			aria-hidden="true"
 			class={radioGroup({ variant }).pill()}
 		></span>{/if}
