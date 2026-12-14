@@ -389,16 +389,16 @@ fn largest_rating(limit: f64) -> Option<f64> {
         .find(|rating| *rating <= limit)
 }
 
-/// What PEC 2017 4.40.3.2(A) asks of a motor-compressor breaker of `at` (`compressor_trip`):
-/// 225 % of the rated-load current is its ceiling where 175 % does not carry the starting
-/// current, the Exception's 15 A floor applying to the ceiling as to the 175 % rule;
-/// past it, an error.
 /// The most a hermetic motor-compressor's breaker may be: 225 % of its rated-load
 /// current `current` per compressor, with the 15 A Exception floor (4.40.3.2(A)).
 pub fn compressor_limit(current: f64, motors: f64) -> f64 {
     num::round((current * 2.25).max(15.0) + current * (motors - 1.0), 2)
 }
 
+/// What PEC 2017 4.40.3.2(A) asks of a motor-compressor breaker of `at` (`compressor_trip`):
+/// 225 % of the rated-load current is its ceiling where 175 % does not carry the starting
+/// current, the Exception's 15 A floor applying to the ceiling as to the 175 % rule;
+/// past it, an error.
 pub fn compressor_breaker_note(at: f64, current: f64, motors: f64) -> String {
     let ceiling = compressor_limit(current, motors);
     let current = num::round(current, 2);
