@@ -37,8 +37,12 @@ const COMPUTED_CIRCUIT_ENTRIES = {
 	overload: v.optional(v.number()),
 	/** Why the engineer's conductor breaks a PEC rule (e.g. 3.10.2.1(H)(1) parallel sets under 50 mm²); absent when it does not. */
 	conductor_warning: v.optional(v.string()),
-	/** Why the breaker breaks a PEC rule, or what the rule asks of it (e.g. 2.10.2.1 multioutlet ratings); absent when nothing. */
+	/** What a rule asks of the conductor by design (e.g. an elevator's 140 % conductors, 6.20.2.3(A)); a note, not an error. */
+	conductor_note: v.optional(v.string()),
+	/** Why the breaker breaks a PEC rule (e.g. 2.10.2.1 multioutlet ratings); absent when nothing breaks one. */
 	breaker_warning: v.optional(v.string()),
+	/** What a rule asks of the breaker beyond heda's sizing (e.g. 2.40.7.8 arc-energy reduction at 1200 A, a fire pump feeder's locked-rotor note); a note, not an error. */
+	breaker_note: v.optional(v.string()),
 	/** Where the load is below what PEC 2017 Article 2.20 Part II calculates it at (e.g. Table 2.20.2.3); absent when it is not. */
 	load_warning: v.optional(v.string()),
 	/** The fewest breaker poles the circuit takes, one on each ungrounded conductor (PEC 2017 2.40.1.15). */

@@ -35,7 +35,7 @@ fn a_20_a_hermetic_compressor_takes_a_35_a_breaker_4_40_3_2_a() {
     assert_eq!(compressor.at, 35.0);
     // 25 A at the 60 °C terminations: 5.5 mm² (30 A).
     assert_eq!(compressor.conductor_size, 5.5);
-    let note = compressor.breaker_warning.unwrap();
+    let note = compressor.breaker_note.unwrap();
     assert!(
         note.contains("4.40.3.2(A)") && note.contains("45 A"),
         "{note}"
@@ -62,7 +62,7 @@ fn a_small_hermetic_compressor_keeps_15_a_4_40_3_2_a_exception() {
 #[test]
 fn a_small_hermetic_compressor_breaker_note_keeps_the_15_a_exception_floor() {
     let small = row(THREE_P_MOTOR_RATED_CURRENT, 6.0, "hermetic_compressor");
-    let note = small.breaker_warning.unwrap();
+    let note = small.breaker_note.unwrap();
     assert!(note.contains("15 A at most"), "{note}");
     assert!(!note.contains("may not exceed"), "{note}");
 
@@ -101,7 +101,7 @@ fn a_40_a_capacitor_has_conductors_for_54_a_4_60_1_8_a() {
         let capacitor = row_of(THREE_P_EQUIPMENT, 27712.0, "capacitor", continuous);
         // 54 A at the 60 °C terminations: 14 mm² (55 A); as equipment, 40 A needs only 8 mm².
         assert_eq!(capacitor.conductor_size, 14.0, "continuous {continuous}");
-        let note = capacitor.breaker_warning.unwrap();
+        let note = capacitor.breaker_note.unwrap();
         assert!(note.contains("4.60.1.8(B)"), "{note}");
     }
 }
@@ -116,7 +116,7 @@ fn a_66_a_elevator_motor_has_conductors_for_92_4_a_6_20_2_3_a() {
     // 66 A × 140 % = 92.4 A; the breaker (66 × 250 % → 175 A) is over 100 A, so the 75 °C
     // column: 30 mm² (100 A). At a motor's 125 %, 82.5 A, it would be 22 mm².
     assert_eq!(elevator.conductor_size, 30.0);
-    let note = elevator.conductor_warning.unwrap();
+    let note = elevator.conductor_note.unwrap();
     assert!(
         note.contains("6.20.2.3(A)") && note.contains("92.4 A"),
         "{note}"
@@ -135,7 +135,7 @@ fn a_40_a_welder_takes_an_80_a_breaker_6_30_2_2_a() {
     // 40 A at the 60 °C terminations, which 80 A protects at 200 % (6.30.2.2(B)): 8 mm².
     assert_eq!(welder.conductor_size, 8.0);
     assert_eq!(welder.conductor_warning, None);
-    let note = welder.breaker_warning.unwrap();
+    let note = welder.breaker_note.unwrap();
     assert!(
         note.contains("6.30.2.2(A)") && note.contains("6.30.2.1(A)"),
         "{note}"
@@ -180,10 +180,11 @@ fn a_fire_pump_gets_no_breaker_and_its_mains_a_warning_6_95_1_4() {
         // As a motor feeder (44 A × 250 % = 110 A).
         assert_eq!(main.at, 110.0);
         assert!(main
-            .breaker_warning
+            .breaker_note
             .as_deref()
             .unwrap()
             .contains("6.95.1.4(B)(2)(a)(1)"));
+        assert_eq!(main.breaker_warning, None);
     }
 }
 
@@ -196,3 +197,76 @@ fn an_x_ray_unit_gets_no_breaker_6_60_1_6_a() {
     assert_eq!((xray.at, xray.conductor_size), (0.0, -1.0));
     assert!(xray.breaker_warning.unwrap().contains("6.60.1.6(A)"));
 }
+
+/// A 40 A welder (27 712 VA at 400 V) with a field overridden, its row read back.
+fn welder_with(extra: Value) -> LoadRow {
+    let mut load = json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+        "conductor_sets": 1, "conductor_qty": 3,
+        "load_data": { "load_type": THREE_P_EQUIPMENT, "quantity": 1, "varies": 27712.0,
+            "continuous": true, "equipment": "welder" } });
+    load.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let nodes = vec![
+        json!({ "id": "root", "node_type": "root",
+            "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+        load,
+    ];
+    let mut session = Session::default();
+    session.open(json!({}), nodes).unwrap().rows["L"].clone()
+}
+
+/// 6.30.2.2(A): a welder breaker overridden past 200 % of I1max is an error, not the
+/// compliant-rows note; 6.30.2.1(A)/6.30.2.2(B): conductors overridden under I1max and
+/// under half the breaker are flagged on the conductor.
+#[test]
+fn a_welder_checked_against_6_30_2_when_overridden() {
+    let breaker = welder_with(json!({ "overrided_at": 100 }));
+    let warning = breaker.breaker_warning.expect("breaker warning");
+    assert!(
+        warning.contains("may not exceed 200 % of I1max"),
+        "{warning}"
+    );
+    assert!(warning.contains("80 A at most"), "{warning}");
+    assert_eq!(breaker.breaker_note, None);
+
+    // 5.5 mm² at 60 °C terminations carries 30 A: under the 40 A I1max the conductors
+    // must carry and under half the 80 A breaker.
+    let conductors = welder_with(json!({ "overrided_conductor_size": 5.5 }));
+    let warning = conductors.conductor_warning.expect("conductor warning");
+    assert!(warning.contains("6.30.2.1(A)"), "{warning}");
+    assert!(warning.contains("6.30.2.2(B)"), "{warning}");
+}
+
+/// A rating entered for a fire pump or X-ray circuit clears the "enter its rating"
+/// prompt into a note; without one it stays a warning on a breaker of 0 ("-").
+#[test]
+fn an_entered_fire_pump_or_xray_rating_clears_the_prompt() {
+    let entered = |equipment: &str, load_type: &str| {
+        let nodes = vec![
+            json!({ "id": "root", "node_type": "root",
+                "highest_unit_form": { "phase": "three_phase_wye", "is_service": false } }),
+            json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
+                "conductor_sets": 1, "conductor_qty": 3, "overrided_at": 200,
+                "load_data": { "load_type": load_type, "quantity": 1, "varies": 44,
+                    "continuous": true, "equipment": equipment } }),
+        ];
+        let mut session = Session::default();
+        session.open(json!({}), nodes).unwrap().rows["L"].clone()
+    };
+    let pump = entered("fire_pump", THREE_P_MOTOR_RATED_CURRENT);
+    assert_eq!(pump.breaker_warning, None);
+    let note = pump.breaker_note.expect("note");
+    assert!(
+        note.contains("entered") && !note.contains("enter its rating"),
+        "{note}"
+    );
+    let xray = entered("xray", THREE_P_EQUIPMENT);
+    assert_eq!(xray.breaker_warning, None);
+    let note = xray.breaker_note.expect("note");
+    assert!(
+        note.contains("entered") && !note.contains("enter its breaker"),
+        "{note}"
+    );
+}
+

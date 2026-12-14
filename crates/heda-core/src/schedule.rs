@@ -143,11 +143,14 @@ pub const NOT_COVERED: &str = "Not sized by heda; size by the clause named: mobi
 /// The caveat on a wiring note that names PVC conduit.
 pub const PVC_CAVEAT: &str = "PVC conduit is not for health care patient care spaces (metal raceway, PEC 2017 5.17.2.4(A)) or hazardous locations (5.0 to 5.16).";
 
-/// A load row's warnings, in the order the app shows them: conductor, breaker, load.
+/// A load row's warnings and notes, in the order the app shows them: conductor,
+/// breaker, load; a note follows its warning, numbered under the exported table alike.
 pub fn warnings(row: &LoadRow) -> impl Iterator<Item = &str> {
     [
         &row.conductor_warning,
+        &row.conductor_note,
         &row.breaker_warning,
+        &row.breaker_note,
         &row.load_warning,
     ]
     .into_iter()

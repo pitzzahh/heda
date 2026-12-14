@@ -55,9 +55,18 @@ pub struct LoadRow {
     /// sizes never do), or THHN in a rooftop raceway (`sizing::wet_location_error`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conductor_warning: Option<String>,
-    /// Why the circuit's breaker breaks a PEC rule, or what the rule asks of it.
+    /// What the rule asks of the conductor, by design: an elevator's 140 % conductors
+    /// (6.20.2.3(A)). A note, not a breaking of a rule, so the app does not show it as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conductor_note: Option<String>,
+    /// Why the circuit's breaker breaks a PEC rule.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub breaker_warning: Option<String>,
+    /// What a rule asks of the breaker beyond heda's sizing: a fire pump feeder's
+    /// locked-rotor note, a compliant compressor's or welder's percentages, the
+    /// 2.40.7.8 arc-energy requirement at 1200 A. A note, not an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_note: Option<String>,
     /// Where the circuit's load is below what Article 2.20 Part II calculates it at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub load_warning: Option<String>,
@@ -230,10 +239,33 @@ pub(crate) fn synchronous_flc(node: &Node, supply: Supply) -> Option<Option<f64>
 
 /// PEC 2017 6.95.1.4(B)(2)(a)(1) (PDF p. 716, printed 692), a fire pump's breaker.
 const FIRE_PUMP_BREAKER: &str = "heda cannot size a fire pump breaker: it carries indefinitely the locked-rotor current of the largest fire pump motor and the pressure maintenance pump motors plus the full-load current of the other pump loads, the next standard size up (PEC 2017 6.95.1.4(B)(2)(a)(1)), or is a listed assembly ((a)(2)); enter its rating";
+/// The same once a rating is entered: the prompt clears, the caveat stands.
+const FIRE_PUMP_ENTERED: &str = "The entered fire pump breaker stands: heda cannot check it against the locked-rotor current it carries indefinitely (PEC 2017 6.95.1.4(B)(2)(a)(1)), or a listed assembly ((a)(2))";
 /// The same, on every main ahead of a fire pump.
 const FIRE_PUMP_MAIN: &str = "This main feeds a fire pump: an overcurrent device in the fire pump circuit carries its locked-rotor current indefinitely (PEC 2017 6.95.1.4(B)(2)(a)(1)), unless it is a feeder device under 6.95.1.3(C); heda sized it as a motor feeder";
 /// PEC 2017 6.60.1.6 (PDF p. 662, printed 638), an X-ray unit's branch circuit.
 const XRAY_BREAKER: &str = "heda cannot size an X-ray circuit: its conductors and breaker are at least 50 % of the momentary rating or 100 % of the long-time rating, whichever is greater (PEC 2017 6.60.1.6(A); feeders 6.60.1.6(B)); enter its breaker and conductor";
+/// The same once a rating is entered: the prompt clears, the caveat stands.
+const XRAY_ENTERED: &str = "The entered X-ray breaker and conductors stand: heda cannot check them against 50 % of the momentary rating or 100 % of the long-time rating, whichever is greater (PEC 2017 6.60.1.6(A); feeders 6.60.1.6(B))";
+
+/// Several findings on one breaker or conductor, joined as one text: every rule that
+/// applies says its piece, none hiding the others.
+fn joined(parts: Vec<String>) -> Option<String> {
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// PEC 2017 2.40.7.8 (PDF p. 116, printed 93): a breaker's highest continuous trip
+/// setting of 1200 A or more takes arc-energy reduction. `setting` is the larger of
+/// the trip rating and the frame, the settings the breaker can make.
+fn arc_energy_note(at: f64, ampere_frames: f64) -> Option<String> {
+    let setting = at.max(ampere_frames);
+    (setting >= 1200.0).then(|| {
+        format!(
+            "PEC 2017 2.40.7.8: this breaker's highest continuous current trip setting is {} A (1200 A or more), so arc-energy reduction applies: documentation available to those authorized to design, install, operate or inspect the installation (A), and a clearing-time reduction method — zone-selective interlocking, differential relaying, energy-reducing maintenance switching with local status indicator, or an energy-reducing active arc-flash mitigation system (B)",
+            num::round(setting, 2)
+        )
+    })
+}
 
 /// PEC 2017 4.60.1.8(A) (PDF p. 416): a capacitor's conductors, times its rated current.
 const CAPACITOR_CONDUCTOR: f64 = 1.35;
@@ -481,6 +513,65 @@ fn panel_row<'g>(
     let overridden_size = sizing::overridden(node.overrided_conductor_size);
     let main_conductor_size = overridden_size.unwrap_or(main_minimum_size);
     let main_ampacity = sizing::allowable_ampacity(main_conductor_size, main_sizing);
+    // Every rule that applies to the main says its piece: a fire-pump note, a ceiling
+    // and the 1200 A arc-energy note do not hide one another, up the whole tree.
+    let conductor_warnings = joined(
+        [
+            sizing::wet_location_error(node.conductor_insulation.as_deref(), panel_data.near_roof),
+            conductor_warning(
+                main_conductor_size,
+                main_at,
+                main_ampacity,
+                main_sizing,
+                circuit.transformer_secondary.then_some(SECONDARY),
+            ),
+            overridden_size.and_then(|_| {
+                let ampacity = main_ampacity?;
+                (ampacity < feeder.load).then(|| {
+                    format!(
+                        "The overridden {} mm² main conductors carry {ampacity} A, less than the feeder load, {} A (PEC 2017 2.15.1.2(A)(1), 4.30.2.4)",
+                        main_conductor_size,
+                        num::round(feeder.load, 2)
+                    )
+                })
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    );
+    let mut breaker_warnings: Vec<String> = Vec::new();
+    let mut breaker_notes: Vec<String> = Vec::new();
+    if feeder.share.fire_pump {
+        breaker_notes.push(FIRE_PUMP_MAIN.to_owned());
+    }
+    if motors && overridden_at.is_some() && main_at > feeder.ceiling + 1e-9 {
+        breaker_warnings.push(format!(
+            "The {main_at} A main is over the {} A ceiling of PEC 2017 4.30.5.2(A) for a motor feeder (the largest branch breaker plus the other motors' full-load currents)",
+            num::round(feeder.ceiling, 2)
+        ));
+    }
+    // No standard rating between the load and the 4.30.5.2(A) ceiling (the two fall
+    // between adjacent ratings): 2.15.1.3's "not less than the load" puts the main a
+    // rating over the ceiling; say so.
+    if motors && !motor_only && overridden_at.is_none() && trip > feeder.ceiling + 1e-9 {
+        breaker_warnings.push(format!(
+            "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load",
+            num::round(feeder.load, 2),
+            num::round(feeder.ceiling, 2)
+        ));
+    }
+    if let Some(note) = arc_energy_note(
+        main_at,
+        num::positive(node.overrided_ampere_frames).unwrap_or(main_at),
+    ) {
+        breaker_notes.push(note);
+    }
+    if let Some(refusal) = sizing::breaker_refusal(main_at) {
+        breaker_warnings.push(refusal);
+    }
+    let breaker_warning = joined(breaker_warnings);
+    let breaker_note = joined(breaker_notes);
     LoadRow {
         load_description: num::text(panel_data.name.as_deref())
             .unwrap_or("")
@@ -508,72 +599,10 @@ fn panel_row<'g>(
         ampacity: main_ampacity,
         phase_loads: None,
         overload: None,
-        conductor_warning: sizing::wet_location_error(
-            node.conductor_insulation.as_deref(),
-            panel_data.near_roof,
-        )
-        .or_else(|| {
-            conductor_warning(
-                main_conductor_size,
-                main_at,
-                main_ampacity,
-                main_sizing,
-                circuit.transformer_secondary.then_some(SECONDARY),
-            )
-        })
-        .or_else(|| {
-            let ampacity = main_ampacity.filter(|_| overridden_size.is_some())?;
-            (ampacity < feeder.load).then(|| {
-                format!(
-                    "The overridden {} mm² main conductors carry {ampacity} A, less than the feeder load, {} A (PEC 2017 2.15.1.2(A)(1), 4.30.2.4)",
-                    main_conductor_size,
-                    num::round(feeder.load, 2)
-                )
-            })
-        }),
-        breaker_warning: feeder
-            .share
-            .fire_pump
-            .then(|| FIRE_PUMP_MAIN.to_owned())
-            .or_else(|| {
-                (motors && overridden_at.is_some() && main_at > feeder.ceiling + 1e-9).then(|| {
-                    format!(
-                        "The {main_at} A main is over the {} A ceiling of PEC 2017 4.30.5.2(A) for a motor feeder (the largest branch breaker plus the other motors' full-load currents)",
-                        num::round(feeder.ceiling, 2)
-                    )
-                })
-            })
-            .or_else(|| {
-                // No standard rating between the load and the 4.30.5.2(A) ceiling
-                // (the two fall between adjacent ratings): 2.15.1.3's "not less than
-                // the load" puts the main a rating over the ceiling; say so.
-                let ceiling_note = (motors
-                    && !motor_only
-                    && overridden_at.is_none()
-                    && trip > feeder.ceiling + 1e-9)
-                    .then(|| {
-                        format!(
-                            "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load",
-                            num::round(feeder.load, 2),
-                            num::round(feeder.ceiling, 2)
-                        )
-                    });
-                // PEC 2017 2.40.7.8 (PDF p. 116, printed 93): a breaker's highest
-                // continuous trip setting of 1200 A or more takes arc-energy reduction.
-                let setting =
-                    main_at.max(num::positive(node.overrided_ampere_frames).unwrap_or(main_at));
-                let arc_note = (setting >= 1200.0).then(|| {
-                    format!(
-                        "PEC 2017 2.40.7.8: this breaker's highest continuous current trip setting is {} A (1200 A or more), so arc-energy reduction applies: documentation available to those authorized to design, install, operate or inspect the installation (A), and a clearing-time reduction method — zone-selective interlocking, differential relaying, energy-reducing maintenance switching with local status indicator, or an energy-reducing active arc-flash mitigation system (B)",
-                        num::round(setting, 2)
-                    )
-                });
-                match (ceiling_note, arc_note) {
-                    (Some(ceiling), Some(arc)) => Some(format!("{ceiling} {arc}")),
-                    (ceiling, arc) => ceiling.or(arc),
-                }
-            })
-            .or_else(|| sizing::breaker_refusal(main_at)),
+        conductor_warning: conductor_warnings,
+        conductor_note: None,
+        breaker_warning,
+        breaker_note,
         load_warning: supply_warning,
         min_poles: circuit.min_poles,
         feeder: feeder.share.on(circuit.label),
@@ -665,6 +694,124 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     let minimum_size = sizing::conductor_size(own_sizing);
     let conductor_size = sizing::overridden(node.overrided_conductor_size).unwrap_or(minimum_size);
     let ampacity = sizing::allowable_ampacity(conductor_size, own_sizing);
+    // Every finding on the row, none hiding another: errors in the warnings, what a
+    // rule asks of a compliant breaker or conductor in the notes.
+    let mut conductor_warnings: Vec<String> = Vec::new();
+    conductor_warnings.extend(sizing::wet_location_error(
+        node.conductor_insulation.as_deref(),
+        load_data.and_then(|d| d.near_roof),
+    ));
+    // No next size up on a circuit of several receptacles (2.40.1.4(B)(1)) or of a
+    // household cooking appliance (2.10.2.2(A)(3)).
+    conductor_warnings.extend(conductor_warning(
+        conductor_size,
+        at,
+        ampacity,
+        own_sizing,
+        if circuit.transformer_secondary {
+            Some(SECONDARY)
+        } else if cooking {
+            Some(COOKING_CIRCUIT)
+        } else {
+            (load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0).then_some(RECEPTACLE_CIRCUIT)
+        },
+    ));
+    // 6.30.2.1(A) and 6.30.2.2(B): a welder's conductors carry I1max (heda's 100 % duty
+    // cycle) and its breaker is at most 200 % of their ampacity. An override under
+    // either stands only on I1eff or the Table 6.30.2.1(A) duty-cycle factor.
+    if kind == Some(equipment::WELDER) {
+        if let Some(ampacity) = ampacity {
+            let required = current.max(at / 2.0);
+            if ampacity < required - 1e-9 {
+                conductor_warnings.push(format!(
+                    "The {} mm² welder conductors carry {ampacity} A, less than the {} A they must carry: I1max (PEC 2017 6.30.2.1(A), taken at a 100 % duty cycle) and half the {at} A breaker (6.30.2.2(B), at most 200 % of the ampacity); a lower conductor stands only on I1eff or the Table 6.30.2.1(A) duty-cycle factor",
+                    num::display(conductor_size),
+                    num::round(required, 2)
+                ));
+            }
+        }
+    }
+    let conductor_note = (kind == Some(equipment::ELEVATOR)).then(|| {
+        format!(
+            "The conductors carry {} A, 140 % of the nameplate current of a continuous rated elevator motor (PEC 2017 6.20.2.3(A), Table 4.30.2.2(E)); a short-time rated motor may take its own column",
+            num::round(flc * motors * ELEVATOR_CONDUCTOR, 2)
+        )
+    });
+    let mut breaker_warnings: Vec<String> = Vec::new();
+    let mut breaker_notes: Vec<String> = Vec::new();
+    // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
+    // past it the load must be split.
+    let branch_warning = if dwelling_circuit {
+        (at <= 0.0).then(|| "PEC 2017 2.10.1.11(C) circuits are 20 A: split this load".to_owned())
+    } else {
+        sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
+    };
+    breaker_warnings.extend(branch_warning);
+    match kind {
+        Some(equipment::FIRE_PUMP) => {
+            if at > 0.0 {
+                breaker_notes.push(FIRE_PUMP_ENTERED.to_owned());
+            } else {
+                breaker_warnings.push(FIRE_PUMP_BREAKER.to_owned());
+            }
+        }
+        Some(equipment::XRAY) => {
+            if at > 0.0 {
+                breaker_notes.push(XRAY_ENTERED.to_owned());
+            } else {
+                breaker_warnings.push(XRAY_BREAKER.to_owned());
+            }
+        }
+        Some(equipment::HERMETIC_COMPRESSOR) => {
+            let note = sizing::compressor_breaker_note(at, flc, motors);
+            if at > sizing::compressor_limit(flc, motors) + 1e-9 {
+                breaker_warnings.push(note);
+            } else {
+                breaker_notes.push(note);
+            }
+        }
+        Some(equipment::WELDER) => {
+            let limit = sizing::welder_limit(current);
+            if at > limit + 1e-9 {
+                breaker_warnings.push(format!(
+                    "An arc welder's breaker may not exceed 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is): {} A at most; the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
+                    num::round(current * 2.0, 2),
+                    num::display(limit)
+                ));
+            } else {
+                breaker_notes.push(format!(
+                    "An arc welder's breaker is at most 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is); the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
+                    num::round(current * 2.0, 2)
+                ));
+            }
+        }
+        Some(equipment::CAPACITOR) => breaker_notes.push(format!(
+            "The conductors carry {} A, 135 % of the capacitor's rated current (PEC 2017 4.60.1.8(A)); its breaker is as low as practicable (4.60.1.8(B))",
+            num::round(current * CAPACITOR_CONDUCTOR, 2)
+        )),
+        _ => {
+            if motor {
+                breaker_warnings.extend(
+                    sizing::motor_breaker_error(at, flc, motors, circuit.motor_type),
+                );
+            }
+        }
+    }
+    if synchronous_flc(node, circuit.supply) == Some(None) {
+        breaker_warnings.push(
+            "PEC 2017 Table 4.30.14.4 has synchronous full-load currents only at 230 V, 25-200 hp: heda used the induction value; enter this motor's full-load current as a rated-current motor".to_owned(),
+        );
+    }
+    if let Some(note) = arc_energy_note(
+        at,
+        num::positive(node.overrided_ampere_frames).unwrap_or(at),
+    ) {
+        breaker_notes.push(note);
+    }
+    breaker_warnings.extend(sizing::breaker_refusal(at));
+    let conductor_warning = joined(conductor_warnings);
+    let breaker_warning = joined(breaker_warnings);
+    let breaker_note = joined(breaker_notes);
 
     LoadRow {
         load_description: num::text(load_data.and_then(|d| d.load_description.as_deref()))
@@ -692,66 +839,10 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         ampacity,
         phase_loads: None,
         overload: overload(load_data, load_type),
-        // No next size up on a circuit of several receptacles (2.40.1.4(B)(1)) or of a
-        // household cooking appliance (2.10.2.2(A)(3)).
-        conductor_warning: sizing::wet_location_error(
-            node.conductor_insulation.as_deref(),
-            load_data.and_then(|d| d.near_roof),
-        )
-        .or_else(|| {
-            conductor_warning(
-                conductor_size,
-                at,
-                ampacity,
-                own_sizing,
-                if circuit.transformer_secondary {
-                    Some(SECONDARY)
-                } else if cooking {
-                    Some(COOKING_CIRCUIT)
-                } else {
-                    (load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0)
-                        .then_some(RECEPTACLE_CIRCUIT)
-                },
-            )
-        })
-        .or_else(|| {
-            (kind == Some(equipment::ELEVATOR)).then(|| format!(
-                "The conductors carry {} A, 140 % of the nameplate current of a continuous rated elevator motor (PEC 2017 6.20.2.3(A), Table 4.30.2.2(E)); a short-time rated motor may take its own column",
-                num::round(flc * motors * ELEVATOR_CONDUCTOR, 2)
-            ))
-        }),
-        // A 2.10.1.11(C) dwelling circuit is 20 A, which already says what it may supply;
-        // past it the load must be split.
-        breaker_warning: if dwelling_circuit {
-            (at <= 0.0)
-                .then(|| "PEC 2017 2.10.1.11(C) circuits are 20 A: split this load".to_owned())
-        } else {
-            sizing::multioutlet_warning(load_type, outlets, current, continuous, at)
-        }
-        .or_else(|| match kind {
-            Some(equipment::FIRE_PUMP) => Some(FIRE_PUMP_BREAKER.to_owned()),
-            Some(equipment::XRAY) => Some(XRAY_BREAKER.to_owned()),
-            Some(equipment::HERMETIC_COMPRESSOR) => {
-                Some(sizing::compressor_breaker_note(at, flc, motors))
-            }
-            Some(equipment::WELDER) => Some(format!(
-                "An arc welder's breaker is at most 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is); the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
-                num::round(current * 2.0, 2)
-            )),
-            Some(equipment::CAPACITOR) => Some(format!(
-                "The conductors carry {} A, 135 % of the capacitor's rated current (PEC 2017 4.60.1.8(A)); its breaker is as low as practicable (4.60.1.8(B))",
-                num::round(current * CAPACITOR_CONDUCTOR, 2)
-            )),
-            _ => motor
-                .then(|| sizing::motor_breaker_error(at, flc, motors, circuit.motor_type))
-                .flatten(),
-        })
-        .or_else(|| {
-            (synchronous_flc(node, circuit.supply) == Some(None)).then(|| {
-                "PEC 2017 Table 4.30.14.4 has synchronous full-load currents only at 230 V, 25-200 hp: heda used the induction value; enter this motor's full-load current as a rated-current motor".to_owned()
-            })
-        })
-        .or_else(|| sizing::breaker_refusal(at)),
+        conductor_warning,
+        conductor_note,
+        breaker_warning,
+        breaker_note,
         load_warning: phases::supply_error(
             node,
             node.parent_id.as_deref().and_then(|id| graph.get(id)),
@@ -1606,7 +1697,9 @@ mod tests {
             phase_loads: None,
             overload: None,
             conductor_warning: None,
+            conductor_note: None,
             breaker_warning: None,
+            breaker_note: None,
             load_warning: None,
             min_poles: 1,
             feeder: FeederShare::default(),

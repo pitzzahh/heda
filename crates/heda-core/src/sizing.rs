@@ -368,6 +368,17 @@ pub fn welder_trip(current: f64) -> f64 {
     largest_rating(current * 2.0).unwrap_or_else(|| next_rating(current * 2.0))
 }
 
+/// The most an arc welder's breaker may be: 200 % of its I1max `current`
+/// (6.30.2.2(A)), or the next higher standard rating where none is at or under it.
+pub fn welder_limit(current: f64) -> f64 {
+    let limit = current * 2.0;
+    if largest_rating(limit).is_some() {
+        limit
+    } else {
+        next_rating(limit)
+    }
+}
+
 /// The largest standard rating of Table 2.40.1.6(A) at or below `limit` (snapped).
 fn largest_rating(limit: f64) -> Option<f64> {
     let limit = num::snap(limit);
@@ -381,8 +392,14 @@ fn largest_rating(limit: f64) -> Option<f64> {
 /// 225 % of the rated-load current is its ceiling where 175 % does not carry the starting
 /// current, the Exception's 15 A floor applying to the ceiling as to the 175 % rule;
 /// past it, an error.
+/// The most a hermetic motor-compressor's breaker may be: 225 % of its rated-load
+/// current `current` per compressor, with the 15 A Exception floor (4.40.3.2(A)).
+pub fn compressor_limit(current: f64, motors: f64) -> f64 {
+    num::round((current * 2.25).max(15.0) + current * (motors - 1.0), 2)
+}
+
 pub fn compressor_breaker_note(at: f64, current: f64, motors: f64) -> String {
-    let ceiling = num::round((current * 2.25).max(15.0) + current * (motors - 1.0), 2);
+    let ceiling = compressor_limit(current, motors);
     let current = num::round(current, 2);
     if at > ceiling + 1e-9 {
         format!("A breaker on a {current} A motor-compressor may not exceed 225 % of its rated-load current (PEC 2017 4.40.3.2(A)): {ceiling} A at most")

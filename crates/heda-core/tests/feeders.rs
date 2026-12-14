@@ -385,12 +385,12 @@ fn a_main_of_1200_a_or_more_is_flagged_for_arc_energy_reduction_2_40_7_8() {
         let mut session = Session::default();
         session.open(json!({}), nodes).unwrap().rows["P"].clone()
     };
-    assert_eq!(warning(1000.0, 0.0).breaker_warning, None);
+    assert_eq!(warning(1000.0, 0.0).breaker_note, None);
     assert!(warning(1200.0, 0.0)
-        .breaker_warning
+        .breaker_note
         .is_some_and(|w| w.contains("2.40.7.8")));
     assert!(warning(0.0, 1200.0)
-        .breaker_warning
+        .breaker_note
         .is_some_and(|w| w.contains("2.40.7.8")));
 }
 
@@ -491,6 +491,36 @@ fn a_sub_panels_motors_on_other_lines_add_their_25_percent_above_it() {
     let all = session.open(json!({}), nodes).unwrap();
     assert!((all.rows["P"].feeder_load.unwrap() - 55.0).abs() < 1e-9);
     assert_eq!(all.rows["P"].at, 80.0);
+}
+
+/// No finding on a main hides another: a fire pump below, an overridden main past the
+/// motor ceiling and 1200 A all say their piece at once, the first and last as notes.
+#[test]
+fn a_main_says_everything_that_applies_to_it() {
+    let mut p = panel("one_phase");
+    p["overrided_at"] = json!(1600);
+    let mut pump = load("F", 1.0, "one_phase_motor_rated_current", 44.0, false);
+    pump["load_data"]["equipment"] = json!("fire_pump");
+    let nodes = vec![root("one_phase"), p, pump];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
+    let warning = row.breaker_warning.expect("ceiling warning");
+    assert!(warning.contains("4.30.5.2(A)"), "{warning}");
+    let note = row.breaker_note.expect("notes");
+    assert!(note.contains("6.95.1.4(B)(2)(a)(1)"), "{note}");
+    assert!(note.contains("2.40.7.8"), "{note}");
+}
+
+/// 2.40.7.8 on a load's own breaker too, not only a panel main: a 1600 A lighting
+/// branch breaker is flagged for arc-energy reduction.
+#[test]
+fn a_load_breaker_of_1200_a_or_more_is_flagged_too() {
+    let mut l = load("l", 1.0, "lighting_load", 4000.0, true);
+    l["overrided_at"] = json!(1600);
+    let nodes = vec![root("one_phase"), panel("one_phase"), l];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["l"].clone();
+    assert!(row.breaker_note.is_some_and(|n| n.contains("2.40.7.8")));
 }
 
 /// A 0 A motor (only from an opened file or a field patch) does not turn the ceiling
