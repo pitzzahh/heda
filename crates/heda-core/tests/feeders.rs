@@ -341,15 +341,20 @@ fn an_overridden_main_is_checked_against_the_motor_feeder_ceiling() {
     assert!(warning(1600.0).is_some_and(|w| w.contains("4.30.5.2(A)")));
 }
 
-/// PEC 2017 2.30.6.10 (PDF p. 102): the service disconnecting means has a rating not
-/// less than the calculated load, a minimum only, and Article 2.30 governs it: an
-/// overridden service main is not flagged against 4.30.5.2(A)'s motor feeder ceiling
-/// (the same panel one level down, or on a supply that is no service, still is).
+/// PEC 2017 2.30.7.1(A) (PDF p. 103): a service breaker is rated no higher than its
+/// conductors' ampacity; Ex. No. 1 permits the motor ratings of 4.30.5.2 (the ceiling),
+/// Ex. No. 2 the next rating up of 2.40.1.4(B), (C). A feeder has the same from
+/// 4.30.5.2(A), (B): an overridden main past the ceiling stands only on conductors it
+/// protects, service or not. A 12 A motor's 30 A ceiling: 1600 A on conductors sized for
+/// its 15 A warns; 100 A on 100 mm² does not.
 #[test]
-fn an_overridden_service_main_is_not_capped_by_the_motor_feeder_ceiling() {
-    let warning = |is_service: Option<bool>| {
+fn an_overridden_main_past_the_motor_ceiling_stands_only_on_conductors_it_protects() {
+    let warning = |is_service: Option<bool>, at: f64, conductor: Option<f64>| {
         let mut p = panel("one_phase");
-        p["overrided_at"] = json!(1600);
+        p["overrided_at"] = json!(at);
+        if let Some(size) = conductor {
+            p["overrided_conductor_size"] = json!(size);
+        }
         let supply = json!({ "id": "root", "node_type": "root",
             "highest_unit_form": { "phase": "one_phase", "is_service": is_service } });
         let nodes = vec![
@@ -362,9 +367,11 @@ fn an_overridden_service_main_is_not_capped_by_the_motor_feeder_ceiling() {
             .breaker_warning
             .clone()
     };
-    assert_eq!(warning(None), None);
-    assert_eq!(warning(Some(true)), None);
-    assert!(warning(Some(false)).is_some_and(|w| w.contains("4.30.5.2(A)")));
+    for service in [None, Some(true), Some(false)] {
+        let past = warning(service, 1600.0, None);
+        assert!(past.is_some_and(|w| w.contains("4.30.5.2(A)") && w.contains("2.40.1.4")));
+        assert_eq!(warning(service, 100.0, Some(100.0)), None);
+    }
 }
 
 /// 2.15.1.2(A)(1), 4.30.2.4: an overridden main conductor still carries the feeder load.
