@@ -95,7 +95,7 @@
 			<h3 class="font-semibold">
 				{group.downstream.name}
 				<span class="font-normal text-muted-foreground"
-					>· {group.downstream.at} AT / {group.downstream.af} AF</span
+					>· {group.downstream.at ?? '-'} AT / {group.downstream.af ?? '-'} AF</span
 				>
 			</h3>
 			<span class="text-xs text-muted-foreground">
@@ -105,7 +105,9 @@
 		<ul class="grid gap-1 text-sm">
 			{#each group.pairs as pair (pair.upstream.id)}
 				<li class="flex flex-wrap justify-between gap-x-3">
-					<span>with {pair.upstream.name} ({pair.upstream.at} AT / {pair.upstream.af} AF)</span>
+					<span
+						>with {pair.upstream.name} ({pair.upstream.at ?? '-'} AT / {pair.upstream.af ?? '-'} AF)</span
+					>
 					<span class={STATUS[pair.status.kind].tone}>{STATUS[pair.status.kind].label}</span>
 				</li>
 			{/each}

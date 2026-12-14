@@ -13,19 +13,18 @@ import {
 	LENGTH_FIELD,
 	LOAD_DESCRIPTION_FIELD,
 	NEAR_ROOF_FIELD,
-	QUANTITY_FIELD,
-	TERMINAL_TEMPERATURE_FIELD
+	QUANTITY_FIELD
 } from './shared.js';
 
 export const VARIES_LABEL_FIELD = v.picklist([
 	'Unit Wattage',
 	'Unit VA',
-	'Unit Load',
+	'Unit Load (VA/m²)',
 	'Horsepower Rating',
 	'Current Rating'
 ]);
 
-export const QUANTITY_LABEL_FIELD = v.picklist(['Floor area']);
+export const QUANTITY_LABEL_FIELD = v.picklist(['Floor area (m²)']);
 
 export const LOAD_TYPE_FIELD = v.picklist(
 	DEFAULT_LOAD_TYPES.map((option) => option.value),
@@ -46,11 +45,19 @@ export const NAMEPLATE_CURRENT_FIELD = v.optional(
 /** A three-phase motor's type, one of the engine catalog's `motor_types` (PEC 2017 Table 4.30.4.2). */
 export const MOTOR_TYPE_FIELD = v.optional(v.string());
 
+/** A low-speed synchronous motor's power factor, one of the engine catalog's `synchronous_power_factors` (PEC 2017 Table 4.30.14.4 footnote 1). */
+export const SYNCHRONOUS_POWER_FACTOR_FIELD = v.optional(
+	v.pipe(v.number(), v.gtValue(0), v.maxValue(1))
+);
+
 /** A general lighting load's occupancy, one of the engine catalog's `occupancies` (PEC 2017 Table 2.20.2.3). */
 export const OCCUPANCY_FIELD = v.optional(v.string());
 
 /** The household appliance a load is, one of the engine catalog's `appliances` (PEC 2017 2.20.3.14-2.20.3.16). */
 export const APPLIANCE_FIELD = v.optional(v.string());
+
+/** Equipment its own article sizes, one of the engine catalog's `equipment` (PEC 2017 4.40, 4.60, 6.20, 6.30, 6.60, 6.95). */
+export const EQUIPMENT_FIELD = v.optional(v.string());
 
 /** A preset in the load description picker. */
 export const DEFAULT_LOAD_SCHEMA = v.object({
@@ -73,7 +80,6 @@ const MOTOR_LOAD_TYPES = new Set<string>([
 export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 	v.object({
 		circuit_number: CIRCUIT_NUMBER_FIELD,
-		terminal_temperature: TERMINAL_TEMPERATURE_FIELD,
 		ambient_temperature: AMBIENT_TEMPERATURE_FIELD,
 		near_roof: NEAR_ROOF_FIELD,
 		length: LENGTH_FIELD,
@@ -87,8 +93,10 @@ export const GENERIC_PHASE_MAIN_LOAD_SCHEMA = v.pipe(
 		/** The nameplate marks a service factor of 1.15 or more, or a rise of 40 °C or less. */
 		nameplate_marked: v.optional(v.boolean()),
 		motor_type: MOTOR_TYPE_FIELD,
+		synchronous_power_factor: SYNCHRONOUS_POWER_FACTOR_FIELD,
 		occupancy: OCCUPANCY_FIELD,
-		appliance: APPLIANCE_FIELD
+		appliance: APPLIANCE_FIELD,
+		equipment: EQUIPMENT_FIELD
 	}),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;

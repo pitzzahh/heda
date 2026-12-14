@@ -20,6 +20,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import FieldErrors from '#lib/components/custom/field-errors.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { cn } from '#lib/utils/index.js';
@@ -27,8 +28,7 @@
 	import {
 		AmbientTempField,
 		NearRoofField,
-		NumberField,
-		TerminalTempField
+		NumberField
 	} from '#lib/components/custom/fields/index.js';
 	import { PanelPhaseField, PanelSystemField } from './(components)/index.js';
 	import { GENERIC_PHASE_PANEL_SCHEMA } from '#lib/validators/panel.js';
@@ -36,7 +36,6 @@
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
 	import { checkNodeExists } from '#lib/db/queries/index.js';
 	import type { Node } from '#lib/types/db.js';
-	import type { TerminalTemperature } from '#lib/types/load.js';
 	import { getCollapsiblesState } from '#lib/hooks/node-collapsibles.svelte.js';
 
 	let {
@@ -69,10 +68,10 @@
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			name: node_to_edit.panel_data.name ?? 'Unknown',
-			terminal_temperature: node_to_edit.panel_data.terminal_temperature as TerminalTemperature,
 			phase: node_to_edit.panel_data.phase as Phase,
 			ambient_temperature: node_to_edit.panel_data.ambient_temperature,
 			near_roof: node_to_edit.panel_data.near_roof,
+			nonlinear_loads: node_to_edit.panel_data.nonlinear_loads,
 			length: node_to_edit.length,
 			system: (node_to_edit.panel_data.system ?? null) as CoordinationSystem | null
 		};
@@ -185,16 +184,28 @@
 		<NumberField
 			{form}
 			path={['length']}
-			label="Length"
+			label="Length (m)"
 			hint="This is the length of the panel"
 			placeholder="Enter the length"
 		/>
-		<TerminalTempField
-			{form}
-			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
-		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />
+		{#if getInput(form, { path: ['phase'] }) === default_phases.THREE_PHASE_WYE}
+			<Field of={form} path={['nonlinear_loads']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Mostly nonlinear loads</Label>
+						<div class="flex h-9 items-center">
+							<Checkbox checked={field.input === true} onCheckedChange={(v) => field.onInput(v)} />
+						</div>
+						<p class="text-[0.8rem] text-muted-foreground">
+							LED drivers, computers, drives: on four wires the neutral counts as a current-carrying
+							conductor (PEC 2017 3.10.2.6(B)(5)(c)).
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
 		<PanelSystemField {form} />
 	</div>
 </form>

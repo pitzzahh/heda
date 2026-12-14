@@ -9,34 +9,40 @@
 		node: PhaseLoadSchedule;
 	}
 
-	const insulations = ['TW-Cu', 'THWN-Cu', 'THWN-2-Cu', 'THHN-Cu'] as const;
-
 	/**
 	 * PEC 2017 1.10.1.15(C)(1)(b): terminations of circuits rated over 100 A take conductors
-	 * rated 75 °C or more, so TW (60 °C) is not offered there; the engine shows a TW conductor
-	 * already on such a circuit as unsizable. An EGC is not held to this.
+	 * rated 75 °C or more, so a 60 °C insulation (TW) is not offered there; the engine shows
+	 * one already on such a circuit as unsizable. An EGC is not held to this. The rating and
+	 * the 100 A split come from the engine catalog (`insulations`, `tw_barred_over_a`).
 	 */
-	export function isTwBarred(type: Props['type'], at: number) {
-		return type === 'conductor' && at > 100;
+	export function isTwBarred(
+		type: Props['type'],
+		at: number,
+		insulation_temperature_c: number,
+		tw_barred_over_a: number
+	) {
+		return type === 'conductor' && at > tw_barred_over_a && insulation_temperature_c < 75;
 	}
-
-	type Insulations = (typeof insulations)[number];
 </script>
 
 <script lang="ts">
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { changeInsulation } from '#lib/db/mutations/index.js';
+	import { getCatalog } from '#lib/core/catalog.js';
 	import { toast } from 'svelte-sonner';
 
 	let { at, type, current_insulation, node }: Props = $props();
 	// User picks override until undo/redo recomputes it.
-	let selected_insulation = $derived(current_insulation as Insulations);
+	let selected_insulation = $derived(current_insulation);
 
+	const { insulations, tw_barred_over_a } = getCatalog();
 	const insulations_to_map = $derived(
-		isTwBarred(type, at) ? insulations.filter((i) => i !== 'TW-Cu') : insulations
+		insulations.filter(
+			(insulation) => !isTwBarred(type, at, insulation.temperature_c, tw_barred_over_a)
+		)
 	);
 
-	async function handleChangeInsulation(insulation: Insulations) {
+	async function handleChangeInsulation(insulation: string) {
 		await changeInsulation({ node_id: node.id, insulation, type });
 	}
 </script>
@@ -61,9 +67,9 @@
 		{/if}
 	</Select.Trigger>
 	<Select.Content class="text-sm">
-		{#each insulations_to_map as insulation (insulation)}
-			<Select.Item value={insulation} disabled={selected_insulation === insulation}>
-				{insulation}
+		{#each insulations_to_map as insulation (insulation.value)}
+			<Select.Item value={insulation.value} disabled={selected_insulation === insulation.value}>
+				{insulation.label}
 			</Select.Item>
 		{/each}
 	</Select.Content>

@@ -120,6 +120,72 @@ fn a_dwelling_over_150_m2_on_two_rows_keeps_100_percent_2_20_3_23() {
     assert_eq!(at(nodes, "P"), 25.0);
 }
 
+/// 2.20.3.23 (PDF 82, printed 59) is over 150 m²: at exactly 150 m² Table 2.20.3.3
+/// still applies (3600 VA → 3000 + 600 × 35 % = 3210 VA, 13.96 A → 15 A); at 151 m²
+/// the unit keeps 100 % (3624 VA, 15.76 A → 20 A).
+#[test]
+fn dwelling_150_m2_takes_the_table_151_m2_keeps_100_percent_2_20_3_23() {
+    let feeder_va = |area: f64| {
+        let nodes = vec![
+            root(),
+            panel("P", "root"),
+            lighting("L", "P", "dwelling", area, false),
+        ];
+        let mut session = Session::default();
+        let all = session.open(json!({}), nodes).unwrap();
+        all.rows["P"].feeder_load.unwrap() * 230.0
+    };
+    assert!((feeder_va(150.0) - 3210.0).abs() < 1e-6);
+    assert!((feeder_va(151.0) - 3624.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_dwelling_over_150_m2_across_its_sub_panels_keeps_100_percent_2_20_3_23() {
+    // 2.20.3.23 (PDF 82, printed 59): a panel with its own dwelling lighting is one dwelling
+    // unit with everything below it. 250 m² as 125 m² on P and 125 m² on its sub-panel S1:
+    // 6000 VA at 100 %, 26.09 A → 30 A, not Table 2.20.3.3's 4050 VA, 17.61 A → 20 A.
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 125.0, false),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 125.0, false),
+    ];
+    assert_eq!(at(nodes, "P"), 30.0);
+}
+
+/// 2.20.3.23 (PDF 82, printed 59) puts a dwelling unit over 150 m² at 100 % on its feeder
+/// and service loads, sub-feeders inside the unit included: 10 m² on P and 145 m² on its
+/// sub-panel S1 are one 155 m² unit, so S1's own feeder keeps 3480 VA, 15.13 A → 20 A,
+/// not Table 2.20.3.3's 3168 VA, 13.77 A → 15 A.
+#[test]
+fn a_sub_feeder_inside_a_dwelling_over_150_m2_keeps_100_percent_2_20_3_23() {
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 10.0, false),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 145.0, false),
+    ];
+    assert_eq!(at(nodes.clone(), "P"), 20.0);
+    assert_eq!(at(nodes, "S1"), 20.0);
+}
+
+#[test]
+fn dwelling_lighting_only_on_sub_panels_stays_separate_units() {
+    // Two 125 m² units on their own panels under P, none on P (an apartment feeder): each
+    // unit is under 150 m², so Table 2.20.3.3 takes 6000 VA to 4050 VA, 17.61 A → 20 A.
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        panel("S1", "P"),
+        lighting("S1L", "S1", "dwelling", 125.0, false),
+        panel("S2", "P"),
+        lighting("S2L", "S2", "dwelling", 125.0, false),
+    ];
+    assert_eq!(at(nodes, "P"), 20.0);
+}
+
 #[test]
 fn warehouses_take_their_row_hospitals_and_hotels_stay_at_100_percent() {
     let feeder = |occupancy, area| {
@@ -273,17 +339,105 @@ fn cooking_appliances_follow_table_2_20_3_16() {
 
 #[test]
 fn the_feeder_takes_the_appliance_demand_factors() {
+    // Dryers, fastened-in-place appliances and cooking appliances take their factors in a
+    // dwelling unit only (PDF 80), here next to 100 m² of dwelling lighting, 2400 VA,
+    // under Table 2.20.3.3's first 3000 VA.
+    let dwelling = |load: Value| {
+        let unit = lighting("L", "P", "dwelling", 100.0, false);
+        feeder_va(vec![unit, load]) - 2400.0
+    };
     // D3's range: 8000 VA at 6400 VA on the feeder.
     let range = appliance("R", "P", "lighting_load", 1.0, 8000.0, Some("cooking"));
-    assert!((feeder_va(vec![range]) - 6400.0).abs() < 1e-6);
+    assert!((dwelling(range) - 6400.0).abs() < 1e-6);
     // Five 5000 VA dryers: 25 000 VA at 85 %. A dryer under 5000 VA counts 5000 (2.20.3.15).
     let dryers = appliance("D", "P", "convenience_outlet", 5.0, 4000.0, Some("dryer"));
-    assert!((feeder_va(vec![dryers]) - 21_250.0).abs() < 1e-6);
+    assert!((dwelling(dryers) - 21_250.0).abs() < 1e-6);
     // Four fastened-in-place appliances at 75 % (2.20.3.14); three stay at 100 %.
     let four = appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed"));
-    assert!((feeder_va(vec![four]) - 3000.0).abs() < 1e-6);
+    assert!((dwelling(four) - 3000.0).abs() < 1e-6);
     let three = appliance("F", "P", "lighting_load", 3.0, 1000.0, Some("fixed"));
-    assert!((feeder_va(vec![three]) - 3000.0).abs() < 1e-6);
+    assert!((dwelling(three) - 3000.0).abs() < 1e-6);
+}
+
+#[test]
+fn dryer_and_fixed_appliance_factors_apply_in_dwellings_only() {
+    // PEC 2017 2.20.3.14 ("in a one-family, two-family, or multifamily dwelling") and
+    // 2.20.3.15 ("household electric clothes dryers in a dwelling unit(s)"), PDF 80, printed
+    // 57. An office: 150 m² of lighting at 16 VA/m² (2400 VA) and four 1000 VA fixed
+    // appliances stay at 100 %, 6400 VA; the same next to dwelling lighting, 5400 VA.
+    let fixed = || appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed"));
+    let office = lighting("L", "P", "offices", 150.0, false);
+    assert!((feeder_va(vec![office, fixed()]) - 6400.0).abs() < 1e-6);
+    let home = lighting("L", "P", "dwelling", 100.0, false);
+    assert!((feeder_va(vec![home, fixed()]) - 5400.0).abs() < 1e-6);
+    // Five 5000 VA dryers in a laundromat stay at 25 000 VA.
+    let dryers = appliance("D", "P", "convenience_outlet", 5.0, 5000.0, Some("dryer"));
+    assert!((feeder_va(vec![dryers]) - 25_000.0).abs() < 1e-6);
+    // A hotel is not a dwelling unit (PDF 29: a dwelling unit needs cooking facilities;
+    // Table 2.20.2.3's hotel row is for premises "without provision for cooking"): its
+    // fixed appliances and dryers stay at 100 %. 100 m² of hotel lighting at 16 VA/m² is
+    // 1600 VA, taken at 100 % (no Table 2.20.3.3 row for hotels in heda).
+    let hotel = lighting("L", "P", "hotels", 100.0, false);
+    assert!((feeder_va(vec![hotel.clone(), fixed()]) - 5600.0).abs() < 1e-6);
+    let hotel_dryers = appliance("D", "P", "convenience_outlet", 5.0, 5000.0, Some("dryer"));
+    assert!((feeder_va(vec![hotel, hotel_dryers]) - 26_600.0).abs() < 1e-6);
+}
+
+/// PEC 2017 Table 2.20.3.16 (PDF 80-81, printed 57-58) is for dwelling units; its Note 5
+/// also permits household cooking appliances in instructional programs, which heda does
+/// not model, so a range elsewhere counts at its nameplate (Table 2.20.3.17's single
+/// unit), 125 % only where the row is continuous.
+#[test]
+fn cooking_demand_applies_in_dwelling_units_only() {
+    // An office: 150 m² of lighting at 16 VA/m² (2400 VA) and a 12 kW range at nameplate,
+    // noncontinuous 14 400 VA; continuous, 2400 + 1.25 × 12 000 = 17 400 VA.
+    let office = lighting("L", "P", "offices", 150.0, false);
+    let range = appliance("R", "P", "lighting_load", 1.0, 12_000.0, Some("cooking"));
+    assert!((feeder_va(vec![office.clone(), range.clone()]) - 14_400.0).abs() < 1e-6);
+    let mut continuous = range.clone();
+    continuous["load_data"]["continuous"] = json!(true);
+    assert!((feeder_va(vec![office, continuous]) - 17_400.0).abs() < 1e-6);
+    // A school takes no Table 2.20.3.16 either (Note 5 permits, does not require).
+    let school = lighting("L", "P", "schools", 100.0, false);
+    let range = appliance("R", "P", "lighting_load", 1.0, 8000.0, Some("cooking"));
+    assert!((feeder_va(vec![school, range]) - 9600.0).abs() < 1e-6);
+}
+
+/// A dwelling unit is its panel with dwelling lighting and the sub-panels under it
+/// (2.40.2.4(B)): a fastened-in-place appliance on a sub-panel takes 2.20.3.14's 75 % by
+/// the unit above it.
+#[test]
+fn fixed_appliance_demand_follows_the_dwelling_unit_down_the_subtree() {
+    let fixed = appliance("F", "S", "lighting_load", 4.0, 1000.0, Some("fixed"));
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 100.0, false),
+        panel("S", "P"),
+        fixed,
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert!((all.rows["S"].feeder_load.unwrap() * 230.0 - 3000.0).abs() < 1e-6);
+    assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 5400.0).abs() < 1e-6);
+}
+
+/// A mixed panel is not a dwelling unit: a shop-house panel carrying dwelling lighting
+/// (2400 VA at Table 2.20.3.3's first band) and store lighting (2400 VA) keeps its four
+/// fastened-in-place appliances at 100 % (4000 VA), not 2.20.3.14's 75 % by the dwelling
+/// row alone: 8800 VA on the feeder, not 7800 VA.
+#[test]
+fn a_mixed_panel_is_no_dwelling_unit_for_its_store_appliances() {
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 100.0, false),
+        lighting("S", "P", "stores", 150.0, false),
+        appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed")),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 8800.0).abs() < 1e-6);
 }
 
 /// PEC 2017 App. D Ex. D20 (PDF p. 1085-1086, printed 1059-1060), store building on 230 V
@@ -320,4 +474,27 @@ fn app_d_d20_store_feeder() {
     assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 29_300.0).abs() < 1e-6);
     assert_eq!(all.rows["P"].at, 150.0);
     assert_eq!(all.rows["P"].conductor_size, 50.0);
+}
+
+/// PEC 2017 2.10.2.2(A)(3) (PDF p. 66, printed 43): branch-circuit conductors of a household
+/// cooking appliance "shall have an ampacity not less than the rating of the branch circuit",
+/// so 2.40.1.4(B)'s next rating up does not apply to them.
+#[test]
+fn a_cooking_appliance_circuit_carries_its_rating() {
+    // 12 kW at 230 V = 52.17 A → 60 A (Table 2.40.1.6(A)). 14 mm² (55 A at 60 °C, Table
+    // 3.10.2.6(B)(16), PDF p. 197) would do with the next rating up; 60 A needs 22 mm² (70 A).
+    let range = appliance("R", "P", "lighting_load", 1.0, 12_000.0, Some("cooking"));
+    let mut small = range.clone();
+    small["id"] = json!("S");
+    small["overrided_conductor_size"] = json!(14);
+    let mut session = Session::default();
+    let all = session
+        .open(json!({}), vec![root(), panel("P", "root"), range, small])
+        .unwrap();
+    assert_eq!(
+        (all.rows["R"].at, all.rows["R"].conductor_size),
+        (60.0, 22.0)
+    );
+    let warning = all.rows["S"].conductor_warning.as_deref().unwrap_or("");
+    assert!(warning.contains("2.10.2.2(A)(3)"), "{warning}");
 }

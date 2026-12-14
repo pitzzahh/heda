@@ -1,5 +1,7 @@
 <script lang="ts" module>
-	import { default_load_types } from '#lib/constants.js';
+	import { default_load_types, default_phases, LOW_SPEED_SYNCHRONOUS } from '#lib/constants.js';
+	import type { MotorTable } from '#lib/types/catalog.js';
+	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 
 	interface Props {
 		closeDialog: () => void;
@@ -25,12 +27,55 @@
 		default_load_types.THREE_P_MOTOR__RATED_CURRENT
 	];
 
+	/** Whether a picked power factor changes a low-speed synchronous motor's current:
+	 * Table 4.30.14.4's synchronous column is at 230 V (delta) only, in its 25-200 hp
+	 * rows (footnote 1); elsewhere the engine sizes on the induction current and a
+	 * picked factor would do nothing. */
+	export function synchronousPfApplies(
+		supply_phase: string | undefined,
+		horsepower: string | undefined,
+		synchronous_power_factors: readonly { flc_230: MotorTable }[]
+	): boolean {
+		return (
+			supply_phase === default_phases.THREE_PHASE_DELTA &&
+			horsepower !== undefined &&
+			synchronous_power_factors.some((option) => option.flc_230.some(([hp]) => hp === horsepower))
+		);
+	}
+
 	/** Only a motor keeps its nameplate (PEC 2017 4.30.3.2(A)(1)), and only a three-phase one
 	 * its type: another load type would carry them along unseen and size a stale overload
 	 * relay or breaker if it became that motor again. Likewise only general lighting keeps
 	 * its Table 2.20.2.3 occupancy, and neither a motor nor general lighting is an appliance
-	 * of Article 2.20 Part III. */
-	export function withoutStaleNameplate<T extends { load_type: string }>(load_data: T): T {
+	 * of Article 2.20 Part III. Equipment stays only on a load of its kind, motor or not,
+	 * and never on general lighting (its field is hidden there), and a power factor only
+	 * on a low-speed synchronous motor. */
+	export function withoutStaleNameplate<
+		T extends { load_type: string } & Partial<
+			Pick<
+				GenericPhaseMainLoadSchema,
+				'equipment' | 'motor_type' | 'synchronous_power_factor' | 'continuous'
+			>
+		>
+	>(load_data: T, motor_equipment: readonly string[]): T {
+		// Fixed space heating is a continuous load whatever the box says (PEC 2017
+		// 4.24.1.3(B)): store it true so the file says what the engine sizes at.
+		if (load_data.load_type === default_load_types.HEATING_EQUIPMENT) {
+			load_data = { ...load_data, continuous: true };
+		}
+		if (
+			(load_data.load_type !== default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER ||
+				load_data.motor_type !== LOW_SPEED_SYNCHRONOUS) &&
+			'synchronous_power_factor' in load_data
+		)
+			load_data = { ...load_data, synchronous_power_factor: undefined };
+		if (
+			load_data.equipment &&
+			(load_data.load_type === default_load_types.GENERAL_LIGHTING ||
+				motor_equipment.includes(load_data.equipment) !==
+					MOTOR_LOAD_TYPES.includes(load_data.load_type))
+		)
+			load_data = { ...load_data, equipment: undefined };
 		if (load_data.load_type !== default_load_types.GENERAL_LIGHTING && 'occupancy' in load_data)
 			load_data = { ...load_data, occupancy: undefined };
 		if (
@@ -76,8 +121,7 @@
 	import {
 		AmbientTempField,
 		NearRoofField,
-		NumberField,
-		TerminalTempField
+		NumberField
 	} from '#lib/components/custom/fields/index.js';
 	import {
 		DwellingCircuitField,
@@ -88,20 +132,13 @@
 	import { GENERIC_PHASE_MAIN_LOAD_SCHEMA } from '#lib/validators/load.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { getCatalog } from '#lib/core/catalog.js';
-	import type { GenericPhaseMainLoadSchema } from '#lib/types/load.js';
 	import { page } from '$app/state';
 	import { addNode, updateNode } from '#lib/db/mutations/index.js';
 	import { checkNodeExists, getNode } from '#lib/db/queries/index.js';
 	import { convertToNormalText } from '#lib/utils/format.js';
 	import { nodeIdFromRouteId } from '#lib/helpers/navigation.js';
 	import type { Node } from '#lib/types/db.js';
-	import type {
-		DwellingCircuit,
-		LoadType,
-		QuantityLabel,
-		TerminalTemperature,
-		VariesLabel
-	} from '#lib/types/load.js';
+	import type { DwellingCircuit, LoadType, QuantityLabel, VariesLabel } from '#lib/types/load.js';
 	import { getCollapsiblesState } from '#lib/hooks/node-collapsibles.svelte.js';
 
 	let {
@@ -133,21 +170,25 @@
 		return {
 			circuit_number: node_to_edit.circuit_number,
 			load_description: node_to_edit.load_data.load_description.split(' - ')[1],
-			terminal_temperature: node_to_edit.load_data.terminal_temperature as TerminalTemperature,
 			load_type: node_to_edit.load_data.load_type as LoadType,
 			quantity: node_to_edit.load_data.quantity,
 			// The horsepower as picked; older files kept only its full-load current.
 			varies:
 				(horsepowerTable(load_data.load_type, parent_phase) && load_data.horsepower) ||
 				horsepowerOfCurrent(load_data.load_type, load_data.varies, parent_phase),
-			continuous: node_to_edit.load_data.continuous,
+			// Absent (an upgraded v1 file) reads as continuous in the engine, so the form
+			// starts there: the box (hidden on a motor) can hold the required boolean
+			// the schema asks for, and saving an untouched load keeps its sizing.
+			continuous: node_to_edit.load_data.continuous ?? true,
 			dwelling_circuit: node_to_edit.load_data.dwelling_circuit as DwellingCircuit | undefined,
 			nameplate_current: node_to_edit.load_data.nameplate_current,
 			nameplate_marked: node_to_edit.load_data.nameplate_marked,
 			motor_type: node_to_edit.load_data.motor_type,
+			synchronous_power_factor: node_to_edit.load_data.synchronous_power_factor,
 			near_roof: node_to_edit.load_data.near_roof,
 			occupancy: node_to_edit.load_data.occupancy,
 			appliance: node_to_edit.load_data.appliance,
+			equipment: node_to_edit.load_data.equipment,
 			length: node_to_edit.length
 		};
 	}
@@ -193,19 +234,27 @@
 
 			if (load_type) {
 				const load_description = `${data.quantity} - ${data.load_description}`;
-				const load_data = withoutStaleNameplate({
-					...data,
-					load_description,
-					config_preference: load_type,
+				const load_data = withoutStaleNameplate(
+					{
+						...data,
+						load_description,
+						config_preference: load_type,
 
-					// Motors picked by horsepower are sized by their full-load current: PEC 2017
-					// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
-					// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
-					...(horsepowerTable(data.load_type, supply_phase) && {
-						varies: currentOfHorsepower(data.load_type, data.varies, supply_phase),
-						horsepower: data.varies
-					})
-				}) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
+						// Motors picked by horsepower are sized by their full-load current: PEC 2017
+						// Table 4.30.14.2 (1P, 230 V), Table 4.30.14.4 at the supply's line voltage (3P).
+						// The horsepower stays for the schedule (1.3.2.1(E)(1)(c)).
+						...(horsepowerTable(data.load_type, supply_phase) && {
+							varies: currentOfHorsepower(data.load_type, data.varies, supply_phase, data),
+							horsepower: data.varies,
+							// Stored as shown, so the file says what the engine sized it at;
+							// where no synchronous value applies, nothing is stored.
+							...(sync_pf_applies && {
+								synchronous_power_factor: data.synchronous_power_factor ?? default_power_factor
+							})
+						})
+					},
+					motor_equipment
+				) as GenericPhaseMainLoadSchema & { config_preference: 'CUSTOM' | 'DEFAULT' };
 				// The engine refuses a load its panel cannot supply (heda's supply rules).
 				if (action === 'add') {
 					const parent_id = panel_id_from_tree as string;
@@ -249,8 +298,21 @@
 	const is_general_lighting = $derived(
 		getInput(form, { path: ['load_type'] }) === default_load_types.GENERAL_LIGHTING
 	);
+	const is_heating = $derived(
+		getInput(form, { path: ['load_type'] }) === default_load_types.HEATING_EQUIPMENT
+	);
+	const is_low_speed_synchronous = $derived(
+		getInput(form, { path: ['load_type'] }) ===
+			default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER &&
+			getInput(form, { path: ['motor_type'] }) === LOW_SPEED_SYNCHRONOUS
+	);
+	// The engine's full-load current, which for a low-speed synchronous motor is the
+	// synchronous column at its power factor, not the induction one.
 	const hp_currents = $derived(
-		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase) ?? []
+		horsepowerTable(getInput(form, { path: ['load_type'] }), supply_phase, {
+			motor_type: getInput(form, { path: ['motor_type'] }),
+			synchronous_power_factor: getInput(form, { path: ['synchronous_power_factor'] })
+		}) ?? []
 	);
 
 	const variesLabel: VariesLabel | 'Varies' = $derived(
@@ -271,7 +333,19 @@
 	let load_type = $state<FormLoadTypeOption | undefined>(initialLoadType());
 	const form_id = $props.id();
 
-	const { motor_types, occupancies, appliances } = getCatalog();
+	const { motor_types, occupancies, appliances, equipment, synchronous_power_factors } =
+		getCatalog();
+	const default_power_factor = synchronous_power_factors[0].value;
+	const sync_pf_applies = $derived(
+		is_low_speed_synchronous &&
+			synchronousPfApplies(
+				supply_phase,
+				getInput(form, { path: ['varies'] }),
+				synchronous_power_factors
+			)
+	);
+	const motor_equipment = equipment.filter((option) => option.motor).map((option) => option.value);
+	const equipment_choices = $derived(equipment.filter((option) => option.motor === is_motor));
 </script>
 
 <form
@@ -302,13 +376,9 @@
 		<NumberField
 			{form}
 			path={['length']}
-			label="Length"
+			label="Length (m)"
 			hint="This is the length of the load"
 			placeholder="Enter the length"
-		/>
-		<TerminalTempField
-			{form}
-			hint="Standard (PEC 2017 1.10.1.15(C)(1)): the conductor terminates at its 60 °C ampacity on circuits of 100 A or less, and at its 75 °C ampacity above."
 		/>
 		<AmbientTempField {form} />
 		<NearRoofField {form} />
@@ -372,21 +442,34 @@
 			<VariesField {form} {load_type} varies_label={variesLabel} {hp_currents} />
 			<LoadTypeField {form} {load_type} {allow_three_phase} />
 			<DwellingCircuitField {form} {load_type} />
-			<Field of={form} path={['continuous']}>
-				{#snippet children(field)}
-					<div class="flex min-w-0 flex-col gap-2">
-						<Label class={cn(field.errors && 'text-destructive')}>Continuous</Label>
-						<!-- PEC 2017 Art. 1.0: 3 hours or more, a fact of the site, so presets leave it editable. -->
-						<div class="flex h-9 items-center">
-							<Checkbox checked={field.input ?? false} onCheckedChange={(v) => field.onInput(v)} />
+			{#if !is_motor}
+				<Field of={form} path={['continuous']}>
+					{#snippet children(field)}
+						<div class="flex min-w-0 flex-col gap-2">
+							<Label class={cn(field.errors && 'text-destructive')}>Continuous</Label>
+							<!-- PEC 2017 Article 1.1 ("Continuous Load" defined there): 3 hours or more, a fact of the site, so presets leave it editable. -->
+							<div class="flex h-9 items-center">
+								<Checkbox
+									checked={is_heating || (field.input ?? false)}
+									disabled={is_heating}
+									onCheckedChange={(v) => field.onInput(v)}
+								/>
+							</div>
+							{#if is_heating}
+								<p class="text-[0.8rem] text-muted-foreground">
+									Fixed space heating is a continuous load (PEC 2017 4.24.1.3(B)): the breaker takes
+									125% (2.10.2.3(A)) whatever this box says.
+								</p>
+							{:else}
+								<p class="text-[0.8rem] text-muted-foreground">
+									Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
+								</p>
+							{/if}
+							<FieldErrors errors={field.errors} />
 						</div>
-						<p class="text-[0.8rem] text-muted-foreground">
-							Runs 3 hours or more: the breaker takes 125% (PEC 2017 2.10.2.3(A)).
-						</p>
-						<FieldErrors errors={field.errors} />
-					</div>
-				{/snippet}
-			</Field>
+					{/snippet}
+				</Field>
+			{/if}
 		</div>
 		{#if is_general_lighting}
 			<Field of={form} path={['occupancy']}>
@@ -447,6 +530,36 @@
 						<p class="text-[0.8rem] text-muted-foreground">
 							Its feeder demand factor (PEC 2017 2.20.3.14-2.20.3.16); receptacles outside a
 							dwelling take Table 2.20.3.5 on their own.
+						</p>
+					</div>
+				{/snippet}
+			</Field>
+		{/if}
+		{#if !is_general_lighting}
+			<Field of={form} path={['equipment']}>
+				{#snippet children(field)}
+					<div class="flex min-w-0 flex-col gap-2">
+						<Label>Equipment</Label>
+						<Select.Root
+							type="single"
+							value={field.input ?? ''}
+							onValueChange={(value) => field.onInput(value || undefined)}
+						>
+							<Select.Trigger class="w-full">
+								<span class="min-w-0 flex-1 truncate text-left">
+									{equipment_choices.find((option) => option.value === field.input)?.label ??
+										'None'}
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Item value="">None</Select.Item>
+								{#each equipment_choices as option (option.value)}
+									<Select.Item value={option.value}>{option.label}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<p class="text-[0.8rem] text-muted-foreground">
+							Equipment its own PEC 2017 article sizes, not Article 4.30 or 2.10.
 						</p>
 					</div>
 				{/snippet}
@@ -520,6 +633,42 @@
 									As marked on the nameplate: the inverse time breaker takes PEC 2017 Table
 									4.30.4.2's percentage; design B, C and D may terminate at 75 °C
 									(1.10.1.15(C)(1)(a)(4)).
+								</p>
+							</div>
+						{/snippet}
+					</Field>
+				{/if}
+				{#if is_low_speed_synchronous && !sync_pf_applies}
+					<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+						<p class="text-[0.8rem] text-muted-foreground">
+							PEC 2017 Table 4.30.14.4's synchronous column runs at 230 V (delta) in its 25-200 hp
+							rows only: here the induction current stands, so no power factor is picked.
+						</p>
+					</div>
+				{:else if sync_pf_applies}
+					<Field of={form} path={['synchronous_power_factor']}>
+						{#snippet children(field)}
+							<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
+								<Label>Power factor</Label>
+								<Select.Root
+									type="single"
+									value={String(field.input ?? default_power_factor)}
+									onValueChange={(value) => field.onInput(Number(value))}
+								>
+									<Select.Trigger class="w-full">
+										{synchronous_power_factors.find(
+											(option) => option.value === (field.input ?? default_power_factor)
+										)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each synchronous_power_factors as option (option.value)}
+											<Select.Item value={String(option.value)}>{option.label}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<p class="text-[0.8rem] text-muted-foreground">
+									As marked on the nameplate: a motor picked by horsepower takes PEC 2017 Table
+									4.30.14.4's synchronous current at it (footnote 1).
 								</p>
 							</div>
 						{/snippet}

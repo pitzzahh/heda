@@ -8,10 +8,8 @@
  * with the loads the app's own tables expect.
  *
  * Every board stays inside what the app can size. Its conductor table stops
- * at 500 mm2, which covers a single set up to roughly 900 A, and its trip
- * ratings stop at 6,000 A. A board above that would be sized with the wrong
- * conductor, so the incoming sections carry the sizes a drawing would state
- * instead.
+ * at 500 mm2 (530 A at 75 °C), so a larger feeder runs in parallel sets, all
+ * in one raceway and derated with it, and its trip ratings stop at 6,000 A.
  */
 import type { Circuit, LoadSpec, PanelSpec, SampleSpec } from './sample-types.js';
 
@@ -66,8 +64,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 			quantity: lighting_count,
 			varies: '100',
 			load_type: 'lighting_load',
-			length: between(rng, 10, 18),
-			terminal_temperature: '60'
+			length: between(rng, 10, 18)
 		},
 		{
 			description: 'Convenience Outlet (Duplex)',
@@ -98,8 +95,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 			quantity: 1,
 			varies: water_heater,
 			load_type: 'heating_equipment',
-			length: between(rng, 6, 14),
-			terminal_temperature: '75'
+			length: between(rng, 6, 14)
 		},
 		{
 			description: 'Split Air Conditioner',
@@ -125,7 +121,7 @@ function unitCircuits(rng: () => number, floor: number, unit: number): Circuit[]
 	// One unit per floor gets a designer's override, the way a real set of
 	// drawings carries a note on the feeder.
 	if (unit === 3) {
-		circuits[1] = { ...circuits[1], overrides: { at: 20, conductor_size: 3.5, egc_size: 10 } };
+		circuits[1] = { ...circuits[1], overrides: { at: 20, conductor_size: 3.5, egc_size: 5.5 } };
 	}
 	return circuits;
 }
@@ -171,8 +167,7 @@ function buildCondominium(): SampleSpec {
 									quantity: between(rng, 8, 16),
 									varies: '50',
 									load_type: 'lighting_load',
-									length: between(rng, 14, 26),
-									terminal_temperature: '60'
+									length: between(rng, 14, 26)
 								},
 								{
 									circuit: 2,
@@ -181,8 +176,7 @@ function buildCondominium(): SampleSpec {
 									varies: '100',
 									load_type: 'lighting_load',
 									continuous: true,
-									length: between(rng, 12, 24),
-									terminal_temperature: '60'
+									length: between(rng, 12, 24)
 								},
 								{
 									circuit: 3,
@@ -191,8 +185,7 @@ function buildCondominium(): SampleSpec {
 									varies: '100',
 									load_type: 'lighting_load',
 									continuous: true,
-									length: between(rng, 12, 26),
-									terminal_temperature: '60'
+									length: between(rng, 12, 26)
 								}
 							]
 						}
@@ -231,9 +224,9 @@ function buildCondominium(): SampleSpec {
 			phase: 'three_phase_wye',
 			length: 12,
 			ambient_temperature: 32,
+			// About 530 A: past one 500 mm² set at PEC 2017 3.10.2.6(B) and 1.10.1.15(C).
+			conductor_sets: 2,
 			conductor_qty: 3,
-			// The drawing states the incomer; the app's table stops short of it.
-			overrides: { at: 1600, conductor_size: 400, egc_size: 120, conduit_size: 155 },
 			children: risers
 		});
 	}
@@ -257,8 +250,7 @@ function buildCondominium(): SampleSpec {
 						quantity: 60,
 						varies: '50',
 						load_type: 'general_lighting',
-						length: 45,
-						terminal_temperature: '60'
+						length: 45
 					},
 					{
 						circuit: 2,
@@ -379,7 +371,8 @@ function buildCondominium(): SampleSpec {
 						load_type: 'one_phase_motor_horse_power',
 						continuous: true,
 						length: 24,
-						conductor_qty: 3
+						conductor_qty: 3,
+						pole: '1'
 					},
 					{
 						circuit: 2,
@@ -610,16 +603,32 @@ function buildCondominium(): SampleSpec {
 	};
 }
 
+/**
+ * `area` m² of general lighting at `va_per_sqm`, spread over 20 A circuits (PEC 2017
+ * 2.10.1.11(B)) that each carry it at 125 % (2.10.2.2(A)(1)) at 230 V: a lighting
+ * circuit over 20 A needs heavy-duty lampholders (2.10.2.6(B), (C)), which heda cannot see.
+ */
+function generalLighting(
+	description: string,
+	area: number,
+	va_per_sqm: number,
+	length: number
+): Circuit[] {
+	const most = Math.floor((230 * 20) / (1.25 * va_per_sqm));
+	const circuits = Math.ceil(area / most);
+	return Array.from({ length: circuits }, (_, index) => ({
+		description,
+		quantity: Math.floor(area / circuits) + (index < area % circuits ? 1 : 0),
+		varies: String(va_per_sqm),
+		load_type: 'general_lighting',
+		length
+	}));
+}
+
 /** The circuits of one tenant suite on an office floor. */
 function suiteCircuits(rng: () => number, area_sqm: number): Circuit[] {
 	return [
-		{
-			description: 'Open Office Lighting',
-			quantity: area_sqm,
-			varies: '24',
-			load_type: 'general_lighting',
-			length: between(rng, 16, 26)
-		},
+		...generalLighting('Open Office Lighting', area_sqm, 24, between(rng, 16, 26)),
 		{
 			description: 'Convenience Outlet (Duplex)',
 			quantity: between(rng, 6, 14),
@@ -670,8 +679,7 @@ function suiteCircuits(rng: () => number, area_sqm: number): Circuit[] {
 			varies: '100',
 			load_type: 'lighting_load',
 			continuous: true,
-			length: between(rng, 16, 30),
-			terminal_temperature: '60'
+			length: between(rng, 16, 30)
 		}
 	];
 }
@@ -732,8 +740,7 @@ function buildBusinessPark(): SampleSpec {
 							quantity: between(rng, 12, 26),
 							varies: '50',
 							load_type: 'general_lighting',
-							length: between(rng, 18, 30),
-							terminal_temperature: '60'
+							length: between(rng, 18, 30)
 						},
 						{
 							circuit: 2,
@@ -742,8 +749,7 @@ function buildBusinessPark(): SampleSpec {
 							varies: '100',
 							load_type: 'lighting_load',
 							continuous: true,
-							length: between(rng, 18, 32),
-							terminal_temperature: '60'
+							length: between(rng, 18, 32)
 						}
 					]
 				});
@@ -755,9 +761,10 @@ function buildBusinessPark(): SampleSpec {
 				name: `Building ${letter} Incoming Section ${part + 1}`,
 				phase: 'three_phase_wye',
 				length: between(rng, 18, 26),
+				// About 720-830 A: where that takes a 1000 A main, its conductors carry it
+				// (PEC 2017 4.30.5.2(B), 2.40.1.4(C)), past two 500 mm² sets.
+				conductor_sets: 3,
 				conductor_qty: 3,
-				// The drawing states the riser; the app's table stops short.
-				overrides: { at: 1000, conductor_size: 400, egc_size: 80, conduit_size: 128 },
 				children: levels
 			});
 		}
@@ -938,17 +945,8 @@ function buildBusinessPark(): SampleSpec {
 		length: 30,
 		conductor_qty: 3,
 		children: [
+			...generalLighting('Car Park Lighting', 180, 50, 40),
 			{
-				circuit: 1,
-				description: 'Car Park Lighting',
-				quantity: 180,
-				varies: '50',
-				load_type: 'general_lighting',
-				length: 40,
-				terminal_temperature: '60'
-			},
-			{
-				circuit: 2,
 				description: 'Car Park Exhaust Fan (5 HP)',
 				quantity: 8,
 				varies: '28',
@@ -956,7 +954,7 @@ function buildBusinessPark(): SampleSpec {
 				continuous: false,
 				length: 45
 			}
-		]
+		].map((circuit, index) => ({ ...circuit, circuit: index + 1 }))
 	};
 
 	const ev_charging: PanelSpec = {
@@ -1053,4 +1051,4 @@ function buildBusinessPark(): SampleSpec {
 	};
 }
 
-export { buildBusinessPark, buildCondominium };
+export { buildBusinessPark, buildCondominium, generalLighting };

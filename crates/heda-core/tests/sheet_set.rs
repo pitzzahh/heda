@@ -545,6 +545,8 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
     assert!(has("a. Service entrance: THHN-Cu in PVC conduit."));
     assert!(has("b. Feeders and sub-feeders: THHN-Cu in PVC conduit."));
     assert!(has("c. Branch circuits: not specified."));
+    // PVC is not a health care or hazardous location wiring method.
+    assert!(has("d. PVC conduit is not for health care patient care spaces (metal raceway, PEC 2017 5.17.2.4(A)) or hazardous locations (5.0 to 5.16)."));
     // (4) grounding, (5) the main disconnecting means: MDP's breaker.
     assert!(notes
         .iter()
@@ -556,6 +558,10 @@ fn writes_the_general_notes_heda_has_the_data_for_1_3_2_1_c() {
         ),
         "{notes:?}"
     );
+    // What heda does not size, each with its clause.
+    assert!(has(
+        "Not sized by heda; size by the clause named: mobile-home and RV parks (PEC 2017 5.50.3.2, 5.51.6.3); health care wiring methods (5.17; metal raceway in patient care spaces, 5.17.2.4(A)); hazardous locations (5.0 to 5.16); fire pump feeders and their locked-rotor sizing (6.95.1.4); X-ray equipment (6.60.1.6); grounding electrode conductor reductions by electrode type (2.50.3.17(A) to (C)), heda giving the full Table 2.50.3.17 size; elevator selective coordination (6.20.7.2); fire pump feeder-source transformers (6.95.1.3(C)); health care life-safety branch coordination under Article 7.0 (5.17.3.2)."
+    ));
 }
 
 #[test]
@@ -588,7 +594,10 @@ fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
         .iter()
         .find(|p| p.downstream.id == "Lights" && p.upstream.id == "MDP")
         .unwrap();
-    assert_eq!((lights.downstream.at, lights.upstream.at), (15.0, 30.0));
+    assert_eq!(
+        (lights.downstream.at, lights.upstream.at),
+        (Some(15.0), Some(30.0))
+    );
     assert!(has("Not selective: rated at or above supply side"));
     assert!(has("Documented: Maker selectivity table T-1"), "{texts:?}");
     // One row per pair.
@@ -596,4 +605,63 @@ fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
         texts.iter().filter(|t| t.as_str() == "7.0.6.3").count(),
         pairs.len()
     );
+}
+
+/// The fixture with a 12 000 VA receptacle circuit of two outlets on LP-1 (52.17 A, past a
+/// multioutlet circuit's 50 A, PEC 2017 2.10.2.1) and no length on "Lights"; also the
+/// Shop row's breaker warning.
+fn with_warnings() -> (Session, String) {
+    let mut nodes = nodes(true);
+    nodes.push(json!({
+        "id": "Shop", "node_type": "load", "parent_id": "LP-1", "circuit_number": 3,
+        "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "length": 15,
+        "load_data": { "load_description": "Shop", "load_type": "convenience_outlet",
+            "quantity": 2, "varies": 6000, "continuous": false }
+    }));
+    let lights = nodes.iter_mut().find(|n| n["id"] == "Lights").unwrap();
+    lights.as_object_mut().unwrap().remove("length");
+    let mut session = Session::default();
+    let row = session.open(project("760x1000"), nodes).unwrap().rows["Shop"].clone();
+    let warning = row.breaker_warning.expect("the multioutlet circuit warns");
+    (session, warning)
+}
+
+#[test]
+fn numbers_row_warnings_and_voltage_drop_notes_under_their_tables() {
+    let (mut session, warning) = with_warnings();
+    let sheets = session
+        .sheet_set_texts("Sunrise Apartment".into(), "2026-12-10".into())
+        .unwrap();
+    let on = |title: &str| -> Vec<String> {
+        sheets
+            .iter()
+            .filter(|(t, _)| t == title)
+            .flat_map(|(_, texts)| texts.clone())
+            .collect()
+    };
+    let schedules = on("SCHEDULE OF LOADS");
+    let notes_of = |texts: &[String]| -> Vec<String> {
+        texts
+            .iter()
+            .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()) && t.contains(". "))
+            .cloned()
+            .collect()
+    };
+    assert!(schedules.iter().any(|t| t == "NOTES"));
+    // Only LP-1 warns: its one note, numbered from 1 under its schedule.
+    assert_eq!(notes_of(&schedules), [format!("1. {warning}")]);
+    let drops = on("VOLTAGE DROP CALCULATION");
+    assert!(drops.iter().any(|t| t == "NOTES"));
+    assert!(drops
+        .iter()
+        .any(|t| t == "1. Total drop unknown: the length of Lights is not set"));
+}
+
+#[test]
+fn the_sheet_set_with_notes_is_the_same_file_twice() {
+    let (mut session, _) = with_warnings();
+    let first = session.sheet_set("Sunrise Apartment".into(), "2026-12-10".into());
+    let second = session.sheet_set("Sunrise Apartment".into(), "2026-12-10".into());
+    assert!(first.as_ref().is_ok_and(|bytes| bytes.starts_with(b"%PDF")));
+    assert_eq!(first, second);
 }

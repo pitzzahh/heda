@@ -56,6 +56,26 @@ pub mod appliances {
     pub const FIXED: &str = "fixed";
 }
 
+/// Equipment whose branch circuit its own PEC 2017 article sizes, not Article 4.30 or
+/// 2.10 (`LoadData::equipment`); absent is none. The first three are motors
+/// (`catalog::EQUIPMENT` offers them on motor loads only), the others any other load.
+pub mod equipment {
+    /// A hermetic refrigerant motor-compressor, sized on its rated-load current (Article 4.40).
+    pub const HERMETIC_COMPRESSOR: &str = "hermetic_compressor";
+    /// An elevator, dumbwaiter, escalator or moving walk motor (6.20.2.3).
+    pub const ELEVATOR: &str = "elevator";
+    /// A fire pump motor (Article 6.95).
+    pub const FIRE_PUMP: &str = "fire_pump";
+    /// A capacitor or capacitor bank (Article 4.60).
+    pub const CAPACITOR: &str = "capacitor";
+    /// An arc welder, its current the rated primary current I1max (Article 6.30).
+    pub const WELDER: &str = "welder";
+    /// X-ray equipment (Article 6.60).
+    pub const XRAY: &str = "xray";
+    /// The kinds that are motors.
+    pub const MOTORS: [&str; 3] = [HERMETIC_COMPRESSOR, ELEVATOR, FIRE_PUMP];
+}
+
 pub mod phases {
     pub const ONE_PHASE: &str = "one_phase";
     pub const THREE_PHASE_WYE: &str = "three_phase_wye";
@@ -146,6 +166,10 @@ pub struct PanelData {
     /// Whether the feeder runs in sunlight less than 23 mm above a roof (3.10.2.6(B)(3)(c)).
     #[serde(default, deserialize_with = "boolean")]
     pub near_roof: Option<bool>,
+    /// Whether the major portion of the panel's load is nonlinear, so its wye feeder's
+    /// neutral is a current-carrying conductor (3.10.2.6(B)(5)(c)). Absent means no.
+    #[serde(default, deserialize_with = "boolean")]
+    pub nonlinear_loads: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -185,6 +209,10 @@ pub struct LoadData {
     /// absent is a squirrel-cage motor without a design letter.
     #[serde(default)]
     pub motor_type: Option<String>,
+    /// A low-speed synchronous motor's power factor, 1, 0.9 or 0.8 (Table 4.30.14.4
+    /// footnote 1); absent is 0.8.
+    #[serde(default, deserialize_with = "number")]
+    pub synchronous_power_factor: Option<f64>,
     /// A general lighting load's occupancy, a row of Table 2.20.2.3
     /// (`tables::GENERAL_LIGHTING_UNIT_LOADS`).
     #[serde(default)]
@@ -196,6 +224,9 @@ pub struct LoadData {
     /// Article 2.20 Part III sets; absent is none.
     #[serde(default)]
     pub appliance: Option<String>,
+    /// The equipment the load is (`equipment`), which its own article sizes; absent is none.
+    #[serde(default)]
+    pub equipment: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

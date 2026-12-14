@@ -12,7 +12,8 @@ vi.mock('#lib/hooks/undo-redo.svelte.js', () => ({
 }));
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-const { valueAt, stepUp, stepDown, isPicked } = await import('./override-selectors.svelte');
+const { ampereFrameOptions, valueAt, stepUp, stepDown, isPicked } =
+	await import('./override-selectors.svelte');
 const { default: OverrideSelectorsFixture } = await import('./override-selectors.fixture.svelte');
 
 afterEach(() => {
@@ -31,6 +32,23 @@ const no_overrides = {
 };
 
 describe('override pickers', () => {
+	test('ampere frames offered are the standard ratings at or above the trip', () => {
+		const ratings = [15, 20, 30, 50, 100, 800, 1000, 1200, 1600, 6000];
+		expect(ampereFrameOptions(ratings, 20)).toEqual([
+			'20',
+			'30',
+			'50',
+			'100',
+			'800',
+			'1000',
+			'1200',
+			'1600',
+			'6000'
+		]);
+		expect(ampereFrameOptions(ratings, 1000)).toEqual(['1000', '1200', '1600', '6000']);
+		expect(ampereFrameOptions(ratings, 6000)).toEqual(['6000']);
+	});
+
 	test('a value in no list (-1) picks nothing, not the last entry', () => {
 		expect(valueAt([2, 3.5, 500], -1)).toBeUndefined();
 		expect(valueAt([2, 3.5, 500], 2)).toBe(500);

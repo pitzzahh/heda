@@ -11,6 +11,10 @@
  * off: a short-circuit source (the utility and transformer of PEC 2017 App. D
  * Ex. D14) and phase overrides on 3P-Y panels.
  *
+ * A sample is a design to copy, so nothing on it may be drawn red: no row
+ * warning, no size the tables lack and no breaker rated under its fault. The
+ * variant may be.
+ *
  * A changed golden is a changed result: update one only on purpose
  * (`bunx vitest run src/lib/core/golden.test.ts -u`), with the reason in the
  * commit. The two large samples are stored as a hash plus row counts to keep
@@ -32,6 +36,7 @@ import { settled } from '#lib/db/index.js';
 import { loadSnapshot } from '#lib/db/queries/snapshot.js';
 import { engine } from '#lib/core/api.js';
 import type { FileExport } from '#lib/types/main.js';
+import type { PhaseLoadSchedule } from '#lib/types/schedule.js';
 import {
 	canonicalJson,
 	HASHED,
@@ -61,7 +66,9 @@ describe('calculation goldens', () => {
 				const file_export = await decryptFilePayload<FileExport>(raw, SAMPLE_PASSWORD);
 				await loadCurrentProject(variant ? withEverythingOn(file_export) : file_export);
 				await settled();
-				await expectGolden(name, HASHED.has(sample), canonicalJson(await collectOutputs()));
+				const outputs = await collectOutputs();
+				if (!variant) expect(redFindings(outputs)).toEqual([]);
+				await expectGolden(name, HASHED.has(sample), canonicalJson(outputs));
 			});
 		}
 	}
@@ -89,7 +96,7 @@ async function expectGolden(name: string, hashed: boolean, golden: string) {
 async function collectOutputs() {
 	const { nodes, root } = loadSnapshot();
 	const parents = nodes.filter((node) => node.node_type === 'root' || node.node_type === 'panel');
-	const load_schedules: Record<string, unknown> = {};
+	const load_schedules: Record<string, PhaseLoadSchedule[]> = {};
 	const balanced_phases: Record<string, unknown> = {};
 	for (const parent of parents) {
 		const rows = getComputedLoads(parent.id);
@@ -110,4 +117,30 @@ async function collectOutputs() {
 		short_circuits: await getComputedShortCircuitsAsync(),
 		balanced_phases
 	};
+}
+
+/**
+ * What the pages draw red: a row's warnings, a size the tables lack (-1, an error
+ * cell unless the conduit is overridden) and a breaker rated under its fault.
+ */
+function redFindings(outputs: Awaited<ReturnType<typeof collectOutputs>>): string[] {
+	const rows = Object.values(outputs.load_schedules).flat();
+	return [
+		...rows.flatMap((row) =>
+			[row.conductor_warning, row.breaker_warning, row.load_warning]
+				.filter(Boolean)
+				.map((warning) => `${row.id}: ${warning}`)
+		),
+		...rows
+			.filter(
+				(row) =>
+					row.conductor_size === -1 ||
+					row.egc_size === -1 ||
+					(row.conduit_size === -1 && !row.overrided_conduit_size)
+			)
+			.map((row) => `${row.id}: a size the tables lack`),
+		...outputs.short_circuits
+			.filter((row) => row.status === 'under_rated')
+			.map((row) => `${row.id}: under_rated`)
+	];
 }

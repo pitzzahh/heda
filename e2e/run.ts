@@ -42,7 +42,10 @@ const env = {
 	// Its own X display (xvfb-run below): the user's desktop can't take the window's focus.
 	GDK_BACKEND: 'x11',
 	WAYLAND_DISPLAY: '',
-	WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+	WEBKIT_DISABLE_DMABUF_RENDERER: '1',
+	// Xvfb renders in software: a desktop's GDK_SCALE=2 quadruples every frame, and a
+	// spinner under the pointer then starves WebKit's tauri:// loads, so navigations hang.
+	GDK_SCALE: '1'
 };
 for (const dir of ['data', 'config', 'cache', 'files']) mkdirSync(join(home, dir));
 process.env.E2E_APP = BINARY;

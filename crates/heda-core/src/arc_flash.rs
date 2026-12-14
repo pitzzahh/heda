@@ -18,7 +18,7 @@
 //! - [Phillips forum]: J. Phillips (author of [Phillips]), Arc Flash Forum, 6 June 2012,
 //!   <https://brainfiller.com/arcflashforum/viewtopic.php?t=2271>: "IEEE 1584 (2002) ... 18
 //!   inches for low voltage distribution equipment, 24 inches for low voltage power equipment
-//!   i.e. LV switchgear", Table 3's 455 mm and 610 mm.
+//!   i.e. LV switchgear", 455 mm and 610 mm (no table number given).
 //! - [1584 p. 6]: IEEE 1584-2002 p. 6, quoted on the Arc Flash Forum, 3 March 2009,
 //!   <https://brainfiller.com/arcflashforum/viewtopic.php?f=8&t=357>: "Equipment below 240 V
 //!   need not be considered unless it involves at least one 125 kVA or larger low impedance
@@ -78,7 +78,8 @@ impl Equipment {
         }
     }
 
-    /// Typical working distance, mm (IEEE 1584-2002 Table 3, non-PEC): 455 (18 in) for
+    /// Typical working distance, mm (IEEE 1584-2002's typical distances as its reproductions
+    /// quote them, non-PEC; heda has not seen which table holds them): 455 (18 in) for
     /// low-voltage MCCs and panelboards ([PCIC]; [Phillips forum]), 610 (24 in) for
     /// low-voltage switchgear ([Phillips forum]; IEEE 1584-2018 keeps 609.6 mm).
     pub fn working_distance_mm(self) -> f64 {
@@ -229,7 +230,9 @@ pub fn arc_flash(
             let equipment = Equipment::of(node.arc_flash_equipment.as_deref());
             let wye = system == Some(phases::THREE_PHASE_WYE);
             let voltage = if wye { WYE_LINE_VOLTAGE } else { 230.0 };
-            let bolted = fault(&node.id).and_then(|row| row.node_fault_current);
+            // The bolted three-phase fault, not the printed bus value (on 400Y the
+            // larger line-to-ground fault): IEEE 1584-2002 is three-phase only.
+            let bolted = fault(&node.id).and_then(|row| row.bolted_fault_current);
             let clearing_time = num::positive(node.arc_flash_clearing_time);
             let three_phase = system != Some(phases::ONE_PHASE) && is_three_phase_circuit(node);
             let small = voltage < 240.0 && transformer_kva.is_none_or(|kva| kva < 125.0);
@@ -277,9 +280,9 @@ pub fn arc_flash(
                     _ => None,
                 },
                 status,
-                // 1.10.1.17(B) "service equipment rated 1200 amps or more": the rating of its
-                // overcurrent device.
-                service_label: service && row.at >= 1200.0,
+                // 1.10.1.17(B) "service equipment rated 1200 amps or more": the equipment's
+                // rating, its frame or its trip setting, whichever is the larger.
+                service_label: service && row.at.max(row.ampere_frames) >= 1200.0,
                 service_fault_current: fault(&node.id)
                     .and_then(|r| r.supply_fault_current)
                     .filter(|_| service),

@@ -3,7 +3,6 @@
 	import type { Node } from '#lib/types/db.js';
 
 	interface Props {
-		highest_unit?: NonNullable<Node['highest_unit_form']>;
 		latest_circuit_node?: Node;
 		open_dialog_state?: boolean;
 		remove_trigger?: boolean;
@@ -18,13 +17,13 @@
 	import { getNode } from '#lib/db/queries/index.js';
 	import { DEFAULT_PHASES } from '#lib/constants.js';
 	import { getOptionLabel } from '#lib/utils/format.js';
+	import { supplyPhaseOf } from '#lib/utils/computations/index.js';
 	import { nodeIdFromRouteId } from '#lib/helpers/navigation.js';
 	import { page } from '$app/state';
 
 	let {
 		open_dialog_state = $bindable(false),
 		remove_trigger = false,
-		highest_unit,
 		latest_circuit_node,
 		panel_id_from_tree
 	}: Props = $props();
@@ -72,7 +71,7 @@
 						<div class="grid gap-0.5">
 							<dt class="text-xs text-muted-foreground">Phase</dt>
 							<dd class="font-medium">
-								{getOptionLabel(DEFAULT_PHASES, highest_unit?.phase) || 'N/A'}
+								{getOptionLabel(DEFAULT_PHASES, supplyPhaseOf(parent_node)) || 'N/A'}
 							</dd>
 						</div>
 					</dl>

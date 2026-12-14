@@ -162,3 +162,46 @@ fn occupancies_follow_table_2_20_2_3() {
         ]
     );
 }
+
+/// Equipment its own article sizes (PEC 2017 4.40.3.2, 6.20.2.3, 6.95.1.4, 4.60.1.8, 6.30.2,
+/// 6.60.1.6): the stored values, each label citing its clause, the motors flagged.
+#[test]
+fn equipment_choices_cite_their_articles() {
+    let catalog = catalog();
+    let choices = catalog["equipment"].as_array().unwrap();
+    let pick = |value: &str| choices.iter().find(|c| c["value"] == value).unwrap();
+    for (value, clause, motor) in [
+        ("hermetic_compressor", "4.40.3.2", true),
+        ("elevator", "6.20.2.3", true),
+        ("fire_pump", "6.95.1.4", true),
+        ("capacitor", "4.60.1.8", false),
+        ("welder", "6.30.2", false),
+        ("xray", "6.60.1.6", false),
+    ] {
+        assert!(
+            pick(value)["label"].as_str().unwrap().contains(clause),
+            "{value}"
+        );
+        assert_eq!(pick(value)["motor"], motor, "{value}");
+    }
+    assert_eq!(choices.len(), 6);
+}
+
+/// PEC 2017 Table 4.30.14.4 footnote 1 (PDF p. 395): the synchronous column × 1.1 at 90 %
+/// and × 1.25 at 80 % power factor; 80 %, the most current, is the default.
+#[test]
+fn synchronous_power_factors_scale_the_table_4_30_14_4_column() {
+    let catalog = catalog();
+    let choices = catalog["synchronous_power_factors"].as_array().unwrap();
+    let values: Vec<f64> = choices
+        .iter()
+        .map(|c| c["value"].as_f64().unwrap())
+        .collect();
+    assert_eq!(values, [0.8, 0.9, 1.0]);
+    for (choice, flc_25, flc_200) in [(0, 66.25, 500.0), (1, 58.3, 440.0), (2, 53.0, 400.0)] {
+        let table = &choices[choice]["flc_230"];
+        assert_eq!(amps(table, "25"), Some(flc_25));
+        assert_eq!(amps(table, "200"), Some(flc_200));
+        assert_eq!(table.as_array().unwrap().len(), 10);
+    }
+}

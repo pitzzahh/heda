@@ -170,7 +170,9 @@ pub fn riser_tree<'a>(
             branch_ats.push(row.at);
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
-            branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            for motor in row.feeder.largest_motor {
+                branch_motor = larger(branch_motor, motor);
+            }
             branches.push((child, row));
             lighting |= matches!(
                 child.load_type(),
@@ -310,7 +312,7 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
             "CKT {}: {} AT / {} AF, {}P",
             or_dash(node.circuit_number),
             cells::trip(row.at).text(),
-            num(row.ampere_frames),
+            cells::frame(row.ampere_frames).text(),
             circuit.text("pole").unwrap_or("-")
         ),
         conductor.trim().into(),
@@ -349,7 +351,7 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
         format!(
             "Main: {} AT / {} AF",
             cells::trip(row.at).text(),
-            num(row.ampere_frames)
+            cells::frame(row.ampere_frames).text()
         ),
     ];
     lines.extend(branch_summary(&tree.branch_ats));

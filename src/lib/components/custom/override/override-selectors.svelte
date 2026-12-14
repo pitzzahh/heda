@@ -24,10 +24,11 @@
 		is_in_vd_table?: boolean;
 	}
 
-	/** PEC 2017 Table 10.1.1.9: its effective Z column is at 0.85 power factor. */
-	const TABLE_POWER_FACTOR = 0.85;
-
-	const ampere_frames_ratings = ['50', '100', '125', '250', '400', '600', '800', '1000', '1200'];
+	/** Frame sizes offered for a trip of `at`: the standard ratings (Table 2.40.1.6(A), from
+	 * the engine catalog) at or above it; a frame smaller than its trip unit does not exist. */
+	export function ampereFrameOptions(ratings: readonly number[], at: number): string[] {
+		return ratings.filter((rating) => rating >= at).map(String);
+	}
 
 	/** The entry at `index`; none when the current value is in no list (-1, "none in the PEC table"). */
 	export function valueAt<T>(list: readonly T[], index: number): T | undefined {
@@ -79,7 +80,8 @@
 		breaker_ratings: standard_ampere_ratings,
 		conductor_sizes,
 		egc_sizes,
-		conduit_sizes
+		conduit_sizes,
+		table_power_factor
 	} = getCatalog();
 	const at_last_index = standard_ampere_ratings.length - 1;
 	const conductor_size_last_index = conductor_sizes.length - 1;
@@ -90,6 +92,9 @@
 	const at_default_index = standard_ampere_ratings.findIndex((rating) => current_at === rating);
 	let at_current_index = $state(at_default_index);
 	const selected_ampere_rating = $derived(valueAt(standard_ampere_ratings, at_current_index));
+	const ampere_frame_options = $derived(
+		ampereFrameOptions(standard_ampere_ratings, selected_ampere_rating ?? current_at)
+	);
 
 	// Conductor Size
 	const conductor_size_default_index = conductor_sizes.findIndex(
@@ -116,7 +121,7 @@
 		ampere_frames: current_ampere_frames.toString(),
 		length: current_length || 0,
 		z: current_z || 0,
-		power_factor: current_power_factor ?? TABLE_POWER_FACTOR
+		power_factor: current_power_factor ?? table_power_factor
 	}))();
 	let ampere_frames = $state(initial_override_inputs.ampere_frames);
 
@@ -272,7 +277,7 @@
 				<Select.Root type="single" bind:value={ampere_frames}>
 					<Select.Trigger class="w-20 shrink-0 text-xs">{ampere_frames}</Select.Trigger>
 					<Select.Content class="text-sm">
-						{#each ampere_frames_ratings as ampere_frame, i (i)}
+						{#each ampere_frame_options as ampere_frame, i (i)}
 							<Select.Item value={ampere_frame} disabled={ampere_frames === ampere_frame}>
 								{ampere_frame}
 							</Select.Item>

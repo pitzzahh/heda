@@ -26,8 +26,8 @@ import {
 import { dispatch_json, initSync } from '#lib/core/pkg/heda_core.js';
 import { DEFAULT_LOAD_TYPES, DEFAULT_PHASES, METRO_MANILA_UTILITY_SC_KVA } from '#lib/constants.js';
 import type { FileExport } from '#lib/types/main.js';
-import type { LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
-import { buildBusinessPark, buildCondominium } from './large-projects.js';
+import type { Circuit, LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
+import { buildBusinessPark, buildCondominium, generalLighting } from './large-projects.js';
 import type { Node } from '#lib/types/db.js';
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';
 import type { ShortCircuit } from '#lib/types/short-circuit.js';
@@ -109,6 +109,15 @@ const NODE_DEFAULTS = {
 	is_at_used_as_currents_value: false
 };
 
+/** A load split over `circuits`: the first keeps its circuit number `first`, the rest
+ * take the panel's free numbers from `next`. */
+function numbered(circuits: Circuit[], first: number, next: number): LoadSpec[] {
+	return circuits.map((circuit, index) => ({
+		...circuit,
+		circuit: index === 0 ? first : next + index - 1
+	}));
+}
+
 function isPanel(spec: PanelSpec | LoadSpec): spec is PanelSpec {
 	return 'children' in spec;
 }
@@ -183,7 +192,6 @@ function buildFile(spec: SampleSpec): FileExport {
 			circuit_number: panel.circuit,
 			panel_data: {
 				name: panel.name,
-				terminal_temperature: panel.terminal_temperature ?? '75',
 				ambient_temperature: panel.ambient_temperature ?? 30,
 				phase: panel.phase
 			},
@@ -210,7 +218,6 @@ function buildFile(spec: SampleSpec): FileExport {
 				circuit_number: child.circuit,
 				load_data: {
 					load_description: `${child.quantity} - ${child.description}`,
-					terminal_temperature: child.terminal_temperature ?? '75',
 					ambient_temperature: child.ambient_temperature ?? 30,
 					quantity: child.quantity,
 					varies: child.varies,
@@ -264,8 +271,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 10,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 25,
-						terminal_temperature: '60'
+						length: 25
 					},
 					{
 						circuit: 2,
@@ -273,8 +279,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 14,
 						varies: '50',
 						load_type: 'lighting_load',
-						length: 32,
-						terminal_temperature: '60'
+						length: 32
 					},
 					{
 						circuit: 3,
@@ -324,7 +329,7 @@ const SAMPLES: SampleSpec[] = [
 						varies: '100',
 						load_type: 'lighting_load',
 						length: 20,
-						overrides: { at: 20, conductor_size: 3.5, egc_size: 10, conduit_size: 20 }
+						overrides: { at: 20, conductor_size: 3.5, egc_size: 5.5, conduit_size: 20 }
 					},
 					{
 						circuit: 9,
@@ -338,8 +343,7 @@ const SAMPLES: SampleSpec[] = [
 								quantity: 4,
 								varies: '100',
 								load_type: 'lighting_load',
-								length: 12,
-								terminal_temperature: '60'
+								length: 12
 							},
 							{
 								circuit: 2,
@@ -394,14 +398,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 30,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 320,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Open Office Lighting', 320, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -437,14 +434,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 25,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 28
-							},
+							...numbered(generalLighting('Open Office Lighting', 260, 24, 28), 1, 4),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -577,32 +567,18 @@ const SAMPLES: SampleSpec[] = [
 								load_type: 'heating_equipment',
 								length: 15
 							},
-							{
-								circuit: 6,
-								description: 'Cold Room Lighting',
-								quantity: 450,
-								varies: '12',
-								load_type: 'general_lighting',
-								length: 22
-							}
+							...numbered(generalLighting('Cold Room Lighting', 450, 12, 22), 6, 7)
 						]
 					},
 					{
 						circuit: 3,
 						name: 'Packing & Loading Bay MCC',
-						phase: 'three_phase_wye',
+						phase: 'three_phase_delta',
 						length: 25,
 						conductor_sets: 1,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Dock Area Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Dock Area Lighting', 260, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Conveyor Drive Motor (5 HP)',
@@ -652,8 +628,7 @@ const SAMPLES: SampleSpec[] = [
 						quantity: 4,
 						varies: '100',
 						load_type: 'lighting_load',
-						length: 8,
-						terminal_temperature: '60'
+						length: 8
 					},
 					{
 						circuit: 2,
@@ -805,7 +780,7 @@ async function main() {
 		const loads = file_export.nodes.filter((node) => node.node_type === 'load').length;
 		const panels = file_export.nodes.filter((node) => node.node_type === 'panel').length;
 		const drops = voltageDrops(file_export.nodes);
-		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop), 0);
+		const worst = drops.reduce((max, drop) => Math.max(max, drop.percent_voltage_drop ?? 0), 0);
 		console.log(
 			`${spec.project_name}: ${panels} panels, ${loads} circuits, worst voltage drop ${worst.toFixed(2)}%`
 		);

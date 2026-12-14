@@ -4,7 +4,7 @@ use heda_core::model::{
     load_types::*, phases as names, HighestUnitForm, LoadData, Node, PanelData,
 };
 use heda_core::phases::*;
-use heda_core::sizing::{volt_ampere, WYE_LINE_VOLTAGE};
+use heda_core::sizing::{ampere_trip, motor_trip, volt_ampere, WYE_LINE_VOLTAGE};
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
     assert!(
@@ -32,6 +32,31 @@ fn table_4_30_14_4_25_hp_motor_round_trips_44_a() {
     let va = volt_ampere(Some(THREE_P_MOTOR_HORSE_POWER), 1.0, 44.0, WYE_LINE_VOLTAGE);
     close(va, 30_483.2, 1e-6);
     close(three_phase_current(va), 44.0, 1e-10);
+    // The hair off 44 A must not lift the breaker: 250 % = 110 A, a standard rating (PEC
+    // 2017 Table 4.30.4.2, PDF p. 379; 4.30.4.2(C)(1)), not 125 A.
+    assert_eq!(motor_trip(three_phase_current(va), 1.0, None), 110.0);
+}
+
+#[test]
+fn three_phase_equipment_on_wye_lands_on_its_standard_rating() {
+    // PEC 2017 2.10.2.3(A) and Table 2.40.1.6(A) (PDF p. 109): 24 A continuous × 125 % =
+    // 30 A and 15 A noncontinuous take 30 A and 15 A, not the next rating up from float noise.
+    let current = |amps: f64| {
+        three_phase_current(volt_ampere(
+            Some(THREE_P_EQUIPMENT),
+            1.0,
+            692.8 * amps,
+            WYE_LINE_VOLTAGE,
+        ))
+    };
+    assert_eq!(
+        ampere_trip(current(24.0), Some(THREE_P_EQUIPMENT), true, false, 1.0),
+        30.0
+    );
+    assert_eq!(
+        ampere_trip(current(15.0), Some(THREE_P_EQUIPMENT), false, false, 1.0),
+        15.0
+    );
 }
 
 #[test]

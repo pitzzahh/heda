@@ -289,20 +289,23 @@ impl Writer {
         });
     }
 
-    /// A heading line at the cursor.
+    /// A heading line at the cursor, wrapped between words to the sheet's width: notes
+    /// (the general notes, a row's warnings) run longer than one line.
     fn heading(&mut self, text: &str, bold: bool) {
         let font = self.font;
-        self.fit(font * 2.0);
-        self.y += font * 1.6;
-        let (x, y) = (self.left(), self.y);
-        self.text(
-            x,
-            y,
-            text,
-            font * if bold { 1.2 } else { 1.0 },
-            bold,
-            Align::Left,
-        );
+        let size = font * if bold { 1.2 } else { 1.0 };
+        let mut lines = self
+            .metrics
+            .wrap(text, self.right() - self.left(), size, bold);
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        for line in lines {
+            self.fit(font * 2.0);
+            self.y += font * 1.6;
+            let (x, y) = (self.left(), self.y);
+            self.text(x, y, &line, size, bold, Align::Left);
+        }
     }
 }
 
@@ -575,7 +578,7 @@ fn schedule_row(
     }
     push(cells::trip(row.at).text(), overridden(node.overrided_at));
     push(
-        num(row.ampere_frames),
+        cells::frame(row.ampere_frames).text(),
         overridden(node.overrided_ampere_frames),
     );
     push(or_na(doc_value(docs, &node.id, "pole")), false);
@@ -709,9 +712,23 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
             .collect();
         // The root is the supply, not a panelboard: it has no main of its own to total
         // (the service disconnect is the panel it feeds; 2.30.6.10 sets its minimum rating).
+        let mut rows_of: Vec<&LoadRow> = loads.iter().map(|(_, row)| row).collect();
         if node.node_type != "root" {
             let cells = schedule_row(node, &total, input.docs, panel_phase, true);
             rows.push(extra(cells, "N/A".into(), (None, None)));
+            rows_of.push(&total);
+        }
+        // The rows' warnings, numbered under the schedule and referenced from a last column.
+        let mut notes = schedule::Notes::default();
+        let refs: Vec<String> = rows_of
+            .iter()
+            .map(|row| notes.refs(schedule::warnings(row)))
+            .collect();
+        if !notes.is_empty() {
+            for (row, refs) in rows.iter_mut().zip(refs) {
+                row.cells.push(refs);
+                row.marks.push(false);
+            }
         }
         let mut headers = schedule_headers(panel_phase);
         if overload {
@@ -720,9 +737,25 @@ fn draw_schedules(w: &mut Writer, input: &mut SheetSetInputs) {
         if outlets {
             headers.push(header("OUTLETS", &["Lighting", "Receptacle"]));
         }
+        if !notes.is_empty() {
+            headers.push(header("NOTES", &[]));
+        }
         table(w, &caption, &headers, &rows);
+        draw_notes(w, &notes);
         draw_motors(w, graph, &name, &loads);
     }
+}
+
+/// `notes` under the table just drawn, after a NOTES heading; nothing for none.
+fn draw_notes(w: &mut Writer, notes: &schedule::Notes) {
+    if notes.is_empty() {
+        return;
+    }
+    w.heading("NOTES", true);
+    for line in notes.lines() {
+        w.heading(&line, false);
+    }
+    w.y += w.font;
 }
 
 /// A panel's motors, PEC 2017 1.3.2.1(E)(1) and (G)(2): type, horsepower, phases,
@@ -791,7 +824,10 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
         header("PERCENTAGE VOLTAGE DROP (%)", &[]),
     ]);
     let drops = std::mem::take(&mut input.voltage_drops);
-    let rows: Vec<Row> = drops
+    // 2.10.2.2(A) FPN No. 4, 2.15.1.2(A)(1) FPN No. 2 and the unknown totals, numbered
+    // under the table and referenced from a last column.
+    let mut notes = schedule::Notes::default();
+    let mut rows: Vec<Row> = drops
         .iter()
         .filter_map(|drop| {
             let node = graph.get(&drop.id)?;
@@ -822,6 +858,8 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
                 cells.push(cell);
                 marks.push(mark);
             }
+            cells.push(notes.refs(drop.notes.iter().map(String::as_str)));
+            marks.push(false);
             Some(Row {
                 cells,
                 marks,
@@ -832,9 +870,18 @@ fn draw_voltage_drops(w: &mut Writer, input: &mut SheetSetInputs) {
     if rows.is_empty() {
         return;
     }
+    if notes.is_empty() {
+        for row in &mut rows {
+            row.cells.pop();
+            row.marks.pop();
+        }
+    } else {
+        headers.push(header("NOTES", &[]));
+    }
     w.start("VOLTAGE DROP CALCULATION");
     w.heading("VOLTAGE DROP CALCULATION", true);
     table(w, "VOLTAGE DROP CALCULATION", &headers, &rows);
+    draw_notes(w, &notes);
 }
 
 /// The short circuit table as the app shows it (PEC 2017 App. D Ex. D14, 1.10.1.9).
@@ -908,7 +955,14 @@ fn draw_coordination(w: &mut Writer, input: &SheetSetInputs) {
     if input.coordination.is_empty() {
         return;
     }
-    let device = |d: &Device| format!("{} ({} AT / {} AF)", d.name, num(d.at), num(d.af));
+    let device = |d: &Device| {
+        format!(
+            "{} ({} AT / {} AF)",
+            d.name,
+            d.at.map_or_else(|| "-".into(), num),
+            d.af.map_or_else(|| "-".into(), num)
+        )
+    };
     let rows: Vec<Row> = input
         .coordination
         .iter()
@@ -1058,11 +1112,18 @@ fn arc_flash_status_label(status: arc_flash::Status) -> &'static str {
         arc_flash::Status::Computed { .. } => "",
         arc_flash::Status::ClearingTimeNotSet => "Clearing time not set",
         arc_flash::Status::NoFaultCurrent => "No fault current: enter the source",
-        arc_flash::Status::SinglePhase => "Single-phase: outside IEEE 1584-2002 (three-phase)",
-        arc_flash::Status::Below240VUnder125Kva => {
-            "Below 240 V, under 125 kVA: not required by IEEE 1584-2002"
+        // Outside IEEE 1584-2002's model is not an exemption: PEC 2017 1.3.2.1(F)(6)
+        // requires the assessment and names no scope exceptions, so PPE stays the
+        // engineer's to determine.
+        arc_flash::Status::SinglePhase => {
+            "Single-phase: outside the IEEE 1584-2002 model (three-phase); PPE by the engineer"
         }
-        arc_flash::Status::OutsideRange => "Fault outside IEEE 1584-2002's 0.7-106 kA",
+        arc_flash::Status::Below240VUnder125Kva => {
+            "Below 240 V, under 125 kVA: outside the IEEE 1584-2002 model; PPE by the engineer"
+        }
+        arc_flash::Status::OutsideRange => {
+            "Fault outside IEEE 1584-2002's 0.7-106 kA model; PPE by the engineer"
+        }
     }
 }
 
@@ -1498,22 +1559,29 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
             format!(
                 "{name}, circuit breaker {} AT / {} AF{pole}",
                 cells::trip(row.at).text(),
-                num(row.ampere_frames)
+                cells::frame(row.ampere_frames).text()
             )
         })
         .collect();
-    vec![
+    let mut notes = vec![
         format!("(1) Nature of electrical service: {service}, 60 Hz, from the {source}."),
         "(2) Type of wiring:".into(),
         format!("a. Service entrance: {}.", wiring(&mains)),
         format!("b. Feeders and sub-feeders: {}.", wiring(&feeders)),
         format!("c. Branch circuits: {}.", wiring(&branches)),
+    ];
+    if notes.iter().any(|note| note.contains("PVC")) {
+        notes.push(format!("d. {}", schedule::PVC_CAVEAT));
+    }
+    notes.extend([
         "(4) System grounding: grounding electrode conductor by Table 2.50.3.17 at the service, and an equipment grounding conductor in every circuit by Table 2.50.6.13, as on the riser diagram and the schedules.".into(),
         format!(
             "(5) Main disconnecting means: {}. Overcurrent protection and branch circuit wiring as on the schedules of loads.",
             if disconnects.is_empty() { "none".into() } else { disconnects.join("; ") }
         ),
-    ]
+        schedule::NOT_COVERED.into(),
+    ]);
+    notes
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1876,4 +1944,42 @@ pub fn build(input: SheetSetInputs) -> Result<Vec<u8>, String> {
         page.finish();
     }
     document.finish().map_err(|error| format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A note longer than the sheet is wide breaks between words, every line inside the
+    /// border (A3, the narrowest sheet, PEC 2017 1.3.1.1(C)).
+    #[test]
+    fn a_long_note_wraps_to_the_sheet_width() {
+        let (width, height) = sheet_size(Some("A3"));
+        let mut w = Writer {
+            width,
+            height,
+            font: 1.8,
+            sheets: Vec::new(),
+            y: 0.0,
+            metrics: Metrics::new(),
+        };
+        w.start("NOTES");
+        let note =
+            "1. No conductor of Table 3.10.2.6(B)(16) carries this load on one set. ".repeat(8);
+        w.heading(note.trim_end(), false);
+        let lines: Vec<String> = w.sheets[0]
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.len() > 1, "{lines:?}");
+        let room = w.right() - w.left();
+        for line in &lines {
+            assert!(w.metrics.width(line, w.font, false) <= room, "{line}");
+        }
+        assert_eq!(lines.join(" "), note.trim_end());
+    }
 }

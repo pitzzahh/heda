@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { default_load_types, default_phases } from '#lib/constants.js';
 import * as v from 'valibot';
 import { HIGHEST_UNIT_SCHEMA } from './index.js';
 import {
@@ -11,7 +7,7 @@ import {
 	QUANTITY_LABEL_FIELD,
 	VARIES_LABEL_FIELD
 } from './load.js';
-import { GENERIC_PHASE_PANEL_SCHEMA } from './panel.js';
+import { GENERIC_PHASE_PANEL_SCHEMA, NONLINEAR_LOADS_FIELD } from './panel.js';
 import { NODE_DOC_SCHEMA, PROJECT_DOC_SCHEMA } from './db.js';
 import { TITLE_BLOCK_SCHEMA } from './title-block.js';
 import { SETTINGS_SCHEMA } from './settings.js';
@@ -38,6 +34,8 @@ import { OVERRIDE_FIELD_TYPE_FIELD } from './misc.js';
 import {
 	APPLIANCE_FIELD,
 	DEFAULT_LOAD_SCHEMA,
+	EQUIPMENT_FIELD,
+	SYNCHRONOUS_POWER_FACTOR_FIELD,
 	DWELLING_CIRCUIT_FIELD,
 	NAMEPLATE_CURRENT_FIELD
 } from './load.js';
@@ -86,14 +84,12 @@ describe('validators', () => {
 				circuit_number: 1,
 				ambient_temperature: 30,
 				length: 10,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				phase: default_phases.ONE_PHASE
 			}).success
 		).toBe(true);
 		expect(
 			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
 				circuit_number: 1,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				ambient_temperature: 30,
 				length: 10,
 				quantity: 2,
@@ -116,7 +112,7 @@ describe('validators', () => {
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit Wattage').success).toBe(true);
 		// PEC 2017 2.20.2.5(D), (I): luminaires and receptacles are calculated in VA.
 		expect(v.safeParse(VARIES_LABEL_FIELD, 'Unit VA').success).toBe(true);
-		expect(v.safeParse(QUANTITY_LABEL_FIELD, 'Floor area').success).toBe(true);
+		expect(v.safeParse(QUANTITY_LABEL_FIELD, 'Floor area (m²)').success).toBe(true);
 		expect(v.safeParse(BUTTON_STATE_FIELD, 'loading').success).toBe(true);
 		expect(v.safeParse(EXCEL_EXPORT_TYPE_FIELD, 'VOLTAGE_DROP').success).toBe(true);
 	});
@@ -228,7 +224,6 @@ describe('validators', () => {
 		const motor = (quantity: number, load_type: string) =>
 			v.safeParse(GENERIC_PHASE_MAIN_LOAD_SCHEMA, {
 				circuit_number: 1,
-				terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 				ambient_temperature: 30,
 				length: 10,
 				quantity,
@@ -306,7 +301,6 @@ describe('validators', () => {
 		expect(panel.success).toBe(true);
 		if (panel.success) {
 			expect(panel.output.ambient_temperature).toBe(30);
-			expect(panel.output.terminal_temperature).toBe(STANDARD_TERMINAL_TEMPERATURE);
 		}
 	});
 
@@ -456,7 +450,6 @@ describe('validators', () => {
 	it('keeps a motor picked by horsepower its horsepower (PEC 2017 1.3.2.1(E)(1)(c))', () => {
 		const load_data = {
 			load_description: '1 - Pump',
-			terminal_temperature: '60',
 			ambient_temperature: 30,
 			quantity: 1,
 			varies: '8',
@@ -566,6 +559,21 @@ describe('validators', () => {
 				notes: ['Branch circuit drop over 3 % (2.10.2.2(A) FPN No. 4)']
 			}).success
 		).toBe(true);
+		// The engine leaves out z and length it does not have and sends null drops.
+		const unknown = {
+			from_node_name: 'LP-1',
+			to_node_name: 'Motor',
+			actual_z: null,
+			voltage_per_segment: null,
+			voltage_at_end_circuit: null,
+			voltage_at_receiving_end: null,
+			percent_voltage_drop: null,
+			notes: ['Total drop unknown: Motor has no listed size']
+		};
+		expect(v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, unknown).success).toBe(true);
+		expect(
+			v.safeParse(VOLTAGE_DROP_RESULT_SCHEMA, { ...unknown, percent_voltage_drop: 'n/a' }).success
+		).toBe(false);
 	});
 
 	it('describes files, recent projects, presets and export helpers', () => {
@@ -617,6 +625,37 @@ describe('validators', () => {
 		expect(v.safeParse(APPLIANCE_FIELD, 'cooking').success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, undefined).success).toBe(true);
 		expect(v.safeParse(APPLIANCE_FIELD, 3).success).toBe(false);
+		// Equipment its own article sizes (PEC 2017 4.40, 4.60, 6.20, 6.30, 6.60, 6.95), kept in a saved file.
+		// PEC 2017 Table 4.30.14.4 footnote 1: unity, 90 % or 80 % power factor.
+		for (const pf of [1, 0.9, 0.8]) {
+			expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, pf).success).toBe(true);
+		}
+		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 1.1).success).toBe(false);
+		expect(v.safeParse(SYNCHRONOUS_POWER_FACTOR_FIELD, 0).success).toBe(false);
+		// PEC 2017 3.10.2.6(B)(5)(c): a panel of mostly nonlinear loads is an optional flag.
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, true).success).toBe(true);
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(NONLINEAR_LOADS_FIELD, 'yes').success).toBe(false);
+		expect(v.safeParse(EQUIPMENT_FIELD, 'welder').success).toBe(true);
+		expect(v.safeParse(EQUIPMENT_FIELD, undefined).success).toBe(true);
+		expect(v.safeParse(EQUIPMENT_FIELD, 3).success).toBe(false);
+		const welder = {
+			load_description: '1 - Welder',
+			ambient_temperature: 30,
+			quantity: 1,
+			varies: '9200',
+			continuous: false,
+			load_type: 'heating_equipment',
+			config_preference: 'CUSTOM',
+			equipment: 'welder'
+		};
+		const saved = v.safeParse(NODE_DOC_SCHEMA, {
+			id: 'w',
+			node_type: 'load',
+			child_ids: [],
+			load_data: welder
+		});
+		expect(saved.success && saved.output.load_data?.equipment).toBe('welder');
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'z').success).toBe(true);
 		expect(v.safeParse(OVERRIDE_FIELD_TYPE_FIELD, 'power_factor').success).toBe(true);
 		// PEC 2017 Table 10.1.1.9 Note 2: a power factor is above 0 and at most 1.
@@ -663,7 +702,6 @@ describe('selective coordination (PEC 2017 7.0.6.3)', () => {
 		circuit_number: 1,
 		ambient_temperature: 30,
 		length: 10,
-		terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 		phase: default_phases.ONE_PHASE
 	};
 

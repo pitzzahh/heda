@@ -36,7 +36,7 @@ test('saves a custom load left not continuous', async () => {
 		await s.click(menuItem('Add Load'));
 		await s.click(dialogButton('Custom'));
 		// Length has no default and is required; only Continuous stays untouched.
-		await s.type(field('Length'), '20');
+		await s.type(field('Length (m)'), '20');
 		await s.type(field('Load description'), 'Lights');
 		await s.type(field('QTY'), '10');
 		await s.click(field('Load type'));

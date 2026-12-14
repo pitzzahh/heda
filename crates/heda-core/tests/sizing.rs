@@ -18,6 +18,7 @@ fn panel(at: f64) -> ConductorInput<'static> {
         rating: Rating::C90,
         design_letter: false,
         next_up: false,
+        nonlinear_neutral: false,
     }
 }
 
@@ -334,25 +335,25 @@ mod breaker_rating_pec_2017_table_2_40_1_6_a_and_2_10_2_3_a {
     #[test]
     fn an_overridden_breaker_must_protect_its_conductors_per_2_40_1_4() {
         // 3.5 mm² at 60 °C is 20 A: a 60 A breaker on it is flagged by (D).
-        assert!(protection_error(60.0, 3.5, Some(20.0), true)
+        assert!(protection_error(60.0, 3.5, Some(20.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(D)")));
-        assert_eq!(protection_error(20.0, 3.5, Some(20.0), true), None);
-        assert!(protection_error(20.0, 2.0, Some(25.0), true).is_some_and(|w| w.contains("15 A")));
+        assert_eq!(protection_error(20.0, 3.5, Some(20.0), None), None);
+        assert!(protection_error(20.0, 2.0, Some(25.0), None).is_some_and(|w| w.contains("15 A")));
         // (B): 92 A ampacity is no standard rating; the next one up, 100 A, is allowed,
         // 110 A is not, and none on a multioutlet receptacle circuit.
-        assert_eq!(protection_error(100.0, 30.0, Some(92.0), true), None);
-        assert!(protection_error(110.0, 30.0, Some(92.0), true)
+        assert_eq!(protection_error(100.0, 30.0, Some(92.0), None), None);
+        assert!(protection_error(110.0, 30.0, Some(92.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(B)")));
-        assert!(protection_error(100.0, 30.0, Some(92.0), false).is_some());
+        assert!(protection_error(100.0, 30.0, Some(92.0), Some("2.40.1.4(B)(1)")).is_some());
         // An ampacity that is a standard rating has no next size up: 100 A on 90 A? 90 A is
         // standard, so 100 A is flagged.
-        assert!(protection_error(100.0, 30.0, Some(90.0), true).is_some());
+        assert!(protection_error(100.0, 30.0, Some(90.0), None).is_some());
         // (C): 1000 A on 960 A of conductors is flagged; on 1000 A it is not.
-        assert!(protection_error(1000.0, 500.0, Some(960.0), true)
+        assert!(protection_error(1000.0, 500.0, Some(960.0), None)
             .is_some_and(|w| w.contains("2.40.1.4(C)")));
-        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), true), None);
+        assert_eq!(protection_error(1000.0, 500.0, Some(1000.0), None), None);
         // No ampacity to check against: nothing said.
-        assert_eq!(protection_error(60.0, 30.0, None, true), None);
+        assert_eq!(protection_error(60.0, 30.0, None, None), None);
     }
 }
 
@@ -962,6 +963,7 @@ mod next_size_up_pec_2017_2_40_1_4_b {
             sizing: Sizing::Load(THREE_P_EQUIPMENT),
             current,
             next_up: true,
+            nonlinear_neutral: false,
             ..panel(at)
         }
     }
@@ -981,6 +983,20 @@ mod next_size_up_pec_2017_2_40_1_4_b {
         // 75 °C terminations, 140 A, to which 150 A is the next rating up.
         assert_eq!(conductor_size(load(127.4, 150.0)), 50.0);
         assert_eq!(conductor_size(panel(150.0)), 60.0);
+    }
+
+    #[test]
+    fn an_ampacity_equal_to_the_load_carries_it() {
+        // 357 A in 3 sets of 3 (9 current-carrying, 70 %, Table 3.10.2.6(B)(3)(a), PDF
+        // p. 195): 60 mm² is 170 A × 0.7 = 119 A per set (Table 3.10.2.6(B)(16), PDF p. 197),
+        // exactly the 119 A each set carries, and 400 A is the next rating above 357 A
+        // (2.40.1.4(B)). The float product 118.99999999999999 must not push it to 80 mm².
+        let input = ConductorInput {
+            sets: 3.0,
+            qty: 3.0,
+            ..load(357.0, 400.0)
+        };
+        assert_eq!(conductor_size(input), 60.0);
     }
 
     #[test]
@@ -1006,7 +1022,38 @@ mod next_size_up_pec_2017_2_40_1_4_b {
             Some(true)
         );
         assert!(
-            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), true).is_none()
+            protection_error(1000.0, sized, allowable_ampacity(sized, three_sets), None).is_none()
         );
+    }
+
+    #[test]
+    fn at_the_800_a_limit_and_past_it() {
+        // (B) to 800 A: 760 A on 2 sets × 3 wires (80 % adjustment, Table
+        // 3.10.2.6(B)(3)(a)): 325 mm² is 490 × 0.8 = 392 A a set, 784 A in all, and
+        // 800 A is the next rating above that ampacity.
+        let two_sets = ConductorInput {
+            sets: 2.0,
+            qty: 3.0,
+            ..load(760.0, 800.0)
+        };
+        assert_eq!(conductor_size(two_sets), 325.0);
+        assert_eq!(allowable_ampacity(325.0, two_sets), Some(784.0));
+        // (C) over 800 A: 820 A needs 1000 A of conductors. On 3 sets, 325 mm² at
+        // 70 % (9 current-carrying) is 343 A a set, 1029 A in all. On 2 sets even
+        // the largest size falls short (500 mm²: 595 × 0.8 = 476 A a set, 952 A),
+        // so no conductor is sized.
+        let three_sets = ConductorInput {
+            sets: 3.0,
+            qty: 3.0,
+            ..load(820.0, 1000.0)
+        };
+        assert_eq!(conductor_size(three_sets), 325.0);
+        assert_eq!(allowable_ampacity(325.0, three_sets), Some(1029.0));
+        let two_sets_1000 = ConductorInput {
+            sets: 2.0,
+            qty: 3.0,
+            ..load(820.0, 1000.0)
+        };
+        assert_eq!(conductor_size(two_sets_1000), -1.0);
     }
 }

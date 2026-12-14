@@ -332,7 +332,6 @@
 		latest_circuit_node={child_nodes ? child_nodes[child_nodes.length - 1] : undefined}
 	/>
 	<AddLoadDialog
-		{highest_unit}
 		remove_trigger={true}
 		bind:open_dialog_state={add_load_open}
 		latest_circuit_node={child_nodes ? child_nodes[child_nodes.length - 1] : undefined}

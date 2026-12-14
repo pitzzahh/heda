@@ -57,6 +57,41 @@ describe('schedule base columns', () => {
 		});
 	});
 
+	test("the AT cell shows the engine's breaker note plainly, not as an error", () => {
+		const note = 'PEC 2017 2.40.7.8: this breaker is 1200 A or more';
+		const breaker = createLeftMostBaseColumns(stub).find(
+			(column) => column.header === 'CIRCUIT BREAKER'
+		) as unknown as { columns: { cell: (info: unknown) => unknown }[] };
+		const at = breaker.columns[0];
+		const info = (breaker_note?: string) => ({
+			getValue: () => 1600,
+			row: { original: { breaker_note } }
+		});
+		expect(at.cell(info(note))).toMatchObject({
+			props: { trigger_value: '1600', tooltip_content: note, tone: 'note' }
+		});
+		expect(at.cell(info())).toBe(1600);
+	});
+
+	test('a breaker note in the AT footer still runs the child-breaker check', () => {
+		const note = 'This main feeds a fire pump (PEC 2017 6.95.1.4(B)(2)(a)(1))';
+		const columns = createLeftMostBaseColumns({
+			at: 60,
+			breaker_note: note
+		} as PhaseLoadSchedule);
+		const breaker = columns.find((column) => column.header === 'CIRCUIT BREAKER') as unknown as {
+			columns: { footer: (props: unknown) => unknown }[];
+		};
+		const props = {
+			table: {
+				getFilteredRowModel: () => ({ rows: [{ original: { at: 80 } }] })
+			}
+		};
+		expect(breaker.columns[0].footer(props)).toMatchObject({
+			props: { at: '60', has_greater_child_at: true, note }
+		});
+	});
+
 	test("the AT footer shows the engine's breaker warning (PEC 2017 2.10.2.1)", () => {
 		const warning = 'A branch circuit with two or more outlets is 50 A at most (PEC 2017 2.10.2.1)';
 		const columns = createLeftMostBaseColumns({

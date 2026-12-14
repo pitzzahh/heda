@@ -1,6 +1,7 @@
-//! PEC 2017 Appendix D Examples D1, D2, D3 and D8 (PDF pp. 1071-1078, printed 1045-1052)
-//! through the engine, with what heda models. Where the PEC prints a value its own rules
-//! or arithmetic contradict, the test asserts heda's value and names the erratum.
+//! PEC 2017 Appendix D Examples D1, D2, D3, D5, D6, D7, D8, D9 and D12 (PDF pp.
+//! 1071-1080, printed 1045-1054) through the engine, with what heda models. Where the
+//! PEC prints a value its own rules or arithmetic contradict, the test asserts heda's
+//! value and names the erratum.
 
 use heda_core::session::Computed;
 use heda_core::session::Session;
@@ -148,6 +149,15 @@ fn app_d_d2_dwelling_up_to_150_m2() {
     let service = open(dwelling(true, false));
     let p = &service.rows["P"];
     assert_eq!((p.at, p.conductor_size), (60.0, 22.0));
+    // Branch circuits: the 2.10.1.11(C) dwelling circuits are 20 A on conductors that
+    // carry the rating (3.5 mm² at 60 °C); the 10 A motor takes 250 % (25 A) on
+    // conductors at 125 % of its full-load current (2.0 mm², 15 A).
+    let ac = &feeder.rows["AC"];
+    assert_eq!((ac.at, ac.conductor_size), (25.0, 2.0));
+    for id in ["SA", "LA"] {
+        let circuit = &feeder.rows[id];
+        assert_eq!((circuit.at, circuit.conductor_size), (20.0, 3.5), "{id}");
+    }
 }
 
 /// D3 (PDF 1073-1074, printed 1047-1048). The range is Table 2.20.3.16 Column B, one at
@@ -169,6 +179,16 @@ fn app_d_d3_dwelling_with_a_range_and_four_motors() {
             "service {is_service}"
         );
         assert_eq!(gec_size(p.conductor_size), Some(14.0));
+    }
+    // Branch circuits: the 8 kW range at 8000/230 = 34.8 A takes the next rating, 35 A,
+    // on conductors carrying the rating (2.10.2.2(A)(3), 8.0 mm² at 60 °C); each 8 A motor
+    // takes 250 % (20 A) on 125 % conductors (2.0 mm²).
+    let computed = open(dwelling(false, true));
+    let range = &computed.rows["R"];
+    assert_eq!((range.at, range.conductor_size), (35.0, 8.0));
+    for id in ["AC1", "AC2", "PU"] {
+        let motor = &computed.rows[id];
+        assert_eq!((motor.at, motor.conductor_size), (20.0, 2.0), "{id}");
     }
 }
 
@@ -195,4 +215,419 @@ fn app_d_d8_multifamily_service_on_400y_230_v() {
     let p = &computed.rows["P"];
     assert!((p.feeder_load.unwrap() - 56_000.0 / 230.0).abs() < 1e-9);
     assert_eq!((p.at, p.conductor_size), (250.0, 125.0));
+}
+
+/// D9 (PDF 1078, printed 1052): one 34 A three-phase motor branch circuit. D9 9.3 prints
+/// a 100 A breaker; its own 250 % is 85 A, whose next standard rating is 90 A, and D10
+/// (PDF 1079) takes "Largest ITD = 90 A" for the same motor: the 100 A is a book
+/// erratum heda does not follow. Conductors at 125 % (42.5 A) at a 40 °C ambient:
+/// 14 mm² (55 A at 60 °C × 0.91 = 50 A).
+#[test]
+fn app_d_d9_motor_branch_breaker_is_90_a_not_the_books_100_a() {
+    let mut motor = load(
+        "M",
+        1.0,
+        "three_phase_motor_rated_current",
+        1.0,
+        34.0,
+        json!({}),
+    );
+    motor["load_data"]["ambient_temperature"] = json!(40);
+    // A delta panel, as D9/D10 draw it.
+    let mut nodes = vec![
+        root("three_phase_delta", false, false),
+        panel("three_phase_delta"),
+    ];
+    motor["parent_id"] = json!("P");
+    nodes.push(motor);
+    let computed = open(nodes);
+    let m = &computed.rows["M"];
+    assert_eq!((m.at, m.conductor_size), (90.0, 14.0));
+}
+
+/// D5 (PDF 1074-1075, printed 1048-1049): a 250 m² dwelling, 230 V single-phase
+/// service. The book takes 2.20.3.23's 40 % on other loads (31 500 VA → 12 120 VA,
+/// net 66 240 VA, 300 A on 2 × 325 mm², 400 A device); heda does not model that
+/// demand (the larger load stands). Heda's feeder by its own rules: lighting
+/// 6000 VA at 100 % (2.20.3.23, over 150 m²), small-appliance and laundry 3000 VA,
+/// one 5000 VA dryer at 100 %, four 5000 VA water heaters at 75 % (2.20.3.14,
+/// 15 000 VA), cooking by tally (17000 VA: Column C for four appliances, the
+/// 1.5 kW microwave outside the table at 1500 VA), motors 33 620 VA, plus 25 % of
+/// the largest (one 6000 VA package unit, 1500 VA): 82 620 VA, 359.2 A. The
+/// 4.30.5.3 ceiling (390.5 A) holds no standard rating at or over the load, so the
+/// main takes 400 A, D5's device; conductors on the load at 75 °C: 250 mm² (360 A),
+/// where the book's 300 A load took two sets of 325 mm².
+#[test]
+fn app_d_d5_dwelling_over_150_m2_single_phase_service() {
+    let motor = |id, circuit, amps, quantity| {
+        load(
+            id,
+            circuit,
+            "one_phase_motor_rated_current",
+            quantity,
+            amps,
+            json!({}),
+        )
+    };
+    let nodes = vec![
+        root("one_phase", true, false),
+        panel("one_phase"),
+        load(
+            "GL",
+            1.0,
+            "general_lighting",
+            250.0,
+            24.0,
+            json!({ "occupancy": "dwelling" }),
+        ),
+        load(
+            "SA",
+            2.0,
+            "convenience_outlet",
+            1.0,
+            1500.0,
+            json!({ "dwelling_circuit": "small_appliance" }),
+        ),
+        load(
+            "LA",
+            3.0,
+            "convenience_outlet",
+            1.0,
+            1500.0,
+            json!({ "dwelling_circuit": "laundry" }),
+        ),
+        load(
+            "OV",
+            4.0,
+            "lighting_load",
+            2.0,
+            4000.0,
+            json!({ "appliance": "cooking" }),
+        ),
+        load(
+            "RG",
+            5.0,
+            "lighting_load",
+            1.0,
+            8000.0,
+            json!({ "appliance": "cooking" }),
+        ),
+        load(
+            "MW",
+            6.0,
+            "lighting_load",
+            1.0,
+            1500.0,
+            json!({ "appliance": "cooking" }),
+        ),
+        load(
+            "RG12",
+            7.0,
+            "lighting_load",
+            1.0,
+            12_000.0,
+            json!({ "appliance": "cooking" }),
+        ),
+        load(
+            "DR",
+            8.0,
+            "convenience_outlet",
+            1.0,
+            5000.0,
+            json!({ "appliance": "dryer" }),
+        ),
+        load(
+            "WH",
+            9.0,
+            "lighting_load",
+            4.0,
+            5000.0,
+            json!({ "appliance": "fixed" }),
+        ),
+        motor("ACU", 10.0, 6000.0 / 230.0, 2.0),
+        motor("RAC", 11.0, 14.0, 6.0),
+        motor("PU", 12.0, 10.0, 1.0),
+    ];
+    let computed = open(nodes);
+    let p = &computed.rows["P"];
+    assert!((p.feeder_load.unwrap() * 230.0 - 82_620.0).abs() < 1e-6);
+    assert_eq!((p.at, p.conductor_size), (400.0, 250.0));
+}
+
+/// D7 (PDF 1076-1077, printed 1050-1051), one 90 m² dwelling unit of the twelve: the
+/// book puts small-appliance and laundry inside Table 2.20.3.3's demand (5160 VA →
+/// 3756 VA; net 11 996 VA, 54 A, 2 × 22 mm², 100 A device). Heda applies the table to
+/// general lighting only (the permission it does not take): lighting 2160 VA (under
+/// the first 3000 VA band), small-appliance and laundry 3000 VA, range 6400 VA,
+/// motor 1840 VA + 25 % = 13 860 VA, 60.3 A. Breaker: the 78.3 A ceiling takes 70 A;
+/// conductors on the load: 22 mm², the book's pair, at 60 °C.
+#[test]
+fn app_d_d7_one_dwelling_unit_of_twelve() {
+    let computed = open(vec![
+        root("one_phase", false, false),
+        panel("one_phase"),
+        load(
+            "GL",
+            1.0,
+            "general_lighting",
+            90.0,
+            24.0,
+            json!({ "occupancy": "dwelling" }),
+        ),
+        load(
+            "SA",
+            2.0,
+            "convenience_outlet",
+            1.0,
+            1500.0,
+            json!({ "dwelling_circuit": "small_appliance" }),
+        ),
+        load(
+            "LA",
+            3.0,
+            "convenience_outlet",
+            1.0,
+            1500.0,
+            json!({ "dwelling_circuit": "laundry" }),
+        ),
+        load(
+            "R",
+            4.0,
+            "lighting_load",
+            1.0,
+            8000.0,
+            json!({ "appliance": "cooking" }),
+        ),
+        load(
+            "AC",
+            5.0,
+            "one_phase_motor_rated_current",
+            1.0,
+            8.0,
+            json!({}),
+        ),
+    ]);
+    let p = &computed.rows["P"];
+    assert!((p.feeder_load.unwrap() * 230.0 - 13_860.0).abs() < 1e-6);
+    assert_eq!((p.at, p.conductor_size), (70.0, 22.0));
+}
+
+/// D6 (PDF 1075-1076, printed 1049-1050): D5's dwelling on a 400Y/230 V three-phase
+/// service, the package units three-phase. The book balances the load (98 A on their
+/// 40 %-demand figures, 3 × 50 mm² + neutral, 125 A device). Heda's feeder VA is
+/// D5's 83 535 VA (the room units' 25 % now falls a phase at a time); with the
+/// single-phase loads spread by hand the heaviest phase (B, 29 602 VA adjusted)
+/// draws 128.7 A against the balanced 120.6 A, so the main takes the next rating
+/// over the load past its ceiling (150 A); the conductors take 50 mm² (140 A at
+/// 75 °C), the book's size carrying heda's larger load.
+#[test]
+fn app_d_d6_dwelling_over_150_m2_three_phase_service() {
+    let on = |node: Value, phase: &str| {
+        let mut node = node;
+        node["phase_assignment"] = json!(phase);
+        node
+    };
+    let motor = |id, circuit, load_type, amps, quantity| {
+        load(id, circuit, load_type, quantity, amps, json!({}))
+    };
+    let nodes = vec![
+        root("three_phase_wye", true, false),
+        panel("three_phase_wye"),
+        on(
+            load(
+                "GL",
+                1.0,
+                "general_lighting",
+                250.0,
+                24.0,
+                json!({ "occupancy": "dwelling" }),
+            ),
+            "B",
+        ),
+        on(
+            load(
+                "SA",
+                2.0,
+                "convenience_outlet",
+                1.0,
+                1500.0,
+                json!({ "dwelling_circuit": "small_appliance" }),
+            ),
+            "A",
+        ),
+        on(
+            load(
+                "LA",
+                3.0,
+                "convenience_outlet",
+                1.0,
+                1500.0,
+                json!({ "dwelling_circuit": "laundry" }),
+            ),
+            "C",
+        ),
+        on(
+            load(
+                "OV",
+                4.0,
+                "lighting_load",
+                2.0,
+                4000.0,
+                json!({ "appliance": "cooking" }),
+            ),
+            "A",
+        ),
+        on(
+            load(
+                "RG",
+                5.0,
+                "lighting_load",
+                1.0,
+                8000.0,
+                json!({ "appliance": "cooking" }),
+            ),
+            "B",
+        ),
+        on(
+            load(
+                "MW",
+                6.0,
+                "lighting_load",
+                1.0,
+                1500.0,
+                json!({ "appliance": "cooking" }),
+            ),
+            "C",
+        ),
+        on(
+            load(
+                "RG12",
+                7.0,
+                "lighting_load",
+                1.0,
+                12_000.0,
+                json!({ "appliance": "cooking" }),
+            ),
+            "C",
+        ),
+        on(
+            load(
+                "DR",
+                8.0,
+                "convenience_outlet",
+                1.0,
+                5000.0,
+                json!({ "appliance": "dryer" }),
+            ),
+            "A",
+        ),
+        on(
+            load(
+                "WH1",
+                9.0,
+                "lighting_load",
+                1.0,
+                5000.0,
+                json!({ "appliance": "fixed" }),
+            ),
+            "A",
+        ),
+        on(
+            load(
+                "WH2",
+                10.0,
+                "lighting_load",
+                1.0,
+                5000.0,
+                json!({ "appliance": "fixed" }),
+            ),
+            "B",
+        ),
+        on(
+            load(
+                "WH3",
+                11.0,
+                "lighting_load",
+                1.0,
+                5000.0,
+                json!({ "appliance": "fixed" }),
+            ),
+            "C",
+        ),
+        on(
+            load(
+                "WH4",
+                12.0,
+                "lighting_load",
+                1.0,
+                5000.0,
+                json!({ "appliance": "fixed" }),
+            ),
+            "B",
+        ),
+        motor(
+            "ACU",
+            13.0,
+            "three_phase_motor_rated_current",
+            6000.0 / (400.0 * 1.732),
+            2.0,
+        ),
+        on(
+            motor("RAC1", 14.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "A",
+        ),
+        on(
+            motor("RAC2", 15.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "A",
+        ),
+        on(
+            motor("RAC3", 16.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "B",
+        ),
+        on(
+            motor("RAC4", 17.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "B",
+        ),
+        on(
+            motor("RAC5", 18.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "C",
+        ),
+        on(
+            motor("RAC6", 19.0, "one_phase_motor_rated_current", 14.0, 1.0),
+            "C",
+        ),
+        on(
+            motor("PU", 20.0, "one_phase_motor_rated_current", 10.0, 1.0),
+            "C",
+        ),
+    ];
+    let computed = open(nodes);
+    let p = &computed.rows["P"];
+    assert!((p.feeder_load.unwrap() - 128.7).abs() < 0.05);
+    assert_eq!((p.at, p.conductor_size), (150.0, 50.0));
+}
+
+/// D12 (PDF 1080, printed 1054): a 30 kVA regulator at 50 A full load on 14 mm² THW
+/// (55 A at 60 °C) under a 60 A device. heda sizes its own breaker at the next rating
+/// at or above the 50 A load (50 A, a standard rating) and reaches the same 14 mm²,
+/// 55 A protecting 50 A either way.
+#[test]
+fn app_d_d12_regulator_branch() {
+    let computed = open(vec![
+        root("three_phase_wye", false, false),
+        panel("three_phase_wye"),
+        load(
+            "REG",
+            1.0,
+            "three_phase_equipment",
+            1.0,
+            50.0 * 400.0 * 1.732,
+            json!({}),
+        ),
+    ]);
+    let reg = &computed.rows["REG"];
+    assert_eq!(
+        (reg.current, reg.at, reg.conductor_size),
+        (50.0, 50.0, 14.0)
+    );
 }

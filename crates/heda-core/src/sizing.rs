@@ -352,6 +352,63 @@ pub fn motor_trip(current: f64, motors: f64, motor_type: Option<&str>) -> f64 {
     feeder_trip(motor_group_load(current, motors), ceiling, true)
 }
 
+/// PEC 2017 4.40.3.2(A) (PDF p. 400, printed 377): a hermetic refrigerant motor-compressor's
+/// branch breaker, the largest standard rating not over 175 % of its rated-load current
+/// `current`, and by its Exception not required below 15 A.
+// shortcut: `motors` compressors on one circuit add the others' rated-load currents, as
+// 4.30.4.3(C)(4) does for motors; 4.40.3.2(B) equipment of several compressors is the engineer's.
+pub fn compressor_trip(current: f64, motors: f64) -> f64 {
+    largest_rating((current * 1.75).max(15.0) + current * (motors - 1.0)).unwrap_or(0.0)
+}
+
+/// PEC 2017 6.30.2.2(A) (PDF p. 643, printed 619): an arc welder's breaker, the largest
+/// standard rating not over 200 % of its I1max `current`; where none is (under 7.5 A), the
+/// next higher standard rating its lead-in permits.
+pub fn welder_trip(current: f64) -> f64 {
+    largest_rating(current * 2.0).unwrap_or_else(|| next_rating(current * 2.0))
+}
+
+/// The most an arc welder's breaker may be: 200 % of `current`, its I1max (6.30.2.2(A)) or
+/// its conductors' ampacity ((B)), or the next higher standard rating where that is not one
+/// (the 6.30.2.2 lead-in).
+pub fn welder_limit(current: f64) -> f64 {
+    let limit = current * 2.0;
+    match next_rating(limit) {
+        // Past Table 2.40.1.6(A): 200 % itself.
+        0.0 => limit,
+        rating => rating,
+    }
+}
+
+/// The largest standard rating of Table 2.40.1.6(A) at or below `limit` (snapped).
+fn largest_rating(limit: f64) -> Option<f64> {
+    let limit = num::snap(limit);
+    STANDARD_AMPERE_RATINGS
+        .into_iter()
+        .rev()
+        .find(|rating| *rating <= limit)
+}
+
+/// The most a hermetic motor-compressor's breaker may be: 225 % of its rated-load
+/// current `current` per compressor, with the 15 A Exception floor (4.40.3.2(A)).
+pub fn compressor_limit(current: f64, motors: f64) -> f64 {
+    num::round((current * 2.25).max(15.0) + current * (motors - 1.0), 2)
+}
+
+/// What PEC 2017 4.40.3.2(A) asks of a motor-compressor breaker of `at` (`compressor_trip`):
+/// 225 % of the rated-load current is its ceiling where 175 % does not carry the starting
+/// current, the Exception's 15 A floor applying to the ceiling as to the 175 % rule;
+/// past it, an error.
+pub fn compressor_breaker_note(at: f64, current: f64, motors: f64) -> String {
+    let ceiling = compressor_limit(current, motors);
+    let current = num::round(current, 2);
+    if at > ceiling + 1e-9 {
+        format!("A breaker on a {current} A motor-compressor may not exceed 225 % of its rated-load current (PEC 2017 4.40.3.2(A)): {ceiling} A at most")
+    } else {
+        format!("PEC 2017 4.40.3.2(A): 175 % of the {current} A rated-load current; only where that does not carry the starting current, up to 225 %, {ceiling} A at most")
+    }
+}
+
 /// Why an inverse time breaker of `at` is past what PEC 2017 4.30.4.2(C)(1) allows
 /// `motors` motors of full-load current `current` each, else `None`: for one of them
 /// Table 4.30.4.2's rating (`inverse_time_factor`) or the next standard rating up
@@ -380,15 +437,16 @@ pub fn motor_breaker_error(
 
 /// Why a breaker of `at` does not protect conductors of `size` mm² whose allowable
 /// ampacity is `ampacity` (all sets), else `None`. PEC 2017 2.40.1.4: at their ampacity;
-/// (B) the next standard rating up, to 800 A, where `next_up` (not on a multioutlet circuit
-/// supplying receptacles, (B)(1)); (C) over 800 A no less ampacity than the rating; (D)
+/// (B) the next standard rating up, to 800 A, unless `no_next_up` names the clause that
+/// denies it (a multioutlet circuit supplying receptacles, (B)(1); a household cooking
+/// appliance's, 2.10.2.2(A)(3); transformer secondary conductors, 2.40.2.1(C)); (C) over 800 A no less ampacity than the rating; (D)
 /// small copper conductors at most `SMALL_CONDUCTOR_PROTECTION`. Motor circuits are not
 /// checked here: Table 2.40.1.4(G) sends them to Article 4.30.
 pub fn protection_error(
     at: f64,
     size: f64,
     ampacity: Option<f64>,
-    next_up: bool,
+    no_next_up: Option<&str>,
 ) -> Option<String> {
     if let Some(limit) = lookup(&SMALL_CONDUCTOR_PROTECTION, size).filter(|limit| at > **limit) {
         return Some(format!("A {size} mm² copper conductor is protected at {limit} A at most (PEC 2017 2.40.1.4(D))"));
@@ -400,13 +458,10 @@ pub fn protection_error(
     if at > 800.0 {
         return Some(format!("Over 800 A the conductors' ampacity, {ampacity} A, must be at least the {at} A rating (PEC 2017 2.40.1.4(C))"));
     }
-    if next_up && at <= next_rating(ampacity) {
-        return None;
-    }
-    let rule = if next_up {
-        "2.40.1.4(B): only the next standard rating above it"
-    } else {
-        "2.40.1.4(B)(1): no next size up on a circuit of several receptacles"
+    let rule = match no_next_up {
+        None if at <= next_rating(ampacity) => return None,
+        None => "2.40.1.4(B): only the next standard rating above it".to_owned(),
+        Some(clause) => format!("{clause}: no next size up"),
     };
     Some(format!(
         "The {at} A breaker does not protect conductors of {ampacity} A ampacity (PEC 2017 {rule})"
@@ -414,7 +469,10 @@ pub fn protection_error(
 }
 
 /// The smallest standard rating of Table 2.40.1.6(A) at or above `at`; 0 past the table.
+/// `at` is snapped first: a wye current is VA ÷ (400 × 1.732), so 250 % of 14 A comes out a
+/// hair above 35 A and would otherwise take 40 A.
 pub fn next_rating(at: f64) -> f64 {
+    let at = num::snap(at);
     STANDARD_AMPERE_RATINGS
         .into_iter()
         .find(|rating| at <= *rating)
@@ -444,7 +502,20 @@ impl Rating {
     fn column(self) -> usize {
         self as usize
     }
+
+    /// The rating in degrees Celsius, its Table 3.10.2.6(B)(16) column.
+    pub fn degrees(self) -> u8 {
+        match self {
+            Rating::C60 => 60,
+            Rating::C75 => 75,
+            Rating::C90 => 90,
+        }
+    }
 }
+
+/// PEC 2017 1.10.1.15(C)(1)(a)/(b): circuits of 100 A or less take the 60 °C termination
+/// column, over 100 A the 75 °C one, which a 60 °C (TW) conductor cannot meet.
+pub const TW_BARRED_OVER_A: f64 = 100.0;
 
 /// Why a conductor of `insulation` may not run in a raceway on a rooftop (`near_roof`), else
 /// `None`. PEC 2017 3.0.1.9: the interior of a raceway in a wet location abovegrade is a wet
@@ -477,6 +548,9 @@ pub struct ConductorInput<'a> {
     /// the breaker is at most the rating next above that ampacity. Not on a multioutlet
     /// circuit, whose conductors carry the circuit rating (2.10.2.2(A)(2), Table 2.10.2.7).
     pub next_up: bool,
+    /// Whether a 4-wire circuit's neutral carries current, its load being mostly nonlinear
+    /// (PEC 2017 3.10.2.6(B)(5)(c)).
+    pub nonlinear_neutral: bool,
 }
 
 /// PEC 2017 3.10.2.1(H)(1): conductors may run in parallel only in sizes 50 mm² and larger
@@ -501,8 +575,9 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
     if input.sizing.sizes_on_trip() && num::positive(Some(input.at)).is_none() {
         return -1.0;
     }
-    let required = required_ampacity(input) / input.sets;
-    let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
+    // Snapped, as the ampacities below: 170 A × 0.7 is 118.99999999999999, not 119.
+    let required = num::snap(required_ampacity(input) / input.sets);
+    let adjustment = adjustment_factor(current_carrying(input));
     let size = COPPER_AMPACITIES
         .iter()
         .map(|(size, _)| *size)
@@ -514,19 +589,66 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
             let (Some(termination), Some(corrected)) = (termination, corrected) else {
                 return false;
             };
-            termination >= required
-                && corrected >= required
+            num::snap(termination) >= required
+                && num::snap(corrected) >= required
                 && !(input.next_up
                     && input.sizing.sizes_on_trip()
                     && protection_error(
                         input.at,
                         *size,
                         Some(termination.min(corrected) * input.sets),
-                        true,
+                        None,
                     )
                     .is_some())
         });
     size.unwrap_or(-1.0)
+}
+
+/// Why `conductor_size` found no conductor (its -1), else `None` where there is no breaker
+/// to size on (the breaker's own warning says why). In order: no Table 3.10.2.6(B)(2)(a)
+/// factor for the insulation at the ambient, rooftop adder included; a TW conductor over
+/// 100 A (1.10.1.15(C)(1)(b) takes 75 °C terminations); else no size of Table
+/// 3.10.2.6(B)(16) carries the current on this many sets.
+pub fn conductor_refusal(input: ConductorInput) -> Option<String> {
+    if input.sizing.sizes_on_trip() && num::positive(Some(input.at)).is_none() {
+        return None;
+    }
+    let (largest, _) = *COPPER_AMPACITIES.last()?;
+    if corrected_ampacity(largest, input.rating, input.ambient_temp, 1.0).is_none() {
+        return Some(format!(
+            "PEC 2017 Table 3.10.2.6(B)(2)(a) has no correction factor for this insulation at a {} °C ambient (3.10.2.6(B)(3)(c)'s rooftop 33 °C included): use a conductor of a higher temperature rating or another route",
+            num::round(input.ambient_temp, 2)
+        ));
+    }
+    if termination_ampacity(largest, input.rating, input.at, input.design_letter).is_none() {
+        return Some("Over 100 A the terminations are rated 75 °C (PEC 2017 1.10.1.15(C)(1)(b)): a 60 °C TW conductor fits no size".to_owned());
+    }
+    let required = required_ampacity(input);
+    // Sized on its breaker past the load (2.40.1.4 with next rating up allowed): no
+    // conductor is refused for failing to carry the load, which is small, but for
+    // failing to be protected at the breaker's rating. Name the breaker, not the load.
+    if input.sizing.sizes_on_trip() && input.at > required {
+        return Some(format!(
+            "No conductor of PEC 2017 Table 3.10.2.6(B)(16) carries the {} A of load protected by a {} A breaker on {} set(s), its largest being {largest} mm²: lower the breaker or run more sets in parallel (3.10.2.1(H))",
+            num::round(required, 2),
+            num::round(input.at, 2),
+            input.sets
+        ));
+    }
+    Some(format!(
+        "No conductor of PEC 2017 Table 3.10.2.6(B)(16) carries {} A on {} set(s), its largest being {largest} mm²: run more sets in parallel (3.10.2.1(H))",
+        num::round(required, 2),
+        input.sets
+    ))
+}
+
+/// Why no breaker of PEC 2017 Table 2.40.1.6(A) is sized (`at` 0) where no other rule
+/// refused it: the load needs more than its last standard rating.
+pub fn breaker_refusal(at: f64) -> Option<String> {
+    let last = STANDARD_AMPERE_RATINGS.last()?;
+    (at <= 0.0).then(|| {
+        format!("The load needs a breaker past {last} A, the last standard rating of PEC 2017 Table 2.40.1.6(A): split the load or enter the breaker")
+    })
 }
 
 /// The allowable ampacity of `size` as installed, every set together: the lower of the
@@ -535,7 +657,7 @@ pub fn conductor_size(input: ConductorInput) -> f64 {
 /// diagram show it over the design load current. `None` where either check has no value
 /// (no listed size, a TW conductor over 100 A, an ambient past the table).
 pub fn allowable_ampacity(size: f64, input: ConductorInput) -> Option<f64> {
-    let adjustment = adjustment_factor(current_carrying(input.sets, input.qty));
+    let adjustment = adjustment_factor(current_carrying(input));
     let termination = termination_ampacity(size, input.rating, input.at, input.design_letter)?;
     let corrected = corrected_ampacity(size, input.rating, input.ambient_temp, adjustment)?;
     let total = termination.min(corrected) * input.sets;
@@ -585,7 +707,7 @@ pub fn termination_ampacity(
     at: f64,
     design_letter: bool,
 ) -> Option<f64> {
-    if at <= 100.0 && !(design_letter && rating >= Rating::C75) {
+    if at <= TW_BARRED_OVER_A && !(design_letter && rating >= Rating::C75) {
         ampacity(size, Rating::C60)
     } else if rating >= Rating::C75 {
         ampacity(size, Rating::C75)
@@ -601,12 +723,15 @@ fn ampacity(size: f64, rating: Rating) -> Option<f64> {
 
 /// Current-carrying conductors in the raceway, which holds every set of the circuit (the
 /// one conduit heda sizes for it): not the neutral of a three-phase 4-wire wye circuit,
-/// which carries only the unbalanced current (PEC 2017 3.10.2.6(B)(5)(a)), nor the EGC,
-/// which is not in `qty` ((B)(6)).
-// shortcut: a wye neutral whose load is mostly nonlinear counts ((B)(5)(c)); heda has no
-// input for it, so add it if the load form ever records harmonic loads.
-fn current_carrying(sets: f64, qty: f64) -> f64 {
-    sets * if qty == 4.0 { 3.0 } else { qty }
+/// which carries only the unbalanced current (PEC 2017 3.10.2.6(B)(5)(a)) unless its load
+/// is mostly nonlinear ((B)(5)(c)), nor the EGC, which is not in `qty` ((B)(6)).
+fn current_carrying(input: ConductorInput) -> f64 {
+    let qty = if input.qty == 4.0 && !input.nonlinear_neutral {
+        3.0
+    } else {
+        input.qty
+    };
+    input.sets * qty
 }
 
 /// PEC 2017 Table 3.10.2.6(B)(3)(a) (PDF p. 195 (printed 172)): adjustment factors for

@@ -72,6 +72,23 @@ describe('currentOfHorsepower', () => {
 		).toBe('68');
 	});
 
+	it("shows a low-speed synchronous motor at the engine's current (PEC 2017 Table 4.30.14.4 footnote 1)", () => {
+		const hp = (horsepower: string, synchronous_power_factor?: number) =>
+			currentOfHorsepower(
+				default_load_types.THREE_P_MOTOR__RATED_HORSE_POWER,
+				horsepower,
+				default_phases.THREE_PHASE_DELTA,
+				{ motor_type: 'low_speed_synchronous', synchronous_power_factor }
+			);
+		// 25 hp synchronous at unity: 53 A; × 1.1 at 90 %, × 1.25 at 80 %, the default.
+		expect(hp('25', 1)).toBe('53');
+		expect(hp('25', 0.9)).toBe('58.3');
+		expect(hp('25', 0.8)).toBe('66.25');
+		expect(hp('25')).toBe('66.25');
+		// No synchronous value under 25 hp: the induction current stands, as in the engine.
+		expect(hp('10')).toBe('28');
+	});
+
 	it('has no current for a horsepower the column leaves out, or for other load types', () => {
 		// Table 4.30.14.4 prints no 400 V current for 450 HP.
 		expect(

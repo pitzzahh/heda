@@ -501,28 +501,44 @@ fn d14_system_through_the_engine_faults_b_and_c() {
 
     // Step 8 / 10.2: Zm = 300 / (200 / 0.25) = 0.375 pu per feeder.
     close(row("M1").motor_z_pu.unwrap(), 0.375, 1e-9);
-    // Step 7: D14 takes Z = 0.00546 Ω from a handbook; heda takes |R + jXL| of
-    // Table 10.1.1.9's steel columns, √(0.029² + 0.048²) × 30.4 / 305 = 0.005592 Ω,
-    // so Zw = 0.005592 / 0.230² × 300 / 1000 = 0.03172 pu (D14: 0.031).
-    let zw = f64::hypot(0.029, 0.048) * 30.4 / 305.0 / (0.230 * 0.230) * 0.3;
-    close(row("C").conductor_z_pu, zw, 1e-9);
+    // Step 7: D14 takes Z = 0.00546 Ω from a handbook; heda takes R + jXL of Table
+    // 10.1.1.9's steel columns, (0.029, 0.048) × 30.4 / 305 in ohms, i.e.
+    // Zw = (0.016392, 0.027132) pu, |Zw| = 0.03170 pu (D14: 0.031).
+    let scale = 30.4 / 305.0 / (0.230 * 0.230) * 0.3;
+    let (zw_r, zw_x) = (0.029 * scale, 0.048 * scale);
+    close(row("C").conductor_z_pu, f64::hypot(zw_r, zw_x), 1e-9);
     let amps = |z: f64| 300_000.0 / (1.732 * 230.0) / z;
 
-    // 10.2, fault at "b" on the bus (breaker C's line terminals): 1 / Zc = 1 / 0.0503
-    // + 2 / (Zw + 0.375), the book's 18 687 A with its 0.031 pu feeders.
-    let zb = 1.0 / (1.0 / 0.0503 + 2.0 / (zw + 0.375));
+    // 10.2, fault at "b" on the bus (breaker C's line terminals). D14 steps 7/9.3 add
+    // |Z| arithmetically (the book's 18 687 A with its 0.031 pu feeders); heda adds
+    // phasors, the correct physics and never less: with the source a pure reactance,
+    // 1/Zb = 1/(0.0503j) + 2/(Zw + 0.375j), Zb = (0.000328 + 0.040245j) pu,
+    // |Zb| = 0.040247 pu, 18 712 A.
+    let branch = (zw_r, zw_x + 0.375);
+    let d = branch.0 * branch.0 + branch.1 * branch.1;
+    let y = (2.0 * branch.0 / d, 2.0 * -branch.1 / d - 1.0 / 0.0503);
+    let y_mag = f64::hypot(y.0, y.1);
+    let zb = 1.0 / y_mag;
+    let zb_complex = (y.0 / (y_mag * y_mag), -y.1 / (y_mag * y_mag));
     close(row("C").supply_z_pu.unwrap(), zb, 1e-9);
     let b = row("C").supply_fault_current.unwrap();
-    close(b, amps(zb), 1e-6);
-    close(b, 18_687.0, 18_687.0 * 0.001);
+    close(b, amps(zb), 0.01);
+    close(b, 18_712.0, 1.0);
+    assert!(b >= 18_687.0, "phasor sum is never under the book's figure");
     // Breaker B ≥ 19 000 AIC.
     assert!(b <= 19_000.0);
 
-    // 10.3, fault at "c", the end of line B-C: Zt = Zc + Zd. D14 prints "1100 A"; its
-    // own 0.0713 pu gives 10 562 A, and the steel-column Zw makes heda's about 1 % lower.
+    // 10.3, fault at "c", the end of line B-C: Zt = Zb + Zw as phasors,
+    // (0.016720 + 0.067377j) pu, |Zt| = 0.069421 pu, 10 848 A. D14 prints "1100 A"; its
+    // own 0.0713 pu gives 10 562 A, so heda's phasor value stands above the book's.
     let c = row("C").node_fault_current.unwrap();
-    close(c, amps(zb + zw), 1e-6);
-    close(c, 10_562.0, 10_562.0 * 0.011);
+    close(
+        c,
+        amps(f64::hypot(zb_complex.0 + zw_r, zb_complex.1 + zw_x)),
+        0.01,
+    );
+    close(c, 10_848.0, 1.0);
+    assert!(c >= 10_562.0, "phasor sum is never under the book's figure");
     // Breaker C ≥ 11 000 AIC.
     assert!(c <= 11_000.0);
 }
@@ -530,11 +546,11 @@ fn d14_system_through_the_engine_faults_b_and_c() {
 #[test]
 fn d14_as_described_one_motor_a_feeder_through_the_engine() {
     // PEC 2017 App. D Ex. D14 (PDF p. 1080-1082, printed 1054-1056) as its text describes
-    // it: one 100 kVA motor on each of w1 and w2, step 8's 0.75 pu. With heda's Table
-    // 10.1.1.9 steel-column Zw = 0.031699 pu (see the test above): 1 / Zb = 1 / 0.0503 +
-    // 2 / (0.031699 + 0.75), Zb = 0.0445648 pu, 753.0877 / 0.0445648 = 16 898.7 A at b;
-    // Zt = Zb + Zw = 0.0762641 pu, 9 874.7 A at c. With D14's own 0.031 pu: 16 900 A and
-    // 9 967 A (tests/short_circuit.rs).
+    // it: one 100 kVA motor on each of w1 and w2, step 8's 0.75 pu. Phasor sum (see the
+    // test above): 1/Zb = 1/(0.0503j) + 2/(Zw + 0.75j), Zb = (0.000108 + 0.044537j) pu,
+    // |Zb| = 0.044537 pu, 16 909 A at b; Zt = Zb + Zw = (0.016500 + 0.071669j) pu,
+    // |Zt| = 0.073544 pu, 10 240 A at c. The book's arithmetic-|Z| figures (16 900 A,
+    // 9 967 A with its 0.031 pu; tests/short_circuit.rs) stand below heda's.
     let source =
         json!({ "utility_sc_kva": 1_000_000, "transformer_kva": 300, "transformer_z_percent": 5 });
     let run = json!({ "overrided_conductor_size": 250, "length": 30.4, "conduit_type": "Steel" });
@@ -558,8 +574,12 @@ fn d14_as_described_one_motor_a_feeder_through_the_engine() {
     let rows = session.short_circuits();
     let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
     close(row("M1").motor_z_pu.unwrap(), 0.75, 1e-9);
-    close(row("C").supply_fault_current.unwrap(), 16_898.7, 0.05);
-    close(row("C").node_fault_current.unwrap(), 9_874.7, 0.05);
+    let b = row("C").supply_fault_current.unwrap();
+    close(b, 16_909.2, 0.05);
+    assert!(b >= 16_900.0, "phasor sum is never under the book's figure");
+    let c = row("C").node_fault_current.unwrap();
+    close(c, 10_240.0, 0.05);
+    assert!(c >= 9_967.0, "phasor sum is never under the book's figure");
 }
 
 /// PEC 2017 App. D Ex. D15 (PDF p. 1083, printed 1057) takes the 5.5 mm² branch in steel
@@ -616,10 +636,24 @@ fn a_line_to_line_panel_on_delta_never_shows_less_than_its_bolted_fault() {
     let zc = heda_core::short_circuit::conductor_impedance_ohm(30.0, Some("PVC"), 20.0, 1.0, false)
         .unwrap();
     let line_to_line = 230.0 / (2.0 * (zs + zc));
-    let three_phase = 230.0 / (3.0_f64.sqrt() * (zs + zc));
     let shown = l.supply_fault_current.unwrap();
     assert!(shown >= line_to_line, "{shown} < {line_to_line}");
+    // The shown value is the phasor three-phase fault at Zs + Zc: the source a pure
+    // reactance, the 20 m run its Table 10.1.1.9 (R, XL) = (0.19, 0.045) Ω/305 m as a
+    // phasor, |Zs + Zc| = 0.0975 pu against the arithmetic-|Z| 0.1229 pu (6 127 A), so
+    // the study reads higher, 7 732 A, and still never less than the bolted fault.
+    let (r, x) = heda_core::short_circuit::conductor_impedance_complex_ohm(
+        30.0,
+        Some("PVC"),
+        20.0,
+        1.0,
+        false,
+    )
+    .unwrap();
+    let zt_pu = f64::hypot(r / z_base, 300.0 / 1_000_000.0 + 0.05 + x / z_base);
+    let three_phase = 300_000.0 / (1.732 * 230.0) / zt_pu;
     close(shown, three_phase, 1.0);
+    assert!(shown > 230.0 / (3.0_f64.sqrt() * (zs + zc)));
     // Above the unmarked breaker's 5 kA (PEC 2017 2.40.7.4(C)), so it is flagged.
     assert!(line_to_line > 5_000.0);
     assert_ne!(
@@ -730,7 +764,7 @@ fn a_run_without_a_length_leaves_the_totals_below_it_incomplete() {
         assert_eq!(p.voltage_per_segment, None, "{feeder}");
         assert_eq!(m.voltage_per_segment, Some(4.1625));
         assert!(m.voltage_at_end_circuit.is_none() && m.percent_voltage_drop.is_none());
-        let incomplete = "Total drop unknown: P has no length or listed size";
+        let incomplete = "Total drop unknown: the length of P is not set";
         assert!(p.notes.iter().any(|n| n == incomplete), "{:?}", p.notes);
         assert!(m.notes.iter().any(|n| n == incomplete), "{:?}", m.notes);
     }

@@ -101,7 +101,9 @@
 				Legend and general notes, riser diagram, schedules of loads, voltage drop, short circuit,
 				protection coordination and arc-flash hazard analysis sheets, each with the PEC 2017 1.3.2.2
 				title block. Not drawn: floor plans (1.3.2.1(A), (D)) and the general notes heda has no data
-				for (fire alarm, special equipment, clearances); add them to the set. Saved with the
+				for (fire alarm, special equipment, clearances); add them to the set. Not sized by heda, as
+				the general notes say: mobile-home and RV parks, health care and hazardous location wiring,
+				fire pumps, X-ray equipment and grounding electrode conductor reductions. Saved with the
 				project; sign and seal the printed sheets.
 			</Dialog.Description>
 		</Dialog.Header>

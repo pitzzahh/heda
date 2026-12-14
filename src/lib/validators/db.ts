@@ -59,10 +59,11 @@ export const NODE_DOC_SCHEMA = v.object({
 	panel_data: v.optional(
 		v.object({
 			name: v.string(),
-			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
 			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
 			near_roof: v.optional(v.boolean()),
+			/** Mostly nonlinear loads: the wye neutral is current-carrying (PEC 2017 3.10.2.6(B)(5)(c)). */
+			nonlinear_loads: v.optional(v.boolean()),
 			phase: v.string(),
 			system: v.optional(v.nullable(v.string()))
 		})
@@ -70,7 +71,6 @@ export const NODE_DOC_SCHEMA = v.object({
 	load_data: v.optional(
 		v.object({
 			load_description: v.string(),
-			terminal_temperature: v.string(),
 			ambient_temperature: v.number(),
 			/** In sunlight less than 23 mm above a roof (PEC 2017 3.10.2.6(B)(3)(c)). */
 			near_roof: v.optional(v.boolean()),
@@ -88,10 +88,14 @@ export const NODE_DOC_SCHEMA = v.object({
 			horsepower: v.optional(v.string()),
 			/** A three-phase motor's type (PEC 2017 Table 4.30.4.2); absent is squirrel cage. */
 			motor_type: v.optional(v.string()),
+			/** A low-speed synchronous motor's power factor (PEC 2017 Table 4.30.14.4 footnote 1); absent is 0.8. */
+			synchronous_power_factor: v.optional(v.number()),
 			/** A general lighting load's occupancy (PEC 2017 Table 2.20.2.3). */
 			occupancy: v.optional(v.string()),
 			/** The household appliance a load is (PEC 2017 2.20.3.14-2.20.3.16); absent is none. */
-			appliance: v.optional(v.string())
+			appliance: v.optional(v.string()),
+			/** Equipment its own PEC 2017 article sizes (4.40, 4.60, 6.20, 6.30, 6.60, 6.95); absent is none. */
+			equipment: v.optional(v.string())
 		})
 	),
 	highest_unit_form: v.optional(

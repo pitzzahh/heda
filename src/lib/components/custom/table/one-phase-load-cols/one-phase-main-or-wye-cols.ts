@@ -44,6 +44,7 @@ export function onePhaseMainOrWyeCols(
 							return renderComponent(ErrorCell, {
 								trigger_value: '-',
 								tooltip_content:
+									data.conductor_warning ??
 									'No conductor in PEC 2017 Table 3.10.2.6(B)(16) meets this circuit at its ambient and insulation: add conductor sets or change the insulation'
 							});
 						}
@@ -54,6 +55,7 @@ export function onePhaseMainOrWyeCols(
 							return renderComponent(ErrorCell, {
 								trigger_value: '-',
 								tooltip_content:
+									current_node.conductor_warning ??
 									'No conductor in PEC 2017 Table 3.10.2.6(B)(16) meets this circuit at its ambient and insulation: add conductor sets or change the insulation'
 							});
 						}
@@ -87,13 +89,20 @@ export function onePhaseMainOrWyeCols(
 	];
 }
 
-/** The engine's flag on an overridden conductor, shown on its size. */
+/** The engine's flag on a conductor, shown on its size: a warning in red, a note plainly. */
 function conductorWarning(row: PhaseLoadSchedule) {
+	if (row.conductor_warning) {
+		return renderComponent(ErrorCell, {
+			trigger_value: String(row.conductor_size),
+			tooltip_content: [row.conductor_warning, row.conductor_note].filter(Boolean).join(' ')
+		});
+	}
 	return (
-		row.conductor_warning &&
+		row.conductor_note &&
 		renderComponent(ErrorCell, {
 			trigger_value: String(row.conductor_size),
-			tooltip_content: row.conductor_warning
+			tooltip_content: row.conductor_note,
+			tone: 'note'
 		})
 	);
 }

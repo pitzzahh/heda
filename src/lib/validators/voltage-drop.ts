@@ -11,15 +11,16 @@ export const POWER_FACTOR_FIELD = v.pipe(
 export const VOLTAGE_DROP_RESULT_SCHEMA = v.object({
 	from_node_name: v.string(),
 	to_node_name: v.string(),
-	/** Effective conductor impedance, ohms per 305 m. */
-	z: v.number(),
-	length: v.number(),
-	/** Impedance of this run, ohms. */
-	actual_z: v.number(),
-	voltage_per_segment: v.number(),
-	voltage_at_end_circuit: v.number(),
-	voltage_at_receiving_end: v.number(),
-	percent_voltage_drop: v.number(),
+	/** Effective conductor impedance, ohms per 305 m; absent for an unlisted size. */
+	z: v.optional(v.number()),
+	/** Absent when the run has no length. */
+	length: v.optional(v.number()),
+	/** Impedance of this run, ohms. The drops are null where a run's length or size is unknown. */
+	actual_z: v.nullable(v.number()),
+	voltage_per_segment: v.nullable(v.number()),
+	voltage_at_end_circuit: v.nullable(v.number()),
+	voltage_at_receiving_end: v.nullable(v.number()),
+	percent_voltage_drop: v.nullable(v.number()),
 	/** The 3 % / 5 % recommendations (FPNs) the drop passes. */
 	notes: v.optional(v.array(v.string()))
 });

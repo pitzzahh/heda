@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from 'svelte';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-	STANDARD_TERMINAL_TEMPERATURE,
-	default_load_types,
-	default_phases
-} from '#lib/constants.js';
+import { default_load_types, default_phases } from '#lib/constants.js';
 import { initializeDatabase, settled } from '#lib/db/index.js';
 import { addNode, createProject, overrideField, resetData } from '#lib/db/mutations/index.js';
 import { getComputedLoads } from '#lib/db/queries/index.js';
@@ -31,7 +27,6 @@ describe('load snapshot reactivity', () => {
 					circuit_number: 1,
 					ambient_temperature: 30,
 					length: 10,
-					terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 					phase: default_phases.ONE_PHASE
 				}
 			})
@@ -48,7 +43,6 @@ describe('load snapshot reactivity', () => {
 					circuit_number: 1,
 					length: 10,
 					ambient_temperature: 30,
-					terminal_temperature: STANDARD_TERMINAL_TEMPERATURE,
 					config_preference: 'CUSTOM'
 				} as const
 			})

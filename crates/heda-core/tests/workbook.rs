@@ -326,3 +326,122 @@ fn counts_lighting_and_receptacle_outlets_1_3_2_1_e_2() {
     assert_eq!(cell(lp1, 6, 17).0, &Cell::Number(1.0));
     assert_eq!(cell(lp1, 6, 18).0, &text(""));
 }
+
+/// The one-phase fixture with a 12 000 VA receptacle circuit of two outlets on LP-1, whose
+/// 52.17 A is past the 50 A of a multioutlet circuit (PEC 2017 2.10.2.1): its row warns.
+/// "Lights" has no length: its total drop is unknown. Also that warning.
+fn with_warnings() -> (Session, String) {
+    let mut nodes = nodes("one_phase");
+    nodes.push(json!({
+        "id": "Shop", "node_type": "load", "parent_id": "LP-1", "circuit_number": 3,
+        "conductor_sets": 1, "conductor_qty": 2, "pole": "1", "length": 15,
+        "load_data": { "load_description": "Shop", "load_type": "convenience_outlet",
+            "quantity": 2, "varies": 6000, "continuous": false }
+    }));
+    let lights = nodes.iter_mut().find(|n| n["id"] == "Lights").unwrap();
+    lights.as_object_mut().unwrap().remove("length");
+    let mut session = Session::default();
+    let row = session.open(project(), nodes).unwrap().rows["Shop"].clone();
+    let warning = row.breaker_warning.expect("the multioutlet circuit warns");
+    (session, warning)
+}
+
+/// The NOTES lines under the table: "1. …", in order.
+fn notes(sheet: &Sheet) -> Vec<String> {
+    let at = row_of(sheet, "NOTES");
+    let mut lines = vec![];
+    while let Some((cell, Style::Note)) = sheet
+        .cells
+        .iter()
+        .find(|c| c.0 == at + 1 + lines.len() as u32 && c.1 == 0)
+        .map(|c| (&c.2, c.3))
+    {
+        let Cell::Text(line) = cell else { break };
+        lines.push(line.clone());
+    }
+    lines
+}
+
+#[test]
+fn numbers_the_row_warnings_under_each_schedule() {
+    let (mut session, warning) = with_warnings();
+    let book = session
+        .workbook_layout(Kind::LoadSchedule, "root", "Test".into())
+        .unwrap();
+    let lp1 = &book.sheets[2];
+    let col = lp1
+        .cells
+        .iter()
+        .find(|c| c.2 == text("NOTES") && c.3 == Style::Sub)
+        .map(|c| c.1)
+        .expect("a NOTES column on LP-1");
+    assert_eq!(notes(lp1), [format!("1. {warning}")]);
+    // The Shop row (circuit 3, the third row under the headers) refers to it.
+    assert_eq!(cell(lp1, 8, col).0, &text("1"));
+    assert_eq!(cell(lp1, 6, col).0, &text(""));
+    // A schedule without warnings has no NOTES column and no notes.
+    assert!(!book.sheets[0].cells.iter().any(|c| c.2 == text("NOTES")));
+}
+
+#[test]
+fn numbers_the_voltage_drop_notes_under_the_table() {
+    let (mut session, _) = with_warnings();
+    let book = session
+        .workbook_layout(Kind::VoltageDrop, "root", "Test".into())
+        .unwrap();
+    let sheet = &book.sheets[0];
+    let lines = notes(sheet);
+    // Shop has no breaker, so no conductor and no listed size.
+    assert_eq!(
+        lines,
+        [
+            "1. Total drop unknown: the length of Lights is not set",
+            "2. Total drop unknown: Shop has no listed size"
+        ]
+    );
+    let col = sheet
+        .cells
+        .iter()
+        .find(|c| c.2 == text("NOTES"))
+        .map(|c| c.1)
+        .expect("a NOTES column");
+    let lights = sheet
+        .cells
+        .iter()
+        .find(|c| c.1 == 1 && c.2 == text("Lights"))
+        .map(|c| c.0)
+        .unwrap();
+    assert_eq!(cell(sheet, lights, col).0, &text("1"));
+}
+
+#[test]
+fn notes_do_not_change_between_two_exports() {
+    let (mut session, _) = with_warnings();
+    for kind in [Kind::LoadSchedule, Kind::VoltageDrop] {
+        let first = session.workbook(kind, "root", "Test".into(), "2026-12-10");
+        let second = session.workbook(kind, "root", "Test".into(), "2026-12-10");
+        assert_eq!(first, second, "{kind:?}");
+    }
+}
+
+#[test]
+fn the_bill_of_materials_ends_with_what_heda_does_not_size() {
+    let book = layout("one_phase", Kind::LoadSchedule, "root");
+    let bom = book.sheets.last().unwrap();
+    let last = bom.cells.iter().max_by_key(|c| c.0).unwrap();
+    assert_eq!(last.3, Style::Note);
+    let Cell::Text(note) = &last.2 else {
+        panic!("not text")
+    };
+    for clause in [
+        "5.50.3.2, 5.51.6.3",
+        "5.17.2.4(A)",
+        "5.0 to 5.16",
+        "6.95.1.4",
+        "6.60.1.6",
+        "2.50.3.17(A) to (C)",
+    ] {
+        assert!(note.contains(clause), "{clause}: {note}");
+    }
+    assert!(note.starts_with("Not sized by heda"));
+}

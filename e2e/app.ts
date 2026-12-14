@@ -286,7 +286,7 @@ export async function addPanel(
 	await s.click(field('Phase'));
 	await s.click(option(phase));
 	await s.type(field('Circuit number'), circuit);
-	await s.type(field('Length'), '10');
+	await s.type(field('Length (m)'), '10');
 	await s.click(dialogButton('Save'));
 	await app.waitForToast(`${name} added`);
 }
@@ -308,7 +308,7 @@ export async function addLoad(app: App, panel: string, load: LoadInput) {
 	await s.click(menuItem('Add Load'));
 	await s.click(dialogButton('Custom'));
 	await s.type(field('Circuit number'), load.circuit);
-	await s.type(field('Length'), '20');
+	await s.type(field('Length (m)'), '20');
 	await s.type(field('Load description'), load.description);
 	await s.type(field('QTY'), load.quantity);
 	await s.click(field('Load type'));
@@ -319,9 +319,12 @@ export async function addLoad(app: App, panel: string, load: LoadInput) {
 		await s.click(`//*[@role='option'][@data-value=${xpathString(load.hp)}]`);
 	}
 	// Not continuous. Ticked and unticked: left untouched, the form refuses to save
-	// (see the "saves a custom load" test).
-	await s.click(checkbox('Continuous'));
-	await s.click(checkbox('Continuous'));
+	// (see the "saves a custom load" test). Motors have no Continuous box (Article 4.30
+	// sizes them regardless) and heating's is forced on, so only other loads toggle it.
+	if (!load.type.includes('Motor') && !load.type.includes('Heating')) {
+		await s.click(checkbox('Continuous'));
+		await s.click(checkbox('Continuous'));
+	}
 	await s.click(dialogButton('Save'));
 	await app.waitForToast(`${load.description} added`);
 }

@@ -3,12 +3,17 @@
 
 	type Note = Exclude<ArcFlashStatus['kind'], 'computed'>;
 
+	// Outside IEEE 1584-2002's model is not an exemption: PEC 2017 1.3.2.1(F)(6)
+	// requires the assessment and names no scope exceptions, so PPE stays the
+	// engineer's to determine.
 	const NOTES: Record<Note, string> = {
 		clearing_time_not_set: 'Clearing time not set',
 		no_fault_current: 'No fault current: enter the utility and transformer on Short Circuit',
-		single_phase: 'Single-phase: outside IEEE 1584-2002, which covers three-phase faults',
-		below_240_v: 'Below 240 V on a transformer under 125 kVA: not required by IEEE 1584-2002',
-		outside_range: "Fault current outside IEEE 1584-2002's 0.7-106 kA"
+		single_phase:
+			'Single-phase: outside the IEEE 1584-2002 model (three-phase faults); PPE by the engineer',
+		below_240_v:
+			'Below 240 V on a transformer under 125 kVA: outside the IEEE 1584-2002 model; PPE by the engineer',
+		outside_range: "Fault current outside IEEE 1584-2002's 0.7-106 kA model; PPE by the engineer"
 	};
 
 	// A card with its form is about this tall before it is measured.

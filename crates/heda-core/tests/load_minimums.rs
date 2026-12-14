@@ -121,6 +121,19 @@ fn dwelling_receptacles_next_to_its_24_va_m2_count_twice_2_20_2_5_j_1() {
     assert_eq!(warning(outlet("R", 4.0, 180.0)), None);
 }
 
+/// A shop-house panel: dwelling lighting beside a store's. (J)(1) counts a dwelling's
+/// receptacles in its lighting load, but the store's receptacles are their own required
+/// load, so the warning fires only when every lighting row is dwelling or hotel.
+#[test]
+fn a_mixed_panel_takes_no_j1_warning_on_its_store_receptacles() {
+    let found = warnings(vec![
+        lighting("D", "dwelling", 60.0, 24.0),
+        lighting("S", "stores", 40.0, 24.0),
+        outlet("R", 6.0, 180.0),
+    ]);
+    assert_eq!(found[2].1, None);
+}
+
 #[test]
 fn an_office_takes_at_least_11_va_m2_of_receptacles_2_20_2_5_k() {
     // 2.20.2.5(K): the receptacle load of banks and office buildings is the larger of
