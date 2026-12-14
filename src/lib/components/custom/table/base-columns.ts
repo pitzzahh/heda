@@ -73,12 +73,20 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 				accessorKey: 'at',
 				cell: (info) => {
 					const at = info.getValue();
-					const { breaker_warning } = info.row.original;
+					const { breaker_warning, breaker_note } = info.row.original;
 
 					if (breaker_warning) {
 						return renderComponent(ErrorCell, {
 							trigger_value: at ? String(at) : '-',
-							tooltip_content: breaker_warning
+							tooltip_content: [breaker_warning, breaker_note].filter(Boolean).join(' ')
+						});
+					}
+
+					if (breaker_note) {
+						return renderComponent(ErrorCell, {
+							trigger_value: at ? String(at) : '-',
+							tooltip_content: breaker_note,
+							tone: 'note'
 						});
 					}
 
@@ -96,7 +104,9 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 					if (current_node.breaker_warning) {
 						return renderComponent(ErrorCell, {
 							trigger_value: current_node.at ? String(current_node.at) : '-',
-							tooltip_content: current_node.breaker_warning
+							tooltip_content: [current_node.breaker_warning, current_node.breaker_note]
+								.filter(Boolean)
+								.join(' ')
 						});
 					}
 
@@ -118,7 +128,8 @@ export const createLeftMostBaseColumns = <T extends PhaseLoadSchedule>(
 
 					return renderComponent(AtFooterCell, {
 						at: !current_node.at ? '' : current_node.at.toString(),
-						has_greater_child_at
+						has_greater_child_at,
+						note: current_node.breaker_note
 					});
 				}
 			},

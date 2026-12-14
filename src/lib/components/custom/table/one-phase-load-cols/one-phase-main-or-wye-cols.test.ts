@@ -30,6 +30,29 @@ describe('onePhaseMainOrWyeCols', () => {
 		});
 	});
 
+	test('a missing conductor shows the engine\u2019s reason, not a generic text', () => {
+		const reason = 'No conductor carries 900 A on 1 set(s): run more sets in parallel';
+		const cell = conductorSize({
+			conductor_size: -1,
+			conductor_warning: reason
+		} as PhaseLoadSchedule);
+		expect(cell?.footer?.()).toMatchObject({
+			props: { trigger_value: '-', tooltip_content: reason }
+		});
+	});
+
+	test('shows a conductor note plainly, not as an error', () => {
+		const note =
+			'The conductors carry 92.4 A, 140 % of the nameplate current (PEC 2017 6.20.2.3(A))';
+		const cell = conductorSize({
+			conductor_size: 30,
+			conductor_note: note
+		} as PhaseLoadSchedule);
+		expect(cell?.footer?.()).toMatchObject({
+			props: { trigger_value: '30', tooltip_content: note, tone: 'note' }
+		});
+	});
+
 	test('shows the size as it is without a warning', () => {
 		const cell = conductorSize({ conductor_size: 50 } as PhaseLoadSchedule);
 		expect(cell?.footer?.()).toBe(50);
