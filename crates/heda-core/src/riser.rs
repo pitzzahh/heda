@@ -170,7 +170,9 @@ pub fn riser_tree<'a>(
             branch_ats.push(row.at);
             branch_va += row.va;
             branch_area = add(branch_area, set_area(child, &row, supply));
-            branch_motor = larger(branch_motor, row.feeder.largest_motor);
+            for motor in row.feeder.largest_motor {
+                branch_motor = larger(branch_motor, motor);
+            }
             branches.push((child, row));
             lighting |= matches!(
                 child.load_type(),

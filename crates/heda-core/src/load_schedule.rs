@@ -75,16 +75,21 @@ pub struct LoadRow {
 
 /// A circuit's share of its panel's feeder load, PEC 2017 2.15.1.2(A)(1) and 4.30.2.4:
 /// 125 % of its continuous and 100 % of its noncontinuous non-motor load, plus each
-/// motor's full-load current. Also the motor at or below it with the highest full-load
-/// current, whose extra 25 % the feeder load adds once (4.30.2.4(1)), and the one with the
-/// largest branch breaker, which the breaker's ceiling takes in place of its full-load
-/// current (4.30.5.2(A)); usually the same motor, not when a breaker is overridden.
+/// motor's full-load current. Also, line by line, the motor at or below it with the
+/// highest full-load current on that line, whose extra 25 % the feeder load adds once
+/// (4.30.2.4(1)), and the one with the largest branch breaker on that line, which the
+/// breaker's ceiling takes in place of its full-load current (4.30.5.2(A)); usually the
+/// same motor, not when a breaker is overridden. One entry per line of the panel that
+/// counted them (three on a three-phase panel, the first on a single-phase one); a
+/// three-phase motor is an entry on every line, its `phase` ("ABC") saying so. Passing
+/// up only the single largest motor would lose the other lines' largest motors, and a
+/// feeder above could come out a rating under the sub-feeder it protects.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FeederShare {
     pub va: f64,
     pub current: f64,
-    pub largest_motor: Option<Motor>,
-    pub largest_breaker: Option<Motor>,
+    pub largest_motor: [Option<Motor>; 3],
+    pub largest_breaker: [Option<Motor>; 3],
     /// Whether it holds loads other than motors (4.30.5.3 rather than 4.30.5.2(A)).
     pub others: bool,
     /// A three-phase panel's share per phase (3P-Y) and line pair (delta), so the feeder
@@ -134,12 +139,18 @@ impl FeederShare {
         if phase == phases::ALL_PHASES {
             return self;
         }
-        let on = |motor: Option<Motor>| motor.map(|m| Motor { phase, ..m });
+        let on =
+            |motors: [Option<Motor>; 3]| motors.map(|motor| motor.map(|m| Motor { phase, ..m }));
         FeederShare {
             largest_motor: on(self.largest_motor),
             largest_breaker: on(self.largest_breaker),
             ..self
         }
+    }
+
+    /// Whether any motor stands in the share, on any line.
+    pub fn has_motor(&self) -> bool {
+        self.largest_motor.iter().any(Option::is_some)
     }
 }
 
@@ -423,7 +434,7 @@ fn panel_row<'g>(
             .collect::<Vec<_>>(),
     );
     let feeder = feeder_load(node, &circuits, dwelling_unit_over_150(graph, node));
-    let motors = feeder.share.largest_motor.is_some();
+    let motors = feeder.share.has_motor();
     let motor_only = motors && !feeder.share.others;
     let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
     let service_minimum = service_minimum(graph, node, memo);
@@ -790,22 +801,27 @@ fn overload(load_data: Option<&LoadData>, load_type: Option<&str>) -> Option<f64
 
 /// A motor row's feeder share: one of its motors is the largest for 4.30.2.4's 25 %; its
 /// branch device stands in for all of their full-load currents in the 4.30.5.2(A) ceiling.
+/// A motor of no full-load current (0 A, only from an opened file or a field patch)
+/// stands in neither: its breaker-over-current factor would be at/0, and 0 × ∞ NaN
+/// would silently drop its line from the ceiling above.
 fn motor_share(va: f64, current: f64, motors: f64, at: f64, label: &'static str) -> FeederShare {
+    let motor = (current > 0.0).then_some(Motor {
+        va: va / motors,
+        current: current / motors,
+        at,
+        phase: label,
+    });
+    let breaker = (current > 0.0).then_some(Motor {
+        va,
+        current,
+        at,
+        phase: label,
+    });
     FeederShare {
         va,
         current,
-        largest_motor: Some(Motor {
-            va: va / motors,
-            current: current / motors,
-            at,
-            phase: label,
-        }),
-        largest_breaker: Some(Motor {
-            va,
-            current,
-            at,
-            phase: label,
-        }),
+        largest_motor: [motor, None, None],
+        largest_breaker: [breaker, None, None],
         others: false,
         phase_va: None,
         pair_va: None,
@@ -840,8 +856,8 @@ fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: boo
     FeederShare {
         va: va * factor,
         current: current * factor,
-        largest_motor: None,
-        largest_breaker: None,
+        largest_motor: [None; 3],
+        largest_breaker: [None; 3],
         others: va > 0.0,
         phase_va: None,
         pair_va: None,
@@ -1096,14 +1112,15 @@ struct Feeder {
 fn line_extra(
     supply: Supply,
     circuits: &[(&Node, LoadRow)],
-    pick: impl Fn(&FeederShare) -> Option<Motor>,
+    pick: impl Fn(&FeederShare) -> [Option<Motor>; 3],
     key: impl Fn(&Motor) -> f64,
     factor: impl Fn(&Motor) -> f64,
 ) -> Option<CircuitTotal<'static>> {
     let largest = |covers: &dyn Fn(&Motor) -> bool| {
         circuits
             .iter()
-            .filter_map(|(_, row)| pick(&row.feeder))
+            .flat_map(|(_, row)| pick(&row.feeder))
+            .flatten()
             .filter(|m| covers(m))
             .fold(None, |best: Option<Motor>, m| match best {
                 Some(top) if key(&top) >= key(&m) => Some(top),
@@ -1113,12 +1130,14 @@ fn line_extra(
     let motor = largest(&|_| true)?;
     let labels: &[&str] = match supply {
         Supply::OnePhase => {
+            let extra = factor(&motor);
+            let extra = if extra.is_finite() { extra } else { 0.0 };
             return Some(CircuitTotal {
-                va: motor.va * factor(&motor),
-                current: motor.current * factor(&motor),
+                va: motor.va * extra,
+                current: motor.current * extra,
                 phase: motor.phase,
                 split: None,
-            })
+            });
         }
         Supply::Wye => &phases::PHASES,
         Supply::Delta => &phases::PAIRS,
@@ -1131,7 +1150,8 @@ fn line_extra(
             } else {
                 m.va
             };
-            extra[index] = share * factor(&m);
+            let f = factor(&m);
+            extra[index] = if f.is_finite() { share * f } else { 0.0 };
         }
     }
     Some(CircuitTotal {
@@ -1149,7 +1169,7 @@ fn line_extra(
 /// them on a line.
 fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)], unit_over_150: bool) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
-    let breaker = largest(circuits, |share| share.largest_breaker, |m| m.at);
+    let breaker = line_winners(supply, circuits, |share| share.largest_breaker, |m| m.at);
     // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. Each occupant has
     // ready access to the devices protecting its own conductors (2.40.2.4(B)), so a panel
     // with its own dwelling lighting is one unit together with its sub-panels; dwelling
@@ -1226,20 +1246,27 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)], unit_over_150: bool)
         |m| m.current,
         |_| 0.25,
     );
-    let motor = largest(circuits, |share| share.largest_motor, |m| m.current);
+    let motor = line_winners(supply, circuits, |share| share.largest_motor, |m| m.current);
     let load = total(extra).current;
-    let ceiling = match breaker {
-        Some(m) if m.current > 0.0 => {
-            total(line_extra(
-                supply,
-                circuits,
-                |share| share.largest_breaker,
-                |m| m.at,
-                |m| m.at / m.current - 1.0,
-            ))
-            .current
-        }
-        _ => load,
+    // A motor of no full-load current (0 A in an opened file) has no breaker-over-current
+    // factor: at/0 is infinity and 0 × infinity NaN, which would poison the ceiling.
+    let ceiling = if breaker.iter().flatten().any(|m| m.current > 0.0) {
+        total(line_extra(
+            supply,
+            circuits,
+            |share| share.largest_breaker,
+            |m| m.at,
+            |m| {
+                if m.current > 0.0 {
+                    m.at / m.current - 1.0
+                } else {
+                    0.0
+                }
+            },
+        ))
+        .current
+    } else {
+        load
     };
     // What the panel passes up stays at 100 %: the feeder above takes the table again on
     // the lighting of all its panels together.
@@ -1433,19 +1460,34 @@ fn lighting_demand(class: usize, va: f64) -> f64 {
     })
 }
 
-/// The motor at or below the circuits that is largest by `key`.
-fn largest(
+/// The motor each line of `supply` is served by at or below the circuits: the largest
+/// by `key` among those supplying that line (a three-phase motor supplies every line).
+/// What a panel passes up, so a feeder above adds its 25 % and caps its breaker line by
+/// line (4.30.2.4(1), 4.30.5.2(A)) even when a sub-panel's largest motor is on another
+/// line. A single-phase panel has one line: its largest motor overall, in the first slot.
+fn line_winners(
+    supply: Supply,
     circuits: &[(&Node, LoadRow)],
-    pick: impl Fn(&FeederShare) -> Option<Motor>,
+    pick: impl Fn(&FeederShare) -> [Option<Motor>; 3],
     key: impl Fn(&Motor) -> f64,
-) -> Option<Motor> {
-    circuits
-        .iter()
-        .filter_map(|(_, row)| pick(&row.feeder))
-        .fold(None, |best, m| match best {
-            Some(top) if key(&top) >= key(&m) => best,
-            _ => Some(m),
-        })
+) -> [Option<Motor>; 3] {
+    let largest = |covers: &dyn Fn(&Motor) -> bool| {
+        circuits
+            .iter()
+            .flat_map(|(_, row)| pick(&row.feeder))
+            .flatten()
+            .filter(|m| covers(m))
+            .fold(None, |best: Option<Motor>, m| match best {
+                Some(top) if key(&top) >= key(&m) => best,
+                _ => Some(m),
+            })
+    };
+    match supply {
+        Supply::OnePhase => [largest(&|_| true), None, None],
+        Supply::Wye | Supply::Delta => supply
+            .labels()
+            .map(|label| largest(&|m| m.phase == phases::ALL_PHASES || m.phase == label)),
+    }
 }
 
 /// A three-phase sub-panel's VA per phase or line pair, when it matches the supply of the

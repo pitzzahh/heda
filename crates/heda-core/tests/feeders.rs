@@ -456,6 +456,65 @@ fn a_panel_current_is_the_rounded_sum_of_exact_row_currents() {
     assert_eq!(all.rows["P"].current, 69.25);
 }
 
+/// 4.30.2.4(1) and 4.30.5.2(A) line by line, through a sub-panel: S holds a 20 A motor
+/// on A and one on B (25 % each, 25 A a phase at S). P adds 30 A of lighting on B, so
+/// B there is 30 + 25 = 55 A and the ceiling on B is 30 + 50 (the B motor's breaker) =
+/// 80 A: an 80 A main (the largest rating within the ceiling, as the feeder is not
+/// motors only). Passing up only S's single largest motor (on A) would leave B at
+/// 50 A with a 50 A ceiling and a 50 A main, under the sub-feeder on B.
+#[test]
+fn a_sub_panels_motors_on_other_lines_add_their_25_percent_above_it() {
+    let mut sub = panel("three_phase_wye");
+    sub["id"] = json!("S");
+    sub["parent_id"] = json!("P");
+    sub["panel_data"]["name"] = json!("S");
+    let mut main = panel("three_phase_wye");
+    main["conductor_qty"] = json!(4);
+    sub["conductor_qty"] = json!(4);
+    let motor = |id: &str, circuit: f64, phase: &str| {
+        let mut m = load(id, circuit, "one_phase_motor_rated_current", 20.0, false);
+        m["parent_id"] = json!("S");
+        m["phase_assignment"] = json!(phase);
+        m
+    };
+    let mut lighting = load("x", 5.0, "lighting_load", 6900.0, false);
+    lighting["phase_assignment"] = json!("B");
+    let nodes = vec![
+        root("three_phase_wye"),
+        main,
+        sub,
+        motor("ma", 1.0, "A"),
+        motor("mb", 2.0, "B"),
+        lighting,
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert!((all.rows["P"].feeder_load.unwrap() - 55.0).abs() < 1e-9);
+    assert_eq!(all.rows["P"].at, 80.0);
+}
+
+/// A 0 A motor (only from an opened file or a field patch) does not turn the ceiling
+/// into NaN: beside a 20 A motor (50 A breaker) the ceiling past a 60 A overridden
+/// main is that motor's 50 A.
+#[test]
+fn a_zero_a_motor_does_not_drop_the_ceiling_line() {
+    let mut p = panel("one_phase");
+    p["overrided_at"] = json!(60);
+    let mut zero = load("z", 1.0, "one_phase_motor_rated_current", 0.0, false);
+    zero["overrided_at"] = json!(100);
+    let nodes = vec![
+        root("one_phase"),
+        p,
+        zero,
+        load("m", 2.0, "one_phase_motor_rated_current", 20.0, false),
+    ];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
+    assert!(row.feeder_load.is_some_and(|v| v.is_finite()));
+    let warning = row.breaker_warning.expect("ceiling warning");
+    assert!(warning.contains("50 A ceiling"), "{warning}");
+}
+
 /// A main breaker past every conductor's ampacity refuses on the breaker, not the
 /// load: 4000 VA continuous (21.74 A) under a 1600 A override has no conductor that
 /// 2.40.1.4 protects at 1600 A, and the warning must say so, not that no conductor
