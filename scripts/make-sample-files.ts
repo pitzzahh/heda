@@ -26,8 +26,8 @@ import {
 import { dispatch_json, initSync } from '#lib/core/pkg/heda_core.js';
 import { DEFAULT_LOAD_TYPES, DEFAULT_PHASES, METRO_MANILA_UTILITY_SC_KVA } from '#lib/constants.js';
 import type { FileExport } from '#lib/types/main.js';
-import type { LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
-import { buildBusinessPark, buildCondominium } from './large-projects.js';
+import type { Circuit, LoadSpec, Overrides, PanelSpec, SampleSpec } from './sample-types.js';
+import { buildBusinessPark, buildCondominium, generalLighting } from './large-projects.js';
 import type { Node } from '#lib/types/db.js';
 import type { VoltageDrop } from '#lib/types/voltage-drop.js';
 import type { ShortCircuit } from '#lib/types/short-circuit.js';
@@ -108,6 +108,15 @@ const NODE_DEFAULTS = {
 	kaic: '5',
 	is_at_used_as_currents_value: false
 };
+
+/** A load split over `circuits`: the first keeps its circuit number `first`, the rest
+ * take the panel's free numbers from `next`. */
+function numbered(circuits: Circuit[], first: number, next: number): LoadSpec[] {
+	return circuits.map((circuit, index) => ({
+		...circuit,
+		circuit: index === 0 ? first : next + index - 1
+	}));
+}
 
 function isPanel(spec: PanelSpec | LoadSpec): spec is PanelSpec {
 	return 'children' in spec;
@@ -389,14 +398,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 30,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 320,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Open Office Lighting', 320, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -432,14 +434,7 @@ const SAMPLES: SampleSpec[] = [
 						length: 25,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Open Office Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 28
-							},
+							...numbered(generalLighting('Open Office Lighting', 260, 24, 28), 1, 4),
 							{
 								circuit: 2,
 								description: 'Convenience Outlet (Duplex)',
@@ -572,14 +567,7 @@ const SAMPLES: SampleSpec[] = [
 								load_type: 'heating_equipment',
 								length: 15
 							},
-							{
-								circuit: 6,
-								description: 'Cold Room Lighting',
-								quantity: 450,
-								varies: '12',
-								load_type: 'general_lighting',
-								length: 22
-							}
+							...numbered(generalLighting('Cold Room Lighting', 450, 12, 22), 6, 7)
 						]
 					},
 					{
@@ -590,14 +578,7 @@ const SAMPLES: SampleSpec[] = [
 						conductor_sets: 1,
 						conductor_qty: 3,
 						children: [
-							{
-								circuit: 1,
-								description: 'Dock Area Lighting',
-								quantity: 260,
-								varies: '24',
-								load_type: 'general_lighting',
-								length: 30
-							},
+							...numbered(generalLighting('Dock Area Lighting', 260, 24, 30), 1, 5),
 							{
 								circuit: 2,
 								description: 'Conveyor Drive Motor (5 HP)',

@@ -603,16 +603,32 @@ function buildCondominium(): SampleSpec {
 	};
 }
 
+/**
+ * `area` m² of general lighting at `va_per_sqm`, spread over 20 A circuits (PEC 2017
+ * 2.10.1.11(B)) that each carry it at 125 % (2.10.2.2(A)(1)) at 230 V: a lighting
+ * circuit over 20 A needs heavy-duty lampholders (2.10.2.6(B), (C)), which heda cannot see.
+ */
+function generalLighting(
+	description: string,
+	area: number,
+	va_per_sqm: number,
+	length: number
+): Circuit[] {
+	const most = Math.floor((230 * 20) / (1.25 * va_per_sqm));
+	const circuits = Math.ceil(area / most);
+	return Array.from({ length: circuits }, (_, index) => ({
+		description,
+		quantity: Math.floor(area / circuits) + (index < area % circuits ? 1 : 0),
+		varies: String(va_per_sqm),
+		load_type: 'general_lighting',
+		length
+	}));
+}
+
 /** The circuits of one tenant suite on an office floor. */
 function suiteCircuits(rng: () => number, area_sqm: number): Circuit[] {
 	return [
-		{
-			description: 'Open Office Lighting',
-			quantity: area_sqm,
-			varies: '24',
-			load_type: 'general_lighting',
-			length: between(rng, 16, 26)
-		},
+		...generalLighting('Open Office Lighting', area_sqm, 24, between(rng, 16, 26)),
 		{
 			description: 'Convenience Outlet (Duplex)',
 			quantity: between(rng, 6, 14),
@@ -929,16 +945,8 @@ function buildBusinessPark(): SampleSpec {
 		length: 30,
 		conductor_qty: 3,
 		children: [
+			...generalLighting('Car Park Lighting', 180, 50, 40),
 			{
-				circuit: 1,
-				description: 'Car Park Lighting',
-				quantity: 180,
-				varies: '50',
-				load_type: 'general_lighting',
-				length: 40
-			},
-			{
-				circuit: 2,
 				description: 'Car Park Exhaust Fan (5 HP)',
 				quantity: 8,
 				varies: '28',
@@ -946,7 +954,7 @@ function buildBusinessPark(): SampleSpec {
 				continuous: false,
 				length: 45
 			}
-		]
+		].map((circuit, index) => ({ ...circuit, circuit: index + 1 }))
 	};
 
 	const ev_charging: PanelSpec = {
@@ -1043,4 +1051,4 @@ function buildBusinessPark(): SampleSpec {
 	};
 }
 
-export { buildBusinessPark, buildCondominium };
+export { buildBusinessPark, buildCondominium, generalLighting };

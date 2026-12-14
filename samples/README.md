@@ -15,10 +15,10 @@ the script (below) or the samples open as recalculated and unsaved.
 | ------------------------------- | ------------------------------ | ---------------------------- |
 | `sunrise-apartment-7a.heda`     | Sunrise Apartments, Unit 7A    | 1 panel, 3 circuits          |
 | `maple-street-residence.heda`   | Maple Street Residence         | 2 panels, 12 circuits        |
-| `meridian-office-building.heda` | Meridian Office Building       | 4 panels, 11 circuits        |
-| `northpoint-cold-storage.heda`  | Northpoint Cold Storage        | 3 panels, 10 circuits        |
+| `meridian-office-building.heda` | Meridian Office Building       | 4 panels, 14 circuits        |
+| `northpoint-cold-storage.heda`  | Northpoint Cold Storage        | 3 panels, 12 circuits        |
 | `harborview-residences.heda`    | Harborview Residences, Tower A | 282 panels, 1,276 circuits   |
-| `meridian-business-park.heda`   | Meridian Business Park         | 1,270 panels, 6,283 circuits |
+| `meridian-business-park.heda`   | Meridian Business Park         | 1,270 panels, 6,686 circuits |
 
 The last two are the large ones: a residential tower and an office campus,
 drawn the way an electrical engineer would draw them, with incoming
