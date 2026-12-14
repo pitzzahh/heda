@@ -12,6 +12,9 @@ pub struct Graph {
     order: HashMap<String, u64>,
     next_order: u64,
     children: HashMap<String, Vec<String>>,
+    /// The first root in insertion order, kept here so `root()` is O(1): the schedule
+    /// pass asks for it once per node, and a scan per node is quadratic.
+    root: Option<String>,
 }
 
 impl Graph {
@@ -23,6 +26,7 @@ impl Graph {
             graph.nodes.insert(node.id.clone(), node);
         }
         graph.index_children();
+        graph.refresh_root();
         graph
     }
 
@@ -51,10 +55,17 @@ impl Graph {
 
     /// The first root in insertion order.
     pub fn root(&self) -> Option<&Node> {
-        self.nodes
+        self.root.as_deref().and_then(|id| self.nodes.get(id))
+    }
+
+    /// Recomputes the cached first root; every change to the node set calls it.
+    fn refresh_root(&mut self) {
+        self.root = self
+            .nodes
             .values()
             .filter(|node| node.node_type == "root")
             .min_by_key(|node| self.order[&node.id])
+            .map(|node| node.id.clone());
     }
 
     pub fn children<'a>(
@@ -101,6 +112,7 @@ impl Graph {
             parents.extend(parent_of(&node).map(str::to_owned));
             self.nodes.insert(node.id.clone(), node);
         }
+        self.refresh_root();
         if moved {
             return self.index_children();
         }
@@ -137,6 +149,7 @@ impl Graph {
                 None => unlinked |= parent_of(&node).is_some(),
             }
         }
+        self.refresh_root();
         if unlinked {
             self.index_children();
         }
@@ -227,4 +240,50 @@ impl Graph {
 
 fn parent_of(node: &Node) -> Option<&str> {
     node.parent_id.as_deref().filter(|id| !id.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn node(id: &str, node_type: &str) -> Node {
+        serde_json::from_value(json!({ "id": id, "node_type": node_type })).unwrap()
+    }
+
+    fn root_id(graph: &Graph) -> Option<&str> {
+        graph.root().map(|root| root.id.as_str())
+    }
+
+    #[test]
+    fn root_is_the_first_root_in_insertion_order() {
+        let graph = Graph::new(vec![
+            node("child", "panel"),
+            node("root-b", "root"),
+            node("root-a", "root"),
+        ]);
+        assert_eq!(root_id(&graph), Some("root-b"));
+    }
+
+    #[test]
+    fn root_follows_upserts_and_removals() {
+        let mut graph = Graph::new(vec![node("root", "root")]);
+        assert_eq!(root_id(&graph), Some("root"));
+
+        // A root inserted later keeps its place after the first one.
+        graph.upsert(vec![node("other", "root")]);
+        assert_eq!(root_id(&graph), Some("root"));
+
+        // Removing the first root falls to the next one.
+        graph.remove(&["root".to_owned()]);
+        assert_eq!(root_id(&graph), Some("other"));
+
+        // A node that stops being a root leaves none.
+        graph.upsert(vec![node("other", "panel")]);
+        assert_eq!(root_id(&graph), None);
+
+        // ...and one that becomes a root is found again.
+        graph.upsert(vec![node("other", "root")]);
+        assert_eq!(root_id(&graph), Some("other"));
+    }
 }
