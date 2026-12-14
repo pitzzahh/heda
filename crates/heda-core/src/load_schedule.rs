@@ -635,7 +635,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
         1.0
     };
     let flc = current / motors;
-    let kind = equipment_of(load_data, motor);
+    let kind = equipment_of(load_data, load_type, motor);
     let at = num::positive(node.overrided_at).unwrap_or_else(|| {
         if kind == Some(equipment::HERMETIC_COMPRESSOR) {
             sizing::compressor_trip(flc, motors)
@@ -870,10 +870,17 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
 }
 
 /// The equipment a load is (`model::equipment`), where it is of the load's kind: a motor
-/// kind on a motor load, another on any other load.
-fn equipment_of(load_data: Option<&LoadData>, motor: bool) -> Option<&str> {
-    load_data
-        .and_then(|d| d.equipment.as_deref())
+/// kind on a motor load, another on any other load but general lighting, whose form
+/// offers no equipment at all (a welder's or capacitor's sizing on a lighting row would
+/// size it wrong, and a stale value switched over from another type stays hidden there).
+fn equipment_of<'a>(
+    load_data: Option<&'a LoadData>,
+    load_type: Option<&str>,
+    motor: bool,
+) -> Option<&'a str> {
+    (load_type != Some(GENERAL_LIGHTING))
+        .then_some(())
+        .and_then(|_| load_data.and_then(|d| d.equipment.as_deref()))
         .filter(|kind| equipment::MOTORS.contains(kind) == motor)
 }
 
@@ -1060,9 +1067,12 @@ fn in_dwelling(graph: &Graph, node: &Node) -> bool {
 /// factors (2.20.3.14, Tables 2.20.3.15 and 2.20.3.16): a hotel is not a dwelling unit
 /// (Article 1.1: a dwelling unit needs cooking facilities; Table 2.20.2.3's hotel row is
 /// for premises "without provision for cooking by tenants"), so dwellings only, and the
-/// whole subtree under a panel with dwelling general lighting (a unit's panel with its
-/// sub-panels, 2.40.2.4(B)), plus a 2.10.1.11(C) dwelling circuit on the load or any panel
-/// above it, or a small-dwelling project.
+/// whole subtree under a panel with dwelling general lighting and no other occupancy's
+/// (a unit's panel with its sub-panels, 2.40.2.4(B)), plus a 2.10.1.11(C) dwelling circuit
+/// on the load or any panel above it, or a small-dwelling project. The nearest panel
+/// carrying general lighting decides: a shop-house panel with a dwelling row and a
+/// store's range on it is mixed, not a dwelling unit, so the store's appliances keep
+/// 100 % (the safe side) unless the load itself is a dwelling circuit.
 fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
     let marked = |n: &Node| {
         n.load_data
@@ -1078,13 +1088,32 @@ fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
         if !seen.insert(id.clone()) {
             break;
         }
-        let sibling = |n: &Node| {
-            marked(n)
-                || (n.load_type() == Some(GENERAL_LIGHTING)
-                    && n.load_data.as_ref().and_then(|d| d.occupancy.as_deref())
-                        == Some(occupancies::DWELLING))
-        };
-        if graph.children(&id).any(sibling) {
+        let mut dwelling = false;
+        let mut other_lighting = false;
+        let mut any_lighting = false;
+        for child in graph.children(&id) {
+            if marked(child) {
+                dwelling = true;
+            }
+            if child.load_type() == Some(GENERAL_LIGHTING) {
+                any_lighting = true;
+                if child
+                    .load_data
+                    .as_ref()
+                    .and_then(|d| d.occupancy.as_deref())
+                    == Some(occupancies::DWELLING)
+                {
+                    dwelling = true;
+                } else {
+                    // Another occupancy's, or none known: counts against dwelling.
+                    other_lighting = true;
+                }
+            }
+        }
+        if any_lighting {
+            return dwelling && !other_lighting;
+        }
+        if dwelling {
             return true;
         }
         panel = graph.get(&id).and_then(|n| n.parent_id.clone());

@@ -422,6 +422,24 @@ fn fixed_appliance_demand_follows_the_dwelling_unit_down_the_subtree() {
     assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 5400.0).abs() < 1e-6);
 }
 
+/// A mixed panel is not a dwelling unit: a shop-house panel carrying dwelling lighting
+/// (2400 VA at Table 2.20.3.3's first band) and store lighting (2400 VA) keeps its four
+/// fastened-in-place appliances at 100 % (4000 VA), not 2.20.3.14's 75 % by the dwelling
+/// row alone: 8800 VA on the feeder, not 7800 VA.
+#[test]
+fn a_mixed_panel_is_no_dwelling_unit_for_its_store_appliances() {
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 100.0, false),
+        lighting("S", "P", "stores", 150.0, false),
+        appliance("F", "P", "lighting_load", 4.0, 1000.0, Some("fixed")),
+    ];
+    let mut session = Session::default();
+    let all = session.open(json!({}), nodes).unwrap();
+    assert!((all.rows["P"].feeder_load.unwrap() * 230.0 - 8800.0).abs() < 1e-6);
+}
+
 /// PEC 2017 App. D Ex. D20 (PDF p. 1085-1086, printed 1059-1060), store building on 230 V
 /// single phase: receptacles 14 400 VA → 12 200 VA (Table 2.20.3.5), noncontinuous; general
 /// lighting 270 m² × 24 = 6480 VA, show window 6000 VA and sign 1200 VA, continuous:

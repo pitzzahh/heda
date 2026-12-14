@@ -270,3 +270,13 @@ fn an_entered_fire_pump_or_xray_rating_clears_the_prompt() {
     );
 }
 
+/// Equipment on a general lighting row (a stale value switched over from another load
+/// type) sizes nothing: the row is sized as lighting (4000 VA continuous at 230 V is
+/// 17.39 A × 125 %, a multioutlet 30 A circuit, not a welder's 35 A).
+#[test]
+fn equipment_on_general_lighting_sizes_nothing() {
+    let lighting = row(GENERAL_LIGHTING, 4000.0, "welder");
+    assert_eq!(lighting.at, 30.0);
+    assert_eq!(lighting.breaker_note, None);
+    assert_eq!(lighting, row(GENERAL_LIGHTING, 4000.0, ""));
+}
