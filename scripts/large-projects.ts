@@ -8,10 +8,8 @@
  * with the loads the app's own tables expect.
  *
  * Every board stays inside what the app can size. Its conductor table stops
- * at 500 mm2, which covers a single set up to roughly 900 A, and its trip
- * ratings stop at 6,000 A. A board above that would be sized with the wrong
- * conductor, so the incoming sections carry the sizes a drawing would state
- * instead.
+ * at 500 mm2 (530 A at 75 °C), so a larger feeder runs in parallel sets, all
+ * in one raceway and derated with it, and its trip ratings stop at 6,000 A.
  */
 import type { Circuit, LoadSpec, PanelSpec, SampleSpec } from './sample-types.js';
 
@@ -226,9 +224,9 @@ function buildCondominium(): SampleSpec {
 			phase: 'three_phase_wye',
 			length: 12,
 			ambient_temperature: 32,
+			// About 530 A: past one 500 mm² set at PEC 2017 3.10.2.6(B) and 1.10.1.15(C).
+			conductor_sets: 2,
 			conductor_qty: 3,
-			// The drawing states the incomer; the app's table stops short of it.
-			overrides: { at: 1600, conductor_size: 400, egc_size: 120, conduit_size: 155 },
 			children: risers
 		});
 	}
@@ -747,9 +745,10 @@ function buildBusinessPark(): SampleSpec {
 				name: `Building ${letter} Incoming Section ${part + 1}`,
 				phase: 'three_phase_wye',
 				length: between(rng, 18, 26),
+				// About 720-830 A: where that takes a 1000 A main, its conductors carry it
+				// (PEC 2017 4.30.5.2(B), 2.40.1.4(C)), past two 500 mm² sets.
+				conductor_sets: 3,
 				conductor_qty: 3,
-				// The drawing states the riser; the app's table stops short.
-				overrides: { at: 1000, conductor_size: 400, egc_size: 80, conduit_size: 128 },
 				children: levels
 			});
 		}
