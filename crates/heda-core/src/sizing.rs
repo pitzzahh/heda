@@ -368,14 +368,15 @@ pub fn welder_trip(current: f64) -> f64 {
     largest_rating(current * 2.0).unwrap_or_else(|| next_rating(current * 2.0))
 }
 
-/// The most an arc welder's breaker may be: 200 % of its I1max `current`
-/// (6.30.2.2(A)), or the next higher standard rating where none is at or under it.
+/// The most an arc welder's breaker may be: 200 % of `current`, its I1max (6.30.2.2(A)) or
+/// its conductors' ampacity ((B)), or the next higher standard rating where that is not one
+/// (the 6.30.2.2 lead-in).
 pub fn welder_limit(current: f64) -> f64 {
     let limit = current * 2.0;
-    if largest_rating(limit).is_some() {
-        limit
-    } else {
-        next_rating(limit)
+    match next_rating(limit) {
+        // Past Table 2.40.1.6(A): 200 % itself.
+        0.0 => limit,
+        rating => rating,
     }
 }
 

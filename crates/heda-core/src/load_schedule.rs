@@ -657,6 +657,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     let own_sizing = if kind == Some(equipment::WELDER) {
         // 6.30.2.1(A): the conductors carry I1max (a 100 % duty cycle); 6.30.2.2(B): the
         // breaker is at most 200 % of their ampacity, in place of 2.40.1.4 (Table 2.40.1.4(G)).
+        // heda sizes at 200 % itself; the next rating up that 6.30.2.2 permits is the check's.
         circuit.input(
             current.max(at / 2.0),
             at,
@@ -718,17 +719,24 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             (load_type == Some(CONVENIENCE_OUTLET) && outlets >= 2.0).then_some(RECEPTACLE_CIRCUIT)
         },
     ));
-    // 6.30.2.1(A) and 6.30.2.2(B): a welder's conductors carry I1max (heda's 100 % duty
-    // cycle) and its breaker is at most 200 % of their ampacity. An override under
-    // either stands only on I1eff or the Table 6.30.2.1(A) duty-cycle factor.
+    // 6.30.2.1(A): a welder's conductors carry I1max (heda's 100 % duty cycle), less only on
+    // I1eff or the Table 6.30.2.1(A) duty-cycle factor; 6.30.2.2(B): its breaker is at most
+    // 200 % of their ampacity, or the next higher standard rating.
     if kind == Some(equipment::WELDER) {
         if let Some(ampacity) = ampacity {
-            let required = current.max(at / 2.0);
-            if ampacity < required - 1e-9 {
+            if ampacity < current - 1e-9 {
                 conductor_warnings.push(format!(
-                    "The {} mm² welder conductors carry {ampacity} A, less than the {} A they must carry: I1max (PEC 2017 6.30.2.1(A), taken at a 100 % duty cycle) and half the {at} A breaker (6.30.2.2(B), at most 200 % of the ampacity); a lower conductor stands only on I1eff or the Table 6.30.2.1(A) duty-cycle factor",
+                    "The {} mm² welder conductors carry {ampacity} A, less than I1max, {} A (PEC 2017 6.30.2.1(A), taken at a 100 % duty cycle); a lower conductor stands only on I1eff or the Table 6.30.2.1(A) duty-cycle factor",
                     num::display(conductor_size),
-                    num::round(required, 2)
+                    num::round(current, 2)
+                ));
+            }
+            let limit = sizing::welder_limit(ampacity);
+            if at > limit + 1e-9 {
+                conductor_warnings.push(format!(
+                    "The {at} A breaker is over 200 % of the {ampacity} A the {} mm² welder conductors carry, or the next higher standard rating: {} A at most (PEC 2017 6.30.2.2(B))",
+                    num::display(conductor_size),
+                    num::display(limit)
                 ));
             }
         }
@@ -776,13 +784,13 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             let limit = sizing::welder_limit(current);
             if at > limit + 1e-9 {
                 breaker_warnings.push(format!(
-                    "An arc welder's breaker may not exceed 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is): {} A at most; the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
+                    "An arc welder's breaker may not exceed 200 % of I1max, {} A (PEC 2017 6.30.2.2(A)), or the next higher standard rating where that is not one (6.30.2.2): {} A at most; the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
                     num::round(current * 2.0, 2),
                     num::display(limit)
                 ));
             } else {
                 breaker_notes.push(format!(
-                    "An arc welder's breaker is at most 200 % of I1max, {} A (PEC 2017 6.30.2.2(A); the next higher standard rating where none is); the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
+                    "An arc welder's breaker is at most 200 % of I1max, {} A (PEC 2017 6.30.2.2(A)), or the next higher standard rating where that is not one (6.30.2.2); the conductors carry I1max, a 100 % duty cycle: I1eff or the Table 6.30.2.1(A) factor may lower them (6.30.2.1(A))",
                     num::round(current * 2.0, 2)
                 ));
             }

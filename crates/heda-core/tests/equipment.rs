@@ -198,11 +198,11 @@ fn an_x_ray_unit_gets_no_breaker_6_60_1_6_a() {
     assert!(xray.breaker_warning.unwrap().contains("6.60.1.6(A)"));
 }
 
-/// A 40 A welder (27 712 VA at 400 V) with a field overridden, its row read back.
-fn welder_with(extra: Value) -> LoadRow {
+/// A welder of `i1max` amperes at 400 V three-phase with a field overridden, its row read back.
+fn welder_with(i1max: f64, extra: Value) -> LoadRow {
     let mut load = json!({ "id": "L", "node_type": "load", "parent_id": "root", "circuit_number": 1,
         "conductor_sets": 1, "conductor_qty": 3,
-        "load_data": { "load_type": THREE_P_EQUIPMENT, "quantity": 1, "varies": 27712.0,
+        "load_data": { "load_type": THREE_P_EQUIPMENT, "quantity": 1, "varies": i1max * 400.0 * 1.732,
             "continuous": true, "equipment": "welder" } });
     load.as_object_mut()
         .unwrap()
@@ -221,7 +221,7 @@ fn welder_with(extra: Value) -> LoadRow {
 /// under half the breaker are flagged on the conductor.
 #[test]
 fn a_welder_checked_against_6_30_2_when_overridden() {
-    let breaker = welder_with(json!({ "overrided_at": 100 }));
+    let breaker = welder_with(40.0, json!({ "overrided_at": 100 }));
     let warning = breaker.breaker_warning.expect("breaker warning");
     assert!(
         warning.contains("may not exceed 200 % of I1max"),
@@ -232,10 +232,37 @@ fn a_welder_checked_against_6_30_2_when_overridden() {
 
     // 5.5 mm² at 60 °C terminations carries 30 A: under the 40 A I1max the conductors
     // must carry and under half the 80 A breaker.
-    let conductors = welder_with(json!({ "overrided_conductor_size": 5.5 }));
+    let conductors = welder_with(40.0, json!({ "overrided_conductor_size": 5.5 }));
     let warning = conductors.conductor_warning.expect("conductor warning");
     assert!(warning.contains("6.30.2.1(A)"), "{warning}");
     assert!(warning.contains("6.30.2.2(B)"), "{warning}");
+}
+
+/// PEC 2017 6.30.2.2 (PDF p. 643, printed 619): where 200 % is not a standard rating, the
+/// next higher one is permitted, for the welder ((A), 200 % of I1max) and for its conductors
+/// ((B), 200 % of their ampacity). I1max 65 A: 200 % is 130 A, not in Table 2.40.1.6(A),
+/// so 150 A stands. 14 mm² at the 75 °C terminations of a circuit over 100 A (1.10.1.14(C))
+/// carries 65 A (Table 3.10.2.6(B)(16)): I1max (6.30.2.1(A)), and 130 A again for (B).
+#[test]
+fn a_welder_breaker_may_take_the_next_standard_rating_over_200_percent_6_30_2_2() {
+    let fits = welder_with(
+        65.0,
+        json!({ "overrided_at": 150, "overrided_conductor_size": 14 }),
+    );
+    assert_eq!(fits.ampacity, Some(65.0));
+    assert_eq!(fits.breaker_warning, None, "{:?}", fits.breaker_warning);
+    assert_eq!(fits.conductor_warning, None, "{:?}", fits.conductor_warning);
+
+    // 175 A is past 150 A, the next standard rating over 130 A, on both counts.
+    let over = welder_with(
+        65.0,
+        json!({ "overrided_at": 175, "overrided_conductor_size": 14 }),
+    );
+    let breaker = over.breaker_warning.expect("breaker warning");
+    assert!(breaker.contains("150 A at most"), "{breaker}");
+    let conductor = over.conductor_warning.expect("conductor warning");
+    assert!(conductor.contains("6.30.2.2(B)"), "{conductor}");
+    assert!(!conductor.contains("6.30.2.1(A)"), "{conductor}");
 }
 
 /// A rating entered for a fire pump or X-ray circuit clears the "enter its rating"
