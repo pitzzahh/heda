@@ -3,7 +3,13 @@ import type { GenericPhasePanelSchema } from '#lib/types/panel.js';
 export type CoordinationSystem = NonNullable<GenericPhasePanelSchema['system']>;
 
 // Engine payload shapes (`crates/heda-core/src/coordination.rs`).
-export type CoordinationDevice = { id: string; name: string; at: number; af: number };
+// AT/AF are null where heda sizes no breaker (a fire pump's, an X-ray circuit's).
+export type CoordinationDevice = {
+	id: string;
+	name: string;
+	at: number | null;
+	af: number | null;
+};
 
 export type CoordinationStatus =
 	| { kind: 'exempt' }

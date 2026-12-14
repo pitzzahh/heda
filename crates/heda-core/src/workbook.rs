@@ -658,7 +658,7 @@ fn load_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) -
     }
     cells.extend([
         cells::trip(row.at).into(),
-        Cell::num(row.ampere_frames),
+        cells::frame(row.ampere_frames).into(),
         doc("pole"),
         doc("kaic"),
         doc("conductor_sets"),
@@ -697,7 +697,7 @@ fn total_cells(input: &Inputs, node: &Node, row: &LoadRow, phase: Option<&str>) 
     }
     cells.extend([
         cells::trip(row.at).into(),
-        Cell::num(row.ampere_frames),
+        cells::frame(row.ampere_frames).into(),
         doc("pole"),
         doc("kaic"),
         doc("conductor_sets"),

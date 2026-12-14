@@ -594,7 +594,10 @@ fn prints_the_protection_coordination_study_1_3_2_1_f_5() {
         .iter()
         .find(|p| p.downstream.id == "Lights" && p.upstream.id == "MDP")
         .unwrap();
-    assert_eq!((lights.downstream.at, lights.upstream.at), (15.0, 30.0));
+    assert_eq!(
+        (lights.downstream.at, lights.upstream.at),
+        (Some(15.0), Some(30.0))
+    );
     assert!(has("Not selective: rated at or above supply side"));
     assert!(has("Documented: Maker selectivity table T-1"), "{texts:?}");
     // One row per pair.

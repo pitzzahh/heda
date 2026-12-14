@@ -27,6 +27,7 @@
 use crate::graph::Graph;
 use crate::load_schedule::{load_row, LoadRow};
 use crate::model::Node;
+use crate::num;
 use crate::short_circuit::ShortCircuitRow;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -85,9 +86,11 @@ pub enum Status {
 pub struct Device {
     pub id: String,
     pub name: String,
-    /// Trip rating (AT) and frame (AF).
-    pub at: f64,
-    pub af: f64,
+    /// Trip rating (AT) and frame (AF); `None` where heda sizes none (a fire pump's
+    /// or an X-ray circuit's breaker, awaiting the engineer's rating), never a
+    /// printed 0.
+    pub at: Option<f64>,
+    pub af: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,11 +165,15 @@ pub fn coordination(
 }
 
 /// The Exception when `exempt`; else not selective when `downstream` is rated at or above
-/// `upstream`; else `node`'s documented selection, or none yet.
+/// `upstream` (both ratings known); else `node`'s documented selection, or none yet.
 fn status(node: &Node, upstream: &Device, downstream: &Device, exempt: bool) -> Status {
+    let not_selective = matches!(
+        (downstream.at, upstream.at),
+        (Some(downstream), Some(upstream)) if downstream >= upstream
+    );
     if exempt {
         Status::Exempt
-    } else if downstream.at >= upstream.at {
+    } else if not_selective {
         Status::NotSelective
     } else {
         match node
@@ -236,7 +243,7 @@ fn device(graph: &Graph, node: &Node, rows: &mut HashMap<String, LoadRow>) -> De
         name: node
             .schedule_name()
             .unwrap_or_else(|| row.load_description.clone()),
-        at: row.at,
-        af: row.ampere_frames,
+        at: num::positive(Some(row.at)),
+        af: num::positive(Some(row.ampere_frames)),
     }
 }

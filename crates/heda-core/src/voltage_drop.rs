@@ -82,7 +82,9 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
         let run_z = length.zip(z).map(|(length, z)| length * z / 305.0 / sets);
         let actual_z = run_z.map(|run_z| num::round(run_z, 4));
         // The switch puts the breaker rating in the current column; the drop runs on what it shows.
-        let at_switch = node.is_at_used_as_currents_value == Some(true);
+        // A breaker of 0 (none sized or entered: a fire pump's, an X-ray circuit's) has
+        // no rating to switch to: the load current stands, never a 0 A / 0 V drop.
+        let at_switch = node.is_at_used_as_currents_value == Some(true) && computed.at > 0.0;
         let current = if at_switch {
             computed.at
         } else {

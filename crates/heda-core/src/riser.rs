@@ -312,7 +312,7 @@ pub fn feeder_lines(circuit: &Circuit) -> Vec<String> {
             "CKT {}: {} AT / {} AF, {}P",
             or_dash(node.circuit_number),
             cells::trip(row.at).text(),
-            num(row.ampere_frames),
+            cells::frame(row.ampere_frames).text(),
             circuit.text("pole").unwrap_or("-")
         ),
         conductor.trim().into(),
@@ -351,7 +351,7 @@ fn panel_box(tree: &RiserTree) -> (String, Vec<String>) {
         format!(
             "Main: {} AT / {} AF",
             cells::trip(row.at).text(),
-            num(row.ampere_frames)
+            cells::frame(row.ampere_frames).text()
         ),
     ];
     lines.extend(branch_summary(&tree.branch_ats));

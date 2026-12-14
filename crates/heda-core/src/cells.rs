@@ -46,6 +46,12 @@ pub fn trip(at: f64) -> Shown {
     }
 }
 
+/// A breaker frame; 0 (no rating entered or sized, as with a fire pump's breaker)
+/// shows "-", never a printed 0 AF.
+pub fn frame(af: f64) -> Shown {
+    trip(af)
+}
+
 /// -1 is the engine's "none in the PEC table": a dash, as the schedule shows it.
 pub fn size(value: f64) -> Shown {
     if value == -1.0 {

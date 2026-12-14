@@ -578,7 +578,7 @@ fn schedule_row(
     }
     push(cells::trip(row.at).text(), overridden(node.overrided_at));
     push(
-        num(row.ampere_frames),
+        cells::frame(row.ampere_frames).text(),
         overridden(node.overrided_ampere_frames),
     );
     push(or_na(doc_value(docs, &node.id, "pole")), false);
@@ -955,7 +955,14 @@ fn draw_coordination(w: &mut Writer, input: &SheetSetInputs) {
     if input.coordination.is_empty() {
         return;
     }
-    let device = |d: &Device| format!("{} ({} AT / {} AF)", d.name, num(d.at), num(d.af));
+    let device = |d: &Device| {
+        format!(
+            "{} ({} AT / {} AF)",
+            d.name,
+            d.at.map_or_else(|| "-".into(), num),
+            d.af.map_or_else(|| "-".into(), num)
+        )
+    };
     let rows: Vec<Row> = input
         .coordination
         .iter()
@@ -1552,7 +1559,7 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
             format!(
                 "{name}, circuit breaker {} AT / {} AF{pole}",
                 cells::trip(row.at).text(),
-                num(row.ampere_frames)
+                cells::frame(row.ampere_frames).text()
             )
         })
         .collect();

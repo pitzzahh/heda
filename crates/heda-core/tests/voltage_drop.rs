@@ -70,6 +70,37 @@ fn single_phase_runs_take_k_2() {
     assert_eq!(l.percent_voltage_drop, Some(0.9779));
 }
 
+/// The AT-as-current switch on a circuit with no breaker (a fire pump's, AT 0) falls
+/// back to the load current: 44 A over 3.5 mm², 15 m is 2 × 44 × 1.7 × 15 / 305 =
+/// 7.3574 V, never a 0 A / 0 V drop.
+#[test]
+fn the_at_as_current_switch_without_a_breaker_keeps_the_load_current() {
+    let drops = drops(vec![
+        root(phases::ONE_PHASE),
+        panel(phases::ONE_PHASE, run(14.0, 20.0)),
+        merge(
+            load(
+                "F",
+                1.0,
+                load_types::ONE_P_MOTOR_RATED_CURRENT,
+                44.0,
+                merge(
+                    run(3.5, 15.0),
+                    json!({ "is_at_used_as_currents_value": true }),
+                ),
+            ),
+            json!({
+                "load_data": { "load_type": load_types::ONE_P_MOTOR_RATED_CURRENT,
+                    "quantity": 1, "varies": 44, "load_description": "F",
+                    "continuous": false, "equipment": "fire_pump" }
+            }),
+        ),
+    ]);
+    let f = row(&drops, "F");
+    assert_eq!(f.current, 44.0);
+    assert_eq!(f.voltage_per_segment, Some(7.3574));
+}
+
 #[test]
 fn a_400y_230_v_feeder_takes_1_732_on_400_v_and_its_one_phase_branch_k_2_on_230_v() {
     // Wye panel, 22 mm², 50 m: a 20 784 VA three-phase load (20 784 / (400 × 1.732) =
