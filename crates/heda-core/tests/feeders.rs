@@ -442,6 +442,29 @@ fn a_motor_feeder_breaker_past_its_ceiling_says_so() {
     assert!(note.contains("1200 A main"), "{note}");
 }
 
+/// That 1200 A main stands only under 4.30.5.2(B), on the conductors' ampacity: over
+/// 800 A they carry it (2.40.1.4(C)), not the 1007.5 A load alone.
+#[test]
+fn a_motor_feeder_main_past_its_ceiling_has_conductors_that_carry_it() {
+    let mut three_sets = panel("one_phase");
+    three_sets["conductor_sets"] = json!(3);
+    let nodes = vec![
+        root("one_phase"),
+        three_sets,
+        load("m", 1.0, "one_phase_motor_rated_current", 6.0, false),
+        load("l", 2.0, "lighting_load", 184_000.0, true),
+    ];
+    let mut session = Session::default();
+    let row = session.open(json!({}), nodes).unwrap().rows["P"].clone();
+    assert_eq!(row.at, 1200.0);
+    assert!(
+        row.ampacity.is_some_and(|a| a >= 1200.0),
+        "{:?}",
+        row.ampacity
+    );
+    assert_eq!(row.conductor_warning, None);
+}
+
 /// Opening a file whose tree the edit rules refuse (a 3P-Y panel under a delta
 /// supply, no transformer modeled between them) still shows why on the panel's row:
 /// the supply check is not edit-time only.

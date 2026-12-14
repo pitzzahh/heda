@@ -485,12 +485,18 @@ fn panel_row<'g>(
     let service_at = trip.max(service_minimum);
     let overridden_at = num::positive(node.overrided_at);
     let main_at = overridden_at.unwrap_or(service_at);
+    // No standard rating between the load and the 4.30.5.2(A) ceiling (the two fall
+    // between adjacent ratings): 2.15.1.3's "not less than the load" puts the computed
+    // main a rating over the ceiling, which only 4.30.5.2(B) permits, on the conductors'
+    // ampacity: they are sized under it as any main's are (2.40.1.4).
+    let past_ceiling =
+        motors && !motor_only && overridden_at.is_none() && trip > feeder.ceiling + 1e-9;
     let main_current = num::round(totals.current, 2);
     let ambient_temp = sizing::rooftop_ambient(
         num::positive(panel_data.ambient_temperature).unwrap_or(30.0),
         panel_data.near_roof,
     );
-    let main_sizing = if motors {
+    let main_sizing = if motors && !past_ceiling {
         // The service conductors carry at least the 2.30.6.10 minimum, whatever the
         // motor breaker: PEC 2017 2.30.4.3(B) for the (A)–(D) minimums; heda holds the
         // (E) one the same way (2.30.7.1(A) Ex. No. 2 would allow the next standard
@@ -564,14 +570,11 @@ fn panel_row<'g>(
             num::round(feeder.ceiling, 2)
         ));
     }
-    // No standard rating between the load and the 4.30.5.2(A) ceiling (the two fall
-    // between adjacent ratings): 2.15.1.3's "not less than the load" puts the computed
-    // main a rating over the ceiling. A note, not a warning: heda chose this rating and
-    // no rating fits, so the AT is not an error (an overridden main over the ceiling,
-    // above, still is).
-    if motors && !motor_only && overridden_at.is_none() && trip > feeder.ceiling + 1e-9 {
+    // A note, not a warning: heda chose this rating, no rating fits under the ceiling and
+    // the conductors carry it (an overridden main over the ceiling, above, still warns).
+    if past_ceiling {
         breaker_notes.push(format!(
-            "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load",
+            "The {trip} A main is the next standard rating above the {} A feeder load, past the {} A ceiling of PEC 2017 4.30.5.2(A) (the largest branch breaker plus the other loads): no standard rating sits between load and ceiling, and 2.15.1.3 requires not less than the load, so the conductors are sized for it as 4.30.5.2(B) permits (2.40.1.4)",
             num::round(feeder.load, 2),
             num::round(feeder.ceiling, 2)
         ));
