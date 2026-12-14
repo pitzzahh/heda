@@ -230,7 +230,9 @@ pub fn arc_flash(
             let equipment = Equipment::of(node.arc_flash_equipment.as_deref());
             let wye = system == Some(phases::THREE_PHASE_WYE);
             let voltage = if wye { WYE_LINE_VOLTAGE } else { 230.0 };
-            let bolted = fault(&node.id).and_then(|row| row.node_fault_current);
+            // The bolted three-phase fault, not the printed bus value (on 400Y the
+            // larger line-to-ground fault): IEEE 1584-2002 is three-phase only.
+            let bolted = fault(&node.id).and_then(|row| row.bolted_fault_current);
             let clearing_time = num::positive(node.arc_flash_clearing_time);
             let three_phase = system != Some(phases::ONE_PHASE) && is_three_phase_circuit(node);
             let small = voltage < 240.0 && transformer_kva.is_none_or(|kva| kva < 125.0);

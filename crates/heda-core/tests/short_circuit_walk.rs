@@ -415,11 +415,13 @@ fn faults_a_230_v_branch_of_a_400y_230_v_system_line_to_neutral_d13_loop_on_d14_
     );
     // At the load: the loop (R, XL) as a phasor against the source reactance, on the
     // 400 V base. 230 V ÷ (per-phase path + loop) in ohms is the same as base ÷ pu.
+    // That is the bolted three-phase fault; the printed end-of-run value is the
+    // larger of it and the line-to-ground fault there.
     let (lr, lx) =
         conductor_impedance_complex_ohm(14.0, Some("PVC"), 20.0, 1.0, true).expect("listed size");
     let loop_complex = (ohms_to_pu(lr, 400.0, 100.0), ohms_to_pu(lx, 400.0, 100.0));
     close_to(
-        row.node_fault_current.unwrap(),
+        row.bolted_fault_current.unwrap(),
         symmetrical_fault_current(
             f64::hypot(loop_complex.0, z_source() + loop_complex.1),
             100.0,
@@ -428,6 +430,7 @@ fn faults_a_230_v_branch_of_a_400y_230_v_system_line_to_neutral_d13_loop_on_d14_
         ),
         6,
     );
+    assert!(row.node_fault_current.unwrap() >= row.bolted_fault_current.unwrap());
 }
 
 #[test]
@@ -594,6 +597,62 @@ fn checks_single_pole_breakers_on_400y_against_the_line_to_ground_fault() {
     ]);
     close_to(rows["L"].supply_fault_current.unwrap(), 22_791.0, 0);
     close_to(rows["P"].supply_fault_current.unwrap(), 20_620.0, 0);
+}
+
+/// The line-to-ground fault below the root, at a sub-panel bus: 50 MVA utility,
+/// 1000 kVA at 5 % (Zs = 0.02, Zt = 0.05 pu), P fed by 250 mm² PVC over 5 m
+/// (one-way Zc). At P: Z1 = Zs + Zt + Zc, Z0 = Zt + 4·Zc (the phase plus 3× the
+/// neutral back), so the loop (2Z1 + Z0)/3 takes 2·Zc of the run; with 2·Zc in Z0
+/// it would take only 4·Zc/3 and overstate the fault. A 1-pole load on P is checked
+/// against the larger fault there.
+#[test]
+fn line_to_ground_below_the_root_takes_the_phase_and_neutral_loop() {
+    let form = json!({
+        "phase": phases::THREE_PHASE_WYE,
+        "utility_sc_kva": 50_000,
+        "transformer_kva": 1000,
+        "transformer_z_percent": 5
+    });
+    let rows = by_name(vec![
+        root(form),
+        panel(
+            "P",
+            "root",
+            1,
+            json!({
+                "overrided_conductor_size": 250,
+                "overrided_length": 5,
+                "conductor_qty": 4,
+                "panel_data": {
+                    "name": "P",
+                    "terminal_temperature": "standard",
+                    "ambient_temperature": 30,
+                    "phase": phases::THREE_PHASE_WYE
+                }
+            }),
+        ),
+        load("L", "P", 1, load_types::LIGHTING_LOAD, "100", json!({})),
+    ]);
+    let (r, x) =
+        conductor_impedance_complex_ohm(250.0, Some("PVC"), 5.0, 1.0, false).expect("listed size");
+    let zc = (ohms_to_pu(r, 400.0, 1000.0), ohms_to_pu(x, 400.0, 1000.0));
+    let z1 = (zc.0, 0.02 + 0.05 + zc.1);
+    let z0 = (4.0 * zc.0, 0.05 + 4.0 * zc.1);
+    let lg = 3.0
+        * symmetrical_fault_current(
+            f64::hypot(2.0 * z1.0 + z0.0, 2.0 * z1.1 + z0.1),
+            1000.0,
+            400.0,
+            false,
+        );
+    let three_phase = symmetrical_fault_current(f64::hypot(z1.0, z1.1), 1000.0, 400.0, false);
+    assert!(
+        lg > three_phase,
+        "ground fault is the larger here: {lg} vs {three_phase}"
+    );
+    close_to(rows["L"].supply_fault_current.unwrap(), lg, 0);
+    close_to(rows["P"].node_fault_current.unwrap(), lg, 0);
+    close_to(rows["P"].bolted_fault_current.unwrap(), three_phase, 0);
 }
 
 #[test]

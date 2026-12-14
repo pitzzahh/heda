@@ -39,7 +39,15 @@ pub struct ShortCircuitRow {
     /// The asymmetrical value of `supply_fault_current` (`asymmetrical_fault_current`), shown
     /// only: breakers are rated, and checked, on the symmetrical current (D14 10.1-10.3).
     pub supply_fault_current_asymmetrical: Option<f64>,
+    /// Fault current at the end of this run: on 400Y/230 V the larger of the
+    /// three-phase and line-to-ground faults there, as a breaker at that bus must
+    /// interrupt either; elsewhere the (single- or three-phase) fault.
     pub node_fault_current: Option<f64>,
+    /// The bolted three-phase fault at the end of this run, for the arc-flash model
+    /// (IEEE 1584-2002, three-phase only): not serialized, `node_fault_current` on
+    /// 400Y may be the larger line-to-ground fault.
+    #[serde(skip)]
+    pub bolted_fault_current: Option<f64>,
     pub interrupting_rating_ka: f64,
     pub status: InterruptingRatingStatus,
 }
@@ -270,6 +278,7 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
             supply_fault_current,
             supply_fault_current_asymmetrical: supply_fault_current.map(asymmetrical_fault_current),
             node_fault_current: result.as_ref().map(|r| r.node_fault_current),
+            bolted_fault_current: result.as_ref().map(|r| r.bolted_fault_current),
             interrupting_rating_ka,
             status: interrupting_rating_status(supply_fault_current, interrupting_rating_ka),
         }
@@ -376,9 +385,13 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
                 .unwrap_or((0.0, 0.0));
             up_pu.insert(&node.id, z_add(conductor, z_inv(supply_admittance)));
             // Zero-sequence path to this node: a three-phase run's conductor_pu is
-            // one-way, its zero sequence goes out on a phase and back on the neutral.
+            // one-way (Zc a phase), and its zero sequence is the phase plus 3× the
+            // neutral carrying 3I0 back — 4·Zc at an equal neutral — so the loop
+            // (2Z1 + Z0)/3 takes 2·Zc of the run, out on a phase and back on the
+            // neutral, as a line-to-ground fault there flows. (2·Zc here would take
+            // only 4·Zc/3 and overstate the fault below the root.)
             let conductor0 = if is_three_phase_circuit(node) {
-                (2.0 * conductor.0, 2.0 * conductor.1)
+                (4.0 * conductor.0, 4.0 * conductor.1)
             } else {
                 conductor
             };
@@ -394,12 +407,23 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
                 } else {
                     three_phase
                 };
+            // At the end of the run (this node's bus) the same larger fault: a breaker
+            // of fewer than three poles there interrupts a line-to-ground fault, so
+            // the printed bus value is not left at the three-phase fault alone. The
+            // three-phase bolted value rides along for the arc-flash model.
+            let bolted = current(bus_pu(node, &up_pu));
+            let node_fault_current = if is_wye_system {
+                bolted.max(line_to_ground(node, &up_pu, &up0_pu))
+            } else {
+                bolted
+            };
             let result = FaultResult {
                 conductor_z_pu: z_mag(conductor),
                 motor_z_pu: motor_pu.get(node.id.as_str()).copied(),
                 supply_z_pu: z_mag(supply_z),
                 supply_fault_current,
-                node_fault_current: current(bus_pu(node, &up_pu)),
+                node_fault_current,
+                bolted_fault_current: bolted,
             };
             row(node, Some(result))
         })
@@ -412,4 +436,5 @@ struct FaultResult {
     supply_z_pu: f64,
     supply_fault_current: f64,
     node_fault_current: f64,
+    bolted_fault_current: f64,
 }
