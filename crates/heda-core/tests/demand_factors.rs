@@ -140,6 +140,35 @@ fn dwelling_150_m2_takes_the_table_151_m2_keeps_100_percent_2_20_3_23() {
 }
 
 #[test]
+fn a_dwelling_area_verdict_survives_unrelated_edits_and_tracks_area_edits() {
+    // The unit's area is cached across edits: an edit that leaves it alone keeps the
+    // verdict, an edit that changes it (either way) is picked up at once.
+    let mut session = Session::default();
+    let nodes = vec![
+        root(),
+        panel("P", "root"),
+        lighting("L", "P", "dwelling", 151.0, false),
+    ];
+    session.open(json!({}), nodes).unwrap();
+    let feeder_va = |rows: &std::collections::HashMap<
+        String,
+        heda_core::load_schedule::LoadRow,
+    >| { rows["P"].feeder_load.unwrap() * 230.0 };
+    let touched = session
+        .put(vec![lighting("L", "P", "dwelling", 151.0, false)])
+        .unwrap();
+    assert!((feeder_va(&touched.rows) - 3624.0).abs() < 1e-6);
+    let touched = session
+        .put(vec![lighting("L", "P", "dwelling", 150.0, false)])
+        .unwrap();
+    assert!((feeder_va(&touched.rows) - 3210.0).abs() < 1e-6);
+    let touched = session
+        .put(vec![lighting("L", "P", "dwelling", 151.0, false)])
+        .unwrap();
+    assert!((feeder_va(&touched.rows) - 3624.0).abs() < 1e-6);
+}
+
+#[test]
 fn a_dwelling_over_150_m2_across_its_sub_panels_keeps_100_percent_2_20_3_23() {
     // 2.20.3.23 (PDF 82, printed 59): a panel with its own dwelling lighting is one dwelling
     // unit with everything below it. 250 m² as 125 m² on P and 125 m² on its sub-panel S1:

@@ -100,6 +100,46 @@ impl<'a> Tree<'a> {
         None
     }
 
+    /// `system_phase`, memoized per node walked: a bulk patch shares the chain to the
+    /// root instead of walking it once per patched node.
+    fn system_phase_cached(
+        &self,
+        id: &str,
+        cache: &mut HashMap<&'a str, Option<&'a str>>,
+    ) -> Option<&'a str> {
+        let mut path: Vec<&'a str> = Vec::new();
+        let mut in_path: HashSet<&'a str> = HashSet::new();
+        let mut current = self.node(id);
+        let mut answer = None;
+        for _ in 0..MAX_DEPTH {
+            let Some(node) = current else { break };
+            if let Some(&known) = cache.get(node.id.as_str()) {
+                answer = known;
+                break;
+            }
+            if node.node_type == "root" {
+                answer = node
+                    .highest_unit_form
+                    .as_ref()
+                    .and_then(|form| form.phase.as_deref());
+                cache.insert(node.id.as_str(), answer);
+                break;
+            }
+            if !in_path.insert(node.id.as_str()) {
+                break;
+            }
+            path.push(node.id.as_str());
+            current = node
+                .parent_id
+                .as_deref()
+                .and_then(|parent| self.node(parent));
+        }
+        for id in path {
+            cache.insert(id, answer);
+        }
+        answer
+    }
+
     /// Whether `id` sits somewhere below `ancestor`.
     fn is_below(&self, id: &str, ancestor: &str) -> bool {
         let mut current = self.node(id);
@@ -148,13 +188,41 @@ pub struct ParentChoice {
 /// `move_error` would accept. With no such node, every panel.
 pub fn parent_choices(tree: Tree, excluded_id: Option<&str>) -> Vec<ParentChoice> {
     let excluded = excluded_id.and_then(|id| tree.node(id));
-    tree.graph
-        .ids_in_order()
-        .into_iter()
+    let ids = tree.graph.ids_in_order();
+    // The excluded node and everything below it, computed once: walking each candidate's
+    // parent chain would cost O(nodes × depth) on a deep tree.
+    let descendants: Option<HashSet<&str>> = excluded.map(|excluded| {
+        let mut children_of: HashMap<&str, Vec<&str>> = HashMap::new();
+        for &id in &ids {
+            if let Some(parent) = tree.node(id).and_then(|node| node.parent_id.as_deref()) {
+                children_of.entry(parent).or_default().push(id);
+            }
+        }
+        let mut descendants = HashSet::new();
+        let mut stack = vec![excluded.id.as_str()];
+        while let Some(id) = stack.pop() {
+            if descendants.insert(id) {
+                if let Some(children) = children_of.get(id) {
+                    stack.extend(children.iter().copied());
+                }
+            }
+        }
+        descendants
+    });
+    ids.into_iter()
         .filter_map(|id| tree.node(id))
         .filter(|node| node.node_type == "panel" || node.node_type == "root")
         .filter(|node| {
-            excluded.is_none_or(|excluded| move_error(tree, excluded, &node.id).is_none())
+            let Some(excluded) = excluded else {
+                return true;
+            };
+            if descendants
+                .as_ref()
+                .is_some_and(|descendants| descendants.contains(node.id.as_str()))
+            {
+                return false;
+            }
+            phases::supply_error(excluded, Some(node), &[]).is_none()
         })
         .filter_map(|node| {
             let name = match (&node.panel_data, &node.highest_unit_form) {
@@ -232,22 +300,21 @@ pub fn patch_nodes(tree: Tree, patches: Vec<Patch>) -> Result<Plan, String> {
     let mut order = Vec::new();
     let mut patched: HashMap<String, Value> = HashMap::new();
     for patch in patches {
-        let Some(doc) = patched
-            .get(&patch.id)
-            .or_else(|| tree.doc(&patch.id))
-            .cloned()
-        else {
-            continue;
-        };
-        let mut doc = doc;
-        for (name, value) in patch.set {
-            set_or_remove(
-                &mut doc,
-                &name,
-                Some(value).filter(|value| !value.is_null()),
-            );
+        let Patch { id, set, merge } = patch;
+        if !patched.contains_key(&id) {
+            let Some(doc) = tree.doc(&id) else {
+                continue;
+            };
+            order.push(id.clone());
+            patched.insert(id.clone(), doc.clone());
         }
-        for (group, fields) in patch.merge {
+        // Mutate the already-patched document in place: a batch may patch one node
+        // many times, and cloning the whole document per occurrence is discarded work.
+        let doc = patched.get_mut(&id).expect("patched above");
+        for (name, value) in set {
+            set_or_remove(doc, &name, Some(value).filter(|value| !value.is_null()));
+        }
+        for (group, fields) in merge {
             let Value::Object(fields) = fields else {
                 continue;
             };
@@ -262,14 +329,11 @@ pub fn patch_nodes(tree: Tree, patches: Vec<Patch>) -> Result<Plan, String> {
                 );
             }
         }
-        if !patched.contains_key(&patch.id) {
-            order.push(patch.id.clone());
-        }
-        patched.insert(patch.id, doc);
     }
+    let mut system_phases: HashMap<&str, Option<&str>> = HashMap::new();
     for (id, doc) in &patched {
         if tree.doc(id).map(|old| &old["pole"]) != Some(&doc["pole"]) {
-            if let Some(error) = pole_error(doc, tree.system_phase(id)) {
+            if let Some(error) = pole_error(doc, tree.system_phase_cached(id, &mut system_phases)) {
                 return Err(error);
             }
         }
@@ -356,7 +420,7 @@ pub fn update_node(
     set_or_remove(&mut next, "panel_data", input.panel_data);
     set_or_remove(&mut next, "load_data", input.load_data);
 
-    let children: Vec<Node> = tree.graph.children(id).cloned().collect();
+    let children: Vec<&Node> = tree.graph.children(id).collect();
     let error = moved
         .then(|| move_error(tree, &existing_node, parent_id))
         .flatten()
@@ -485,8 +549,8 @@ pub fn remove_nodes(tree: Tree, ids: &[String]) -> Plan {
         }
         remove.extend(subtree.into_iter().map(|node| node.id.clone()));
     }
-    let mut parents: Vec<String> = Vec::new();
-    let mut child_ids: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut parents: Vec<&str> = Vec::new();
+    let mut gone_children: HashMap<&str, HashSet<&str>> = HashMap::new();
     for root in roots {
         let Some(parent) = root
             .parent_id
@@ -495,27 +559,28 @@ pub fn remove_nodes(tree: Tree, ids: &[String]) -> Plan {
         else {
             continue;
         };
-        let Some(list) = child_ids.get(parent).cloned().or_else(|| {
-            tree.doc(parent)?;
-            Some(tree.child_ids(parent))
-        }) else {
+        if tree.doc(parent).is_none() {
             continue;
-        };
-        if !child_ids.contains_key(parent) {
-            parents.push(parent.to_owned());
         }
-        child_ids.insert(
-            parent.to_owned(),
-            list.into_iter()
-                .filter(|child| child != root.id.as_str())
-                .collect(),
-        );
+        if !gone_children.contains_key(parent) {
+            parents.push(parent);
+        }
+        gone_children
+            .entry(parent)
+            .or_default()
+            .insert(root.id.as_str());
     }
     let mut put: Vec<Value> = parents
         .into_iter()
         .filter_map(|parent| {
-            let mut doc = tree.doc(&parent)?.clone();
-            doc["child_ids"] = Value::Array(child_ids.remove(&parent)?);
+            let mut doc = tree.doc(parent)?.clone();
+            let gone = &gone_children[parent];
+            let child_ids = tree
+                .child_ids(parent)
+                .into_iter()
+                .filter(|child| !child.as_str().is_some_and(|id| gone.contains(id)))
+                .collect();
+            doc["child_ids"] = Value::Array(child_ids);
             Some(doc)
         })
         .collect();
@@ -530,6 +595,11 @@ pub fn remove_nodes(tree: Tree, ids: &[String]) -> Plan {
 /// A removed panel leaves the supply's standby panels and its PV connection in the same
 /// step, so the riser no longer counts it and the settings never keep an id they cannot show.
 fn drop_removed_panels(tree: Tree, removed: &HashSet<String>, put: &mut Vec<Value>) {
+    let mut indices: HashMap<String, usize> = put
+        .iter()
+        .enumerate()
+        .filter_map(|(i, doc)| Some((doc["id"].as_str()?.to_owned(), i)))
+        .collect();
     let gone = |panel: &Value| panel.as_str().is_some_and(|panel| removed.contains(panel));
     for (id, doc) in tree.docs {
         let unit = &doc["highest_unit_form"];
@@ -539,14 +609,18 @@ fn drop_removed_panels(tree: Tree, removed: &HashSet<String>, put: &mut Vec<Valu
         if !standby && !pv {
             continue;
         }
-        let index = match put.iter().position(|doc| doc["id"] == id.as_str()) {
-            Some(index) => index,
+        let position = match indices.get(id.as_str()).copied() {
+            Some(position) => position,
             None => {
+                let position = put.len();
+                if let Some(doc_id) = doc["id"].as_str() {
+                    indices.insert(doc_id.to_owned(), position);
+                }
                 put.push(doc.clone());
-                put.len() - 1
+                position
             }
         };
-        let unit = &mut put[index]["highest_unit_form"];
+        let unit = &mut put[position]["highest_unit_form"];
         if let Some(list) = list.filter(|_| standby) {
             unit["standby_panels"] = list.iter().filter(|panel| !gone(panel)).cloned().collect();
         }
@@ -555,6 +629,27 @@ fn drop_removed_panels(tree: Tree, removed: &HashSet<String>, put: &mut Vec<Valu
                 solar.remove("panel");
             }
         }
+    }
+}
+
+/// The next circuit number after `number`: `+ 1.0`, or the next representable f64 when
+/// `+ 1.0` is a no-op (at or past 2^53 the spacing is at least 2, so a plain increment
+/// would spin forever on a used number). Equal only for NaN/infinity, which no step
+/// can advance.
+fn advanced_circuit_number(number: f64) -> f64 {
+    let advanced = number + 1.0;
+    if advanced == number {
+        // The next representable f64 toward +inf, by bit step (the sign-magnitude
+        // encoding orders each side monotonically; only reached at |x| >= 2^53).
+        if number.is_nan() || number == f64::INFINITY {
+            number
+        } else if number >= 0.0 {
+            f64::from_bits(number.to_bits() + 1)
+        } else {
+            f64::from_bits(number.to_bits() - 1)
+        }
+    } else {
+        advanced
     }
 }
 
@@ -626,11 +721,15 @@ pub fn copy_nodes(
                 set_or_remove(&mut clone, "parent_id", target.map(|target| json!(target)));
                 set_or_remove(&mut clone, "phase_assignment", None);
                 while used.contains(&next_number.to_bits()) {
-                    next_number += 1.0;
+                    let advanced = advanced_circuit_number(next_number);
+                    if advanced == next_number {
+                        break;
+                    }
+                    next_number = advanced;
                 }
                 used.insert(next_number.to_bits());
                 clone["circuit_number"] = json!(next_number);
-                next_number += 1.0;
+                next_number = advanced_circuit_number(next_number);
                 root_ids.push(json!(ids[node.id.as_str()]));
             } else if let Some(parent) = node.parent_id.as_deref() {
                 clone["parent_id"] = json!(ids[parent]);

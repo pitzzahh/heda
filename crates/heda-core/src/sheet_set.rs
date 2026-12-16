@@ -11,12 +11,13 @@ use crate::arc_flash::{self, Equipment};
 use crate::cells::{self, is_three_phase, phase_labels, supply_description};
 use crate::coordination::{Device, Pair, Status};
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, LoadMemo, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES};
 use crate::riser::{
-    RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH, TRANSFORMER_HEIGHT,
+    RiserBox, RiserLabel, RiserLayout, Tick, BREAKER_HEIGHT, LINE, SYMBOL_HEIGHT, SYMBOL_WIDTH,
+    TRANSFORMER_HEIGHT,
 };
 use crate::schedule;
 use crate::short_circuit::{InterruptingRatingStatus, ShortCircuitRow};
@@ -30,7 +31,7 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const PT_PER_MM: f64 = 72.0 / 25.4;
 /// Border around the sheet, mm.
@@ -85,7 +86,7 @@ pub struct TitleBlock {
 pub struct SheetSetInputs<'a> {
     pub graph: &'a Graph,
     pub docs: &'a HashMap<String, Value>,
-    pub rows: &'a mut HashMap<String, LoadRow>,
+    pub rows: &'a mut LoadMemo,
     pub voltage_drops: Vec<VoltageDropRow>,
     pub short_circuits: Vec<ShortCircuitRow>,
     /// The selective coordination pairs (`coordination::coordination`).
@@ -1179,26 +1180,154 @@ fn panel_symbol_ops(symbol: &str, [x, y]: [f64; 2], metrics: &Metrics) -> Vec<Op
     }
 }
 
-/// The riser in layout px: wires, Appendix A symbols and text, culled to `rect`.
-fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op> {
-    let [left, top, right, bottom] = rect;
-    let within =
-        |l: f64, t: f64, r: f64, b: f64| r >= left && l <= right && b >= top && t <= bottom;
-    let mut ops = vec![];
-    let wires: Vec<[f64; 4]> = layout
-        .wires
-        .iter()
-        .flat_map(|wire| {
-            wire.windows(2)
-                .map(|p| [p[0][0], p[0][1], p[1][0], p[1][1]])
-        })
-        .filter(|[x1, y1, x2, y2]| within(x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)))
-        .collect();
-    ops.push(Op::Lines(1.5, wires));
-    for &[x, y] in &layout.breakers {
-        if !within(x - 12.0, y, x + 12.0, y + BREAKER_HEIGHT) {
-            continue;
+/// One tile's worth of riser elements, bucketed once (see `riser_tiles`) so a
+/// diagram split over many sheets does not re-scan every element per tile.
+#[derive(Default)]
+struct RiserTile<'a> {
+    wires: Vec<[f64; 4]>,
+    breakers: Vec<&'a [f64; 2]>,
+    ticks: Vec<&'a Tick>,
+    boxes: Vec<&'a RiserBox>,
+    labels: Vec<&'a RiserLabel>,
+}
+
+/// The inclusive tile index range on one axis whose rects intersect `[min, max]`
+/// (the same inclusive test the per-element `within` used: an element ending exactly
+/// on a tile boundary belongs to the tile after it too).
+fn tile_axis_range(
+    min: f64,
+    max: f64,
+    origin: f64,
+    tile: f64,
+    count: usize,
+) -> Option<(usize, usize)> {
+    if count == 0
+        || tile.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+        || min.is_nan()
+        || max.is_nan()
+    {
+        return None;
+    }
+    let start = ((min - origin) / tile).ceil() as i64 - 1;
+    let end = ((max - origin) / tile).floor() as i64;
+    if end < 0 || start >= count as i64 {
+        return None;
+    }
+    let last = count as i64 - 1;
+    Some((start.clamp(0, last) as usize, end.clamp(0, last) as usize))
+}
+
+/// A tiling of the riser layout: tile size and grid dimensions from `origin`.
+struct TileGrid {
+    origin: [f64; 2],
+    tile: [f64; 2],
+    columns: usize,
+    rows: usize,
+}
+
+impl TileGrid {
+    /// Calls `f` once per tile intersecting the box `(l, t, r, b)`.
+    fn for_each(&self, l: f64, t: f64, r: f64, b: f64, f: &mut dyn FnMut(usize)) {
+        let (Some((c0, c1)), Some((r0, r1))) = (
+            tile_axis_range(
+                l.min(r),
+                l.max(r),
+                self.origin[0],
+                self.tile[0],
+                self.columns,
+            ),
+            tile_axis_range(t.min(b), t.max(b), self.origin[1], self.tile[1], self.rows),
+        ) else {
+            return;
+        };
+        for row in r0..=r1 {
+            for col in c0..=c1 {
+                f(row * self.columns + col);
+            }
         }
+    }
+}
+
+/// Buckets every element into the tiles it intersects, in layout order per tile.
+fn riser_tiles<'a>(
+    layout: &'a RiserLayout,
+    origin: [f64; 2],
+    tile: [f64; 2],
+    columns: usize,
+    rows: usize,
+) -> Vec<RiserTile<'a>> {
+    let mut tiles: Vec<RiserTile<'a>> = (0..columns * rows).map(|_| RiserTile::default()).collect();
+    let grid = TileGrid {
+        origin,
+        tile,
+        columns,
+        rows,
+    };
+    for wire in &layout.wires {
+        for p in wire.windows(2) {
+            let segment = [p[0][0], p[0][1], p[1][0], p[1][1]];
+            grid.for_each(
+                segment[0].min(segment[2]),
+                segment[1].min(segment[3]),
+                segment[0].max(segment[2]),
+                segment[1].max(segment[3]),
+                &mut |index| tiles[index].wires.push(segment),
+            );
+        }
+    }
+    for breaker in &layout.breakers {
+        let [x, y] = *breaker;
+        grid.for_each(x - 12.0, y, x + 12.0, y + BREAKER_HEIGHT, &mut |index| {
+            tiles[index].breakers.push(breaker)
+        });
+    }
+    for tick in &layout.ticks {
+        grid.for_each(
+            tick.x - 6.0,
+            tick.y - 4.0,
+            tick.x + 6.0,
+            tick.y + tick.count * 5.0,
+            &mut |index| tiles[index].ticks.push(tick),
+        );
+    }
+    for b in &layout.boxes {
+        grid.for_each(b.x, b.y, b.x + b.width, b.y + b.height, &mut |index| {
+            tiles[index].boxes.push(b)
+        });
+    }
+    for label in &layout.labels {
+        let height = LINE * label.lines.len() as f64;
+        grid.for_each(
+            label.x,
+            label.y - LINE,
+            label.x + 240.0,
+            label.y + height,
+            &mut |index| tiles[index].labels.push(label),
+        );
+    }
+    tiles
+}
+
+/// The riser in layout px: wires, Appendix A symbols and text, culled to `rect`
+/// (one tile: the legend's single-element diagrams).
+fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op> {
+    let tiles = riser_tiles(
+        layout,
+        [rect[0], rect[1]],
+        [rect[2] - rect[0], rect[3] - rect[1]],
+        1,
+        1,
+    );
+    riser_tile_ops(layout, metrics, &tiles[0])
+}
+
+/// One tile's ops, from its bucketed elements. The singleton symbols (transformer,
+/// meter, ground) ride along on every tile, clipped by the sheet group as before.
+fn riser_tile_ops(layout: &RiserLayout, metrics: &Metrics, tile: &RiserTile) -> Vec<Op> {
+    let mut ops = vec![];
+    ops.push(Op::Lines(1.5, tile.wires.clone()));
+    for breaker in &tile.breakers {
+        let [x, y] = **breaker;
         // Appendix A 1.11: circuit breaker, terminals and the arc between.
         ops.push(Op::Circle([x, y, 2.5], true));
         ops.push(Op::Circle([x, y + BREAKER_HEIGHT, 2.5], true));
@@ -1208,10 +1337,9 @@ fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op>
         ));
     }
     // Appendix A 1.37: one cross-line per wire.
-    let ticks: Vec<[f64; 4]> = layout
+    let ticks: Vec<[f64; 4]> = tile
         .ticks
         .iter()
-        .filter(|t| within(t.x - 6.0, t.y - 4.0, t.x + 6.0, t.y + t.count * 5.0))
         .flat_map(|t| {
             (0..t.count as usize).map(move |n| {
                 let y = t.y + n as f64 * 5.0;
@@ -1230,10 +1358,7 @@ fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op>
             });
         }
     };
-    for b in &layout.boxes {
-        if !within(b.x, b.y, b.x + b.width, b.y + b.height) {
-            continue;
-        }
+    for b in &tile.boxes {
         // The box holds the panelboard's data; its Appendix A symbol leads the title.
         ops.push(Op::Rect([b.x, b.y, b.width, b.height], 1.5));
         let mut indent = 0.0;
@@ -1258,11 +1383,7 @@ fn riser_ops(layout: &RiserLayout, metrics: &Metrics, rect: [f64; 4]) -> Vec<Op>
             );
         }
     }
-    for label in &layout.labels {
-        let height = LINE * label.lines.len() as f64;
-        if !within(label.x, label.y - LINE, label.x + 240.0, label.y + height) {
-            continue;
-        }
+    for label in &tile.labels {
         for (i, line) in label.lines.iter().enumerate() {
             text(
                 &mut ops,
@@ -1330,6 +1451,9 @@ fn draw_riser(w: &mut Writer, layout: &RiserLayout) {
     let rows = ((layout.height * scale) / area[3] - 1e-9).ceil().max(1.0) as usize;
     let count = columns * rows;
     let tile = [area[2] / scale, area[3] / scale];
+    // Bucketed once for the whole tiling: re-scanning every element per tile would
+    // cost a full diagram pass per sheet.
+    let tiles = riser_tiles(layout, [0.0, 0.0], tile, columns, rows);
     // A diagram that fits one sheet sits in its middle.
     let offset = [
         if columns == 1 {
@@ -1352,11 +1476,7 @@ fn draw_riser(w: &mut Writer, layout: &RiserLayout) {
                 "RISER DIAGRAM".into()
             });
             let (left, top) = (c as f64 * tile[0], r as f64 * tile[1]);
-            let ops = riser_ops(
-                layout,
-                &w.metrics,
-                [left, top, left + tile[0], top + tile[1]],
-            );
+            let ops = riser_tile_ops(layout, &w.metrics, &tiles[r * columns + c]);
             w.ops().push(Op::Group {
                 clip: area,
                 transform: [
@@ -1517,6 +1637,7 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
     let all = graph.preorder(root);
     let wiring = |nodes: &[&Node]| {
         let mut kinds: Vec<String> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
         for node in nodes {
             let kind = match (
                 node.conductor_insulation.as_deref(),
@@ -1527,7 +1648,8 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
                 (None, Some(conduit)) => format!("{conduit} conduit"),
                 (None, None) => continue,
             };
-            if !kinds.contains(&kind) {
+            if !seen.contains(&kind) {
+                seen.insert(kind.clone());
                 kinds.push(kind);
             }
         }
@@ -1537,17 +1659,18 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
             kinds.join("; ")
         }
     };
+    let main_ids: HashSet<&str> = mains.iter().map(|m| m.id.as_str()).collect();
     let feeders: Vec<&Node> = all
         .iter()
         .copied()
-        .filter(|n| n.node_type == "panel" && !mains.iter().any(|m| m.id == n.id))
+        .filter(|n| n.node_type == "panel" && !main_ids.contains(n.id.as_str()))
         .collect();
     let branches: Vec<&Node> = all
         .iter()
         .copied()
         .filter(|n| n.node_type == "load")
         .collect();
-    let mut rows = HashMap::new();
+    let mut rows = LoadMemo::default();
     let disconnects: Vec<String> = mains
         .iter()
         .map(|main| {
@@ -1587,70 +1710,100 @@ fn general_notes(input: &SheetSetInputs) -> Vec<String> {
 // ---------------------------------------------------------------------------------------
 // Title block
 
+/// The title block's six cells: their width shares and captions
+/// (PEC 2017 1.3.2.2 (A)–(F)).
+const TITLE_SHARES: [f64; 6] = [0.22, 0.2, 0.18, 0.24, 0.09, 0.07];
+const TITLE_CAPTIONS: [&str; 6] = [
+    "PROJECT AND LOCATION",
+    "OWNER",
+    "SHEET TITLE",
+    "PROFESSIONAL ELECTRICAL ENGINEER",
+    "SCALE / DATE",
+    "SHEET NO.",
+];
+
+/// The sheet-invariant title-block texts, wrapped once for the whole build: every
+/// sheet carries the same project, owner, engineer and date, and re-wrapping them
+/// per sheet would cost a full wrap of each field per sheet for the same first
+/// lines. Cells 2 (sheet title) and 5 (sheet number) vary per sheet and stay unset.
+fn title_block_wraps(
+    w: &Writer,
+    input: &SheetSetInputs,
+) -> [Option<(Vec<String>, Vec<String>)>; 6] {
+    let block = &input.title_block;
+    let field = |value: &Option<String>| value.clone().unwrap_or_default();
+    let width = w.width - BORDER * 2.0;
+    let small = w.width < 500.0;
+    let value = if small { 2.2 } else { 3.4 };
+    let wrap_cell = |share: f64, big: &str, rest: &[String]| {
+        let inner = width * share - 4.0;
+        (
+            w.metrics.wrap(big, inner, value * 1.2, true),
+            rest.iter()
+                .flat_map(|line| w.metrics.wrap(line, inner, value, false))
+                .collect(),
+        )
+    };
+    let mut wraps: [Option<(Vec<String>, Vec<String>)>; 6] = std::array::from_fn(|_| None);
+    wraps[0] = Some(wrap_cell(
+        TITLE_SHARES[0],
+        &input.project_name,
+        &[field(&block.location)],
+    ));
+    wraps[1] = Some(wrap_cell(
+        TITLE_SHARES[1],
+        &field(&block.owner_name),
+        &[
+            field(&block.owner_address),
+            String::new(),
+            "Signature: ______________________".into(),
+        ],
+    ));
+    wraps[3] = Some(wrap_cell(
+        TITLE_SHARES[3],
+        &field(&block.engineer_name),
+        &[
+            format!(
+                "PRC License No.: {}   Valid until: {}",
+                field(&block.prc_license_number),
+                field(&block.prc_license_validity)
+            ),
+            format!(
+                "PTR No.: {}   TIN: {}",
+                field(&block.ptr_number),
+                field(&block.tin)
+            ),
+            "Signature and seal: ______________________".into(),
+        ],
+    ));
+    // NTS: the sheets hold schedules and a one-line diagram, nothing drawn to a scale.
+    // PEC 2017 1.3.1.3 asks a graphic scale on each drawing sheet, and its FPN says it
+    // "denotes nominal or average plan scale"; heda draws no plan, so it shows none and
+    // says NTS (heda's reading: the clause names no exception).
+    wraps[4] = Some(wrap_cell(
+        TITLE_SHARES[4],
+        "NTS",
+        std::slice::from_ref(&input.date),
+    ));
+    wraps
+}
+
 /// PEC 2017 1.3.2.2 (A)–(F), in a 40 mm strip across the bottom of the sheet.
 fn title_block_ops(
     w: &Writer,
-    input: &SheetSetInputs,
     title: &str,
     number: usize,
     count: usize,
+    wraps: &[Option<(Vec<String>, Vec<String>)>; 6],
 ) -> Vec<Op> {
-    let block = &input.title_block;
-    let field = |value: &Option<String>| value.clone().unwrap_or_default();
     let x = BORDER;
     let y = w.height - BORDER - TITLE_BLOCK_HEIGHT;
     let width = w.width - BORDER * 2.0;
     let small = w.width < 500.0;
     let label = if small { 1.6 } else { 2.4 };
     let value = if small { 2.2 } else { 3.4 };
-    let cells: [(f64, &str, String, Vec<String>); 6] = [
-        (
-            0.22,
-            "PROJECT AND LOCATION",
-            input.project_name.clone(),
-            vec![field(&block.location)],
-        ),
-        (
-            0.2,
-            "OWNER",
-            field(&block.owner_name),
-            vec![
-                field(&block.owner_address),
-                String::new(),
-                "Signature: ______________________".into(),
-            ],
-        ),
-        (0.18, "SHEET TITLE", title.into(), vec![]),
-        (
-            0.24,
-            "PROFESSIONAL ELECTRICAL ENGINEER",
-            field(&block.engineer_name),
-            vec![
-                format!(
-                    "PRC License No.: {}   Valid until: {}",
-                    field(&block.prc_license_number),
-                    field(&block.prc_license_validity)
-                ),
-                format!(
-                    "PTR No.: {}   TIN: {}",
-                    field(&block.ptr_number),
-                    field(&block.tin)
-                ),
-                "Signature and seal: ______________________".into(),
-            ],
-        ),
-        // NTS: the sheets hold schedules and a one-line diagram, nothing drawn to a scale.
-        // PEC 2017 1.3.1.3 asks a graphic scale on each drawing sheet, and its FPN says it
-        // "denotes nominal or average plan scale"; heda draws no plan, so it shows none and
-        // says NTS (heda's reading: the clause names no exception).
-        (0.09, "SCALE / DATE", "NTS".into(), vec![input.date.clone()]),
-        (
-            0.07,
-            "SHEET NO.",
-            format!("E-{number}"),
-            vec![format!("{number} of {count}")],
-        ),
-    ];
+    // The cells' texts: the invariant ones pre-wrapped (`wraps`), the sheet title
+    // and number wrapped here from their short per-sheet strings.
     let mut ops = vec![Op::Rect([x, y, width, TITLE_BLOCK_HEIGHT], 0.35)];
     let mut lines = vec![];
     let mut left = x;
@@ -1664,7 +1817,7 @@ fn title_block_ops(
             });
         }
     };
-    for (share, caption, big, rest) in &cells {
+    for (index, (&share, caption)) in TITLE_SHARES.iter().zip(TITLE_CAPTIONS).enumerate() {
         let cell_width = width * share;
         if left > x {
             lines.push([left, y, left, y + TITLE_BLOCK_HEIGHT]);
@@ -1679,22 +1832,37 @@ fn title_block_ops(
             caption,
         );
         let mut line_y = y + pad + label + value * 2.0;
+        let owned_big: Vec<String>;
+        let owned_rest: Vec<String>;
+        let (big_lines, rest_lines): (&[String], &[String]) = match &wraps[index] {
+            Some((big, rest)) => (big, rest),
+            None => {
+                let (big_text, rest_texts) = if index == 2 {
+                    (title.to_string(), Vec::new())
+                } else {
+                    (format!("E-{number}"), vec![format!("{number} of {count}")])
+                };
+                owned_big = w.metrics.wrap(&big_text, inner, value * 1.2, true);
+                owned_rest = rest_texts
+                    .iter()
+                    .flat_map(|line| w.metrics.wrap(line, inner, value, false))
+                    .collect();
+                (&owned_big, &owned_rest)
+            }
+        };
         // The name wraps down to the cell's bottom, as the lines under it do: never cut short.
-        for line in w.metrics.wrap(big, inner, value * 1.2, true) {
+        for line in big_lines {
             if line_y > y + TITLE_BLOCK_HEIGHT - pad {
                 break;
             }
-            text(&mut ops, [left + pad, line_y], value * 1.2, true, &line);
+            text(&mut ops, [left + pad, line_y], value * 1.2, true, line);
             line_y += value * 1.7;
         }
-        for line in rest
-            .iter()
-            .flat_map(|line| w.metrics.wrap(line, inner, value, false))
-        {
+        for line in rest_lines {
             if line_y > y + TITLE_BLOCK_HEIGHT - pad {
                 break;
             }
-            text(&mut ops, [left + pad, line_y], value, false, &line);
+            text(&mut ops, [left + pad, line_y], value, false, line);
             line_y += value * 1.5;
         }
         left += cell_width;
@@ -1867,6 +2035,7 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
     draw_arc_flash(&mut w, &input);
 
     let count = w.sheets.len();
+    let wraps = title_block_wraps(&w, &input);
     let frames: Vec<Vec<Op>> = w
         .sheets
         .iter()
@@ -1884,7 +2053,7 @@ fn lay_out(mut input: SheetSetInputs) -> (Writer, SheetSetInputs) {
                     text: OVERRIDE_NOTE.into(),
                 });
             }
-            frame.extend(title_block_ops(&w, &input, &sheet.title, i + 1, count));
+            frame.extend(title_block_ops(&w, &sheet.title, i + 1, count, &wraps));
             frame
         })
         .collect();
@@ -1981,5 +2150,42 @@ mod tests {
             assert!(w.metrics.width(line, w.font, false) <= room, "{line}");
         }
         assert_eq!(lines.join(" "), note.trim_end());
+    }
+
+    #[test]
+    fn riser_tiles_bucket_by_the_same_inclusive_bounds_as_within() {
+        let boxed = |id: &str, x: f64| RiserBox {
+            id: id.into(),
+            x,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            title: id.into(),
+            lines: vec![],
+            symbol: None,
+        };
+        let layout = RiserLayout {
+            wires: vec![vec![[0.0, 0.0], [250.0, 0.0]]],
+            boxes: vec![
+                boxed("edge-right", 90.0),
+                boxed("on-boundary", 100.0),
+                boxed("past-boundary", 101.0),
+                boxed("far", 250.0),
+            ],
+            ..RiserLayout::default()
+        };
+        let tiles = riser_tiles(&layout, [0.0, 0.0], [100.0, 100.0], 3, 1);
+        fn ids<'a>(tile: &RiserTile<'a>) -> Vec<&'a str> {
+            tile.boxes.iter().map(|b| b.id.as_str()).collect()
+        }
+        // A box ending or starting exactly on a boundary belongs to both tiles,
+        // exactly as the old inclusive `within` cull had it.
+        assert_eq!(ids(&tiles[0]), ["edge-right", "on-boundary"]);
+        assert_eq!(
+            ids(&tiles[1]),
+            ["edge-right", "on-boundary", "past-boundary"]
+        );
+        assert_eq!(ids(&tiles[2]), ["far"]);
+        assert!(tiles.iter().all(|tile| tile.wires.len() == 1));
     }
 }

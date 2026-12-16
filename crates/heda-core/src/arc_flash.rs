@@ -33,7 +33,7 @@
 //! equipment class.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row_cow, LoadMemo};
 use crate::model::{occupancies, phases, Node};
 use crate::num;
 use crate::phases::is_three_phase_circuit;
@@ -209,11 +209,7 @@ pub struct Row {
 
 /// One row per panel, in tree order, at its bus: the fault there is cleared by the panel's
 /// own device (its main, or the feeder breaker that protects it).
-pub fn arc_flash(
-    graph: &Graph,
-    rows: &mut HashMap<String, LoadRow>,
-    faults: &[ShortCircuitRow],
-) -> Vec<Row> {
+pub fn arc_flash(graph: &Graph, rows: &mut LoadMemo, faults: &[ShortCircuitRow]) -> Vec<Row> {
     let Some(root) = graph.root() else {
         return Vec::new();
     };
@@ -221,7 +217,11 @@ pub fn arc_flash(
     let system = form.and_then(|f| f.phase.as_deref());
     let transformer_kva = form.and_then(|f| num::positive(f.transformer_kva));
     let is_service = form.and_then(|f| f.is_service) != Some(false);
-    let fault = |id: &str| faults.iter().find(|row| row.id == id);
+    let mut fault_by_id: HashMap<&str, &ShortCircuitRow> = HashMap::new();
+    for row in faults {
+        fault_by_id.entry(row.id.as_str()).or_insert(row);
+    }
+    let fault = |id: &str| fault_by_id.get(id).copied();
     graph
         .preorder(root)
         .into_iter()
@@ -261,7 +261,7 @@ pub fn arc_flash(
                     }
                 }
             };
-            let row = load_row(graph, node, rows);
+            let row = load_row_cow(graph, node, rows);
             let service = is_service && node.parent_id.as_deref() == Some(root.id.as_str());
             Row {
                 id: node.id.clone(),
@@ -304,13 +304,13 @@ pub fn dwelling_only(graph: &Graph) -> bool {
         .as_ref()
         .and_then(|f| f.phase.as_deref())
         .is_none_or(|p| p == phases::ONE_PHASE);
+    if !single_phase {
+        return false;
+    }
     let mut occupancies = graph
-        .preorder(root)
-        .into_iter()
+        .preorder_iter(root)
         .filter(|node| node.load_type() == Some(crate::model::load_types::GENERAL_LIGHTING))
         .map(|node: &Node| node.load_data.as_ref().and_then(|d| d.occupancy.as_deref()))
         .peekable();
-    single_phase
-        && occupancies.peek().is_some()
-        && occupancies.all(|o| o == Some(occupancies::DWELLING))
+    occupancies.peek().is_some() && occupancies.all(|o| o == Some(occupancies::DWELLING))
 }

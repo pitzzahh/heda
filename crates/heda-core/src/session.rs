@@ -11,7 +11,7 @@
 //! rows it recomputed.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, single_dwelling_circuit, LoadRow};
+use crate::load_schedule::{load_row, single_dwelling_circuit, LoadMemo, LoadRow};
 use crate::model::Node;
 use crate::riser::{layout_riser, riser_tree, RiserLayout};
 use crate::sheet_set::{self, SheetSetInputs};
@@ -29,7 +29,15 @@ pub struct Session {
     /// Every node exactly as stored, fields the engine does not read included.
     docs: HashMap<String, Value>,
     project: Value,
-    load_rows: HashMap<String, LoadRow>,
+    load_rows: LoadMemo,
+    /// The short-circuit study of the current graph, computed once and reused by
+    /// every consumer (riser, coordination, arc flash, the sheet set); cleared when
+    /// the graph changes (`put_parsed`/`remove`, the only mutation paths).
+    fault_cache: Option<Vec<ShortCircuitRow>>,
+    /// `service_panels()` of the current graph (see there), computed once per graph
+    /// state instead of prefix-scanning the root's children and re-walking the
+    /// single-dwelling chain for every call; cleared with `fault_cache`.
+    service_panel_cache: Option<Vec<String>>,
     history: History,
 }
 
@@ -159,17 +167,33 @@ impl Session {
     fn put_parsed(&mut self, nodes: Vec<Value>, parsed: Vec<Node>) -> Computed {
         let ids: Vec<String> = parsed.iter().map(|node| node.id.clone()).collect();
         // The old chain (a move leaves its old parents stale) and service disconnect, then
-        // the new ones.
-        let mut touched: Vec<String> = ids
-            .iter()
-            .flat_map(|id| self.graph.ancestors_and_self(id))
-            .collect();
+        // the new ones. The batch walks each shared ancestor once, not once per id.
+        let mut touched = self.graph.ancestors_and_self_all(&ids);
+        // A dwelling-area contribution changing, or an existing node moving, changes
+        // the subtree sums of the unit roots on its old/new chains; drop just those.
+        let dwelling_dirty = parsed.iter().any(|node| {
+            let old = self.graph.get(&node.id);
+            let old_area = old.and_then(crate::load_schedule::dwelling_area);
+            old_area != crate::load_schedule::dwelling_area(node)
+                || (old.is_some()
+                    && old.map(|node| node.parent_id.as_deref()) != Some(node.parent_id.as_deref()))
+        });
+        if dwelling_dirty {
+            self.load_rows.invalidate_dwelling_areas(&touched);
+        }
         touched.extend(self.service_panels());
         self.graph.upsert(parsed);
+        self.load_rows.clear_derived();
+        self.fault_cache = None;
+        self.service_panel_cache = None;
         for doc in nodes {
             self.docs.insert(id_of(&doc), doc);
         }
-        touched.extend(ids.iter().flat_map(|id| self.graph.ancestors_and_self(id)));
+        let new_ancestors = self.graph.ancestors_and_self_all(&ids);
+        if dwelling_dirty {
+            self.load_rows.invalidate_dwelling_areas(&new_ancestors);
+        }
+        touched.extend(new_ancestors);
         // A panel's phase sets its circuits' voltage, phase and VA.
         let children: Vec<String> = ids
             .iter()
@@ -181,12 +205,22 @@ impl Session {
     }
 
     pub fn remove(&mut self, ids: &[String]) -> Computed {
-        let mut touched: Vec<String> = ids
-            .iter()
-            .flat_map(|id| self.graph.ancestors_and_self(id))
-            .collect();
+        let mut touched = self.graph.ancestors_and_self_all(ids);
+        // Removing a dwelling contribution, a panel, or a subtree changes the unit
+        // roots above it; removing a plain leaf does not.
+        let dwelling_dirty = ids.iter().filter_map(|id| self.graph.get(id)).any(|old| {
+            crate::load_schedule::dwelling_area(old).is_some()
+                || old.node_type == "panel"
+                || self.graph.children(&old.id).next().is_some()
+        });
+        if dwelling_dirty {
+            self.load_rows.invalidate_dwelling_areas(&touched);
+        }
         touched.extend(self.service_panels());
         self.graph.remove(ids);
+        self.load_rows.clear_derived();
+        self.fault_cache = None;
+        self.service_panel_cache = None;
         touched.extend(self.service_panels());
         for id in ids {
             self.docs.remove(id);
@@ -323,10 +357,16 @@ impl Session {
         }
         // Checked before anything is written, so a bad document leaves the session as it was.
         let parsed = parse_nodes(&nodes)?;
-        let mut computed = self.remove(&removed);
-        computed
-            .rows
-            .extend(self.put_parsed(nodes.clone(), parsed).rows);
+        let mut computed = if removed.is_empty() {
+            Computed::default()
+        } else {
+            self.remove(&removed)
+        };
+        if !nodes.is_empty() {
+            computed
+                .rows
+                .extend(self.put_parsed(nodes.clone(), parsed).rows);
+        }
         for id in &removed {
             computed.rows.remove(id);
         }
@@ -347,8 +387,12 @@ impl Session {
 
     /// The first panel on the supply: as the service disconnect, its minimum rating
     /// (PEC 2017 2.30.6.10) depends on every circuit on the supply, under its siblings
-    /// too, and the combined rating of 2.30.6.11 on its siblings'.
-    fn service_panels(&self) -> Vec<String> {
+    /// too, and the combined rating of 2.30.6.11 on its siblings'. Cached per graph
+    /// state (`service_panel_cache`, cleared on mutation): an edit asks twice.
+    fn service_panels(&mut self) -> Vec<String> {
+        if let Some(cached) = &self.service_panel_cache {
+            return cached.clone();
+        }
         let service = self.graph.root().and_then(|root| {
             self.graph
                 .children(&root.id)
@@ -358,11 +402,13 @@ impl Session {
         let single = single_dwelling_circuit(&self.graph)
             .map(|node| self.graph.ancestors_and_self(&node.id))
             .unwrap_or_default();
-        service
+        let panels: Vec<String> = service
             .map(|panel| panel.id.clone())
             .into_iter()
             .chain(single)
-            .collect()
+            .collect();
+        self.service_panel_cache = Some(panels.clone());
+        panels
     }
 
     pub fn graph(&self) -> &Graph {
@@ -374,7 +420,20 @@ impl Session {
     }
 
     pub fn short_circuits(&mut self) -> Vec<ShortCircuitRow> {
-        short_circuits(&self.graph, &mut self.load_rows)
+        Self::cached_faults(&self.graph, &mut self.load_rows, &mut self.fault_cache).to_vec()
+    }
+
+    /// The cached study, computing it on first use. The returned slice borrows only
+    /// the cache, so callers can pass it beside `&mut self.load_rows`.
+    fn cached_faults<'c>(
+        graph: &Graph,
+        rows: &mut LoadMemo,
+        cache: &'c mut Option<Vec<ShortCircuitRow>>,
+    ) -> &'c [ShortCircuitRow] {
+        if cache.is_none() {
+            *cache = Some(short_circuits(graph, rows));
+        }
+        cache.as_deref().unwrap_or(&[])
     }
 
     /// Phases (or line pairs) for the single-phase circuits of the three-phase panel
@@ -397,7 +456,8 @@ impl Session {
         let is_root = self.graph.get(id)?.node_type == "root";
         // The service bus: what every circuit on the root sees at its line terminals.
         let service_fault = if is_root {
-            let faults = self.short_circuits();
+            let faults =
+                Self::cached_faults(&self.graph, &mut self.load_rows, &mut self.fault_cache);
             faults
                 .iter()
                 .filter(|f| self.graph.get(&f.id).and_then(|n| n.parent_id.as_deref()) == Some(id))
@@ -415,14 +475,14 @@ impl Session {
     /// The overcurrent device pairs the PEC requires to be selectively coordinated
     /// (`coordination`).
     pub fn coordination(&mut self) -> Vec<crate::coordination::Pair> {
-        let faults = self.short_circuits();
-        crate::coordination::coordination(&self.graph, &mut self.load_rows, &faults)
+        let faults = Self::cached_faults(&self.graph, &mut self.load_rows, &mut self.fault_cache);
+        crate::coordination::coordination(&self.graph, &mut self.load_rows, faults)
     }
 
     /// The arc-flash hazard analysis of every panel (`arc_flash`).
     pub fn arc_flash(&mut self) -> Vec<crate::arc_flash::Row> {
-        let faults = self.short_circuits();
-        crate::arc_flash::arc_flash(&self.graph, &mut self.load_rows, &faults)
+        let faults = Self::cached_faults(&self.graph, &mut self.load_rows, &mut self.fault_cache);
+        crate::arc_flash::arc_flash(&self.graph, &mut self.load_rows, faults)
     }
 
     /// The bill of materials of `id` and everything below it (`bom`).
@@ -522,14 +582,11 @@ impl Session {
                 return Err("A3 sheets are only for a dwelling unit of at most 50 m² (PEC 2017 1.3.1.1(C)); mark the project as one in Settings, or pick a larger sheet.".into());
             }
             // A load with no rating counts as 0 VA, so the 3680 VA cap can't be checked.
-            let loads: Vec<&Node> = self
+            let root = self.graph.root().ok_or("no project is open")?;
+            if let Some(load) = self
                 .graph
-                .preorder(self.graph.root().ok_or("no project is open")?)
-                .into_iter()
+                .preorder_iter(root)
                 .filter(|node| node.load_data.is_some())
-                .collect();
-            if let Some(load) = loads
-                .into_iter()
                 .find(|load| load_row(&self.graph, load, &mut self.load_rows).va <= 0.0)
             {
                 return Err(format!(

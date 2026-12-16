@@ -180,15 +180,26 @@ pub enum Conduit {
 
 impl Conduit {
     pub fn of(conduit_type: Option<&str>) -> Self {
-        let conduit = conduit_type.unwrap_or("").to_lowercase();
-        if conduit.contains("steel") {
+        let conduit = conduit_type.unwrap_or("");
+        if contains_ascii_case_insensitive(conduit, b"steel") {
             Self::Steel
-        } else if conduit.contains("alum") {
+        } else if contains_ascii_case_insensitive(conduit, b"alum") {
             Self::Aluminum
         } else {
             Self::Pvc
         }
     }
+}
+
+/// Whether `haystack` contains the ASCII `needle`, ignoring ASCII case, without
+/// allocating a lowercased copy. The needles are ASCII, and ASCII bytes never occur
+/// inside a multi-byte UTF-8 sequence, so this is the same search on the raw bytes.
+fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// PEC 2017 Ch. 10 Table 10.1.1.9 (PDF p. 967 (printed 942)): effective Z at 0.85 PF,

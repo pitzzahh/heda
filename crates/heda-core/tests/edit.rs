@@ -181,6 +181,19 @@ fn a_breaker_has_a_pole_on_each_ungrounded_conductor_2_40_1_15() {
     }
     assert_eq!(doc(&mut wye, &motor)["pole"], "3");
     run(&mut wye, "patch_nodes", pole(&lighting, "2")).unwrap();
+    // One bulk patch validates every pole change against the same system phase, and a
+    // refusal anywhere writes nothing.
+    assert!(run(
+        &mut wye,
+        "patch_nodes",
+        json!({ "patches": [
+            { "id": lighting, "set": { "pole": "1" } },
+            { "id": motor, "set": { "pole": "2" } }
+        ] })
+    )
+    .is_err_and(|error| error.contains("2.40.1.15")));
+    assert_eq!(doc(&mut wye, &motor)["pole"], "3");
+    assert_eq!(doc(&mut wye, &lighting)["pole"], "2");
 
     let mut delta = session("three_phase_delta");
     let line_to_line = add_load(&mut delta, "P", "lighting_load", 1.0);
@@ -413,6 +426,20 @@ fn copies_take_new_ids_and_the_next_free_numbers() {
 }
 
 #[test]
+fn copying_a_circuit_numbered_past_2_53_terminates() {
+    // At 2^53 the f64 spacing is 2, so `+ 1.0` never advances: the renumbering must
+    // step to the next representable number instead of spinning on the used one.
+    let mut session = session("one_phase");
+    let id = add_load(&mut session, "P", "lighting_load", 9_007_199_254_740_992.0);
+    let copied = run(&mut session, "copy_nodes", json!({ "id": id, "count": 1 })).unwrap();
+    let copy = copied["ids"][0].as_str().unwrap().to_owned();
+    assert_eq!(
+        doc(&mut session, &copy)["circuit_number"],
+        json!(9_007_199_254_740_994.0)
+    );
+}
+
+#[test]
 fn refuses_a_copy_past_the_node_limit() {
     let mut session = session("one_phase");
     add_load(&mut session, "P", "lighting_load", 1.0);
@@ -447,6 +474,21 @@ fn patches_set_remove_and_merge_fields() {
     let p = doc(&mut session, "P");
     assert_eq!(p["overrided_at"], 30);
     assert!(p.get("length").is_none());
+    // Later patches for the same node apply on top of earlier ones in one pass.
+    run(
+        &mut session,
+        "patch_nodes",
+        json!({ "patches": [
+            { "id": "P", "set": { "length": 5, "overrided_at": 31 } },
+            { "id": "P", "set": { "length": null } },
+            { "id": "P", "merge": { "panel_data": { "name": "Q" } } }
+        ] }),
+    )
+    .unwrap();
+    let p = doc(&mut session, "P");
+    assert_eq!(p["overrided_at"], 31);
+    assert!(p.get("length").is_none());
+    assert_eq!(p["panel_data"]["name"], "Q");
     let form = &doc(&mut session, "root")["highest_unit_form"];
     assert_eq!(form["is_service"], false);
     assert_eq!(form["phase"], "one_phase");

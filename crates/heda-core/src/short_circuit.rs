@@ -3,7 +3,7 @@
 //! `src/lib/utils/computations/short-circuit.ts`.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row_cow, LoadMemo};
 use crate::model::{phases as phase_names, Node};
 use crate::num;
 use crate::phases::is_three_phase_circuit;
@@ -182,7 +182,7 @@ fn is_single_phase(phase: Option<&str>) -> bool {
 /// motor below it in parallel, as D14 step 10.2 does. A node's breaker sits on its
 /// supply bus, so its interrupting rating is checked against that bus (PEC 2017
 /// 1.10.1.9: the current available at the line terminals). Rows come in preorder.
-pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<ShortCircuitRow> {
+pub fn short_circuits(graph: &Graph, memo: &mut LoadMemo) -> Vec<ShortCircuitRow> {
     let Some(root) = graph.root() else {
         return Vec::new();
     };
@@ -215,7 +215,7 @@ pub fn short_circuits(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec
     let mut min_poles: HashMap<&str, u8> = HashMap::new();
 
     for node in &order {
-        let computed = load_row(graph, node, memo);
+        let computed = load_row_cow(graph, node, memo);
         min_poles.insert(&node.id, computed.min_poles);
         // Unlisted sizes count as zero impedance: that overstates fault current, the safe side.
         let complex_ohms = conductor_impedance_complex_ohm(

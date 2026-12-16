@@ -25,7 +25,7 @@
 //!   pair still needs one.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row_cow, LoadMemo};
 use crate::model::Node;
 use crate::num;
 use crate::short_circuit::ShortCircuitRow;
@@ -106,11 +106,7 @@ pub struct Pair {
 
 /// Every pair of overcurrent devices the PEC requires to be selectively coordinated, each
 /// device of a listed system with each supply-side device up to the supply, nearest first.
-pub fn coordination(
-    graph: &Graph,
-    rows: &mut HashMap<String, LoadRow>,
-    faults: &[ShortCircuitRow],
-) -> Vec<Pair> {
+pub fn coordination(graph: &Graph, rows: &mut LoadMemo, faults: &[ShortCircuitRow]) -> Vec<Pair> {
     let Some(root) = graph.root() else {
         return Vec::new();
     };
@@ -121,17 +117,84 @@ pub fn coordination(
         .iter()
         .filter_map(|row| Some((row.id.as_str(), row.supply_fault_current?)))
         .collect();
+    let nodes = graph.preorder(root);
+    let is_emergency = |node: &Node| {
+        System::of(node.panel_data.as_ref().and_then(|p| p.system.as_deref()))
+            == Some(System::Emergency)
+    };
+    // The listed system of every node, inherited from its parent as the tree is walked,
+    // and the length of the single-child chain above each node, so `in_series` is a
+    // comparison instead of a tree walk for every ancestor pair.
+    let mut systems: HashMap<&str, Option<System>> = HashMap::new();
+    systems.insert(
+        root.id.as_str(),
+        System::of(root.panel_data.as_ref().and_then(|p| p.system.as_deref())),
+    );
+    let mut single_depth: HashMap<&str, usize> = HashMap::new();
+    single_depth.insert(root.id.as_str(), 0);
+    for &node in &nodes {
+        let own = System::of(node.panel_data.as_ref().and_then(|p| p.system.as_deref()));
+        let inherited = node
+            .parent_id
+            .as_deref()
+            .and_then(|id| systems.get(id).copied())
+            .flatten();
+        let system = if own == Some(System::CriticalOperationsData) {
+            own
+        } else if inherited == Some(System::CriticalOperationsData) {
+            inherited
+        } else {
+            own.or(inherited)
+        };
+        systems.insert(node.id.as_str(), system);
+        let depth = parent(graph, node)
+            .filter(|p| graph.children(&p.id).nth(1).is_none())
+            .map(|p| 1 + single_depth.get(p.id.as_str()).copied().unwrap_or(0))
+            .unwrap_or(0);
+        single_depth.insert(node.id.as_str(), depth);
+    }
+    // Whether each node is, or feeds, a panel marked as an emergency system, computed
+    // once bottom-up instead of walking the subtree for every node.
+    let mut feeds_emergency: HashMap<&str, bool> = HashMap::new();
+    for &node in nodes.iter().rev() {
+        let feeds = is_emergency(node)
+            || graph.children(&node.id).any(|child| {
+                feeds_emergency
+                    .get(child.id.as_str())
+                    .copied()
+                    .unwrap_or(false)
+            });
+        feeds_emergency.insert(node.id.as_str(), feeds);
+    }
+    let root_feeds = is_emergency(root)
+        || graph.children(&root.id).any(|child| {
+            feeds_emergency
+                .get(child.id.as_str())
+                .copied()
+                .unwrap_or(false)
+        });
+    feeds_emergency.insert(root.id.as_str(), root_feeds);
+
     let mut pairs = Vec::new();
-    for node in graph.preorder(root) {
-        let Some(system) = system_of(graph, node) else {
+    // Each node's device built once: an upstream panel would otherwise be rebuilt
+    // (row clone + name) for every downstream pair that names it.
+    let mut devices: HashMap<&str, Device> = HashMap::new();
+    for &node in &nodes {
+        let Some(system) = systems.get(node.id.as_str()).copied().flatten() else {
             // 7.0.2.1(B)(5)(b)(ii): the device common to an emergency system and other loads
             // is selectively coordinated with the next downstream device of those loads.
             // One in a listed system already pairs with it below.
-            let common =
-                parent(graph, node).filter(|p| p.node_type == "panel" && feeds_emergency(graph, p));
-            if let Some(panel) = common.filter(|_| !feeds_emergency(graph, node)) {
-                let upstream = device(graph, panel, rows);
-                let downstream = device(graph, node, rows);
+            let common = parent(graph, node).filter(|p| {
+                p.node_type == "panel"
+                    && feeds_emergency.get(p.id.as_str()).copied().unwrap_or(false)
+            });
+            let feeds = feeds_emergency
+                .get(node.id.as_str())
+                .copied()
+                .unwrap_or(false);
+            if let Some(panel) = common.filter(|_| !feeds) {
+                let upstream = device_cached(graph, panel, rows, &mut devices);
+                let downstream = device_cached(graph, node, rows, &mut devices);
                 pairs.push(Pair {
                     system: System::Emergency,
                     section: "7.0.2.1(B)(5)(b)(ii)",
@@ -143,12 +206,14 @@ pub fn coordination(
             }
             continue;
         };
-        let downstream = device(graph, node, rows);
+        let downstream = device_cached(graph, node, rows, &mut devices);
         // The supply-side devices: the main of each panel above, up to the supply.
         let mut fed = node;
+        let mut steps = 1usize;
+        let single = single_depth.get(node.id.as_str()).copied().unwrap_or(0);
         while let Some(panel) = parent(graph, fed).filter(|p| p.node_type == "panel") {
-            let upstream = device(graph, panel, rows);
-            let exempt = system.series_exception() && in_series(graph, panel, node);
+            let upstream = device_cached(graph, panel, rows, &mut devices);
+            let exempt = system.series_exception() && steps <= single;
             let status = status(node, &upstream, &downstream, exempt);
             pairs.push(Pair {
                 system,
@@ -159,6 +224,7 @@ pub fn coordination(
                 status,
             });
             fed = panel;
+            steps += 1;
         }
     }
     pairs
@@ -190,54 +256,26 @@ fn status(node: &Node, upstream: &Device, downstream: &Device, exempt: bool) -> 
     }
 }
 
-/// Whether `node` is, or feeds, a panel marked as an emergency system.
-fn feeds_emergency(graph: &Graph, node: &Node) -> bool {
-    let is_emergency = |n: &Node| {
-        System::of(n.panel_data.as_ref().and_then(|p| p.system.as_deref()))
-            == Some(System::Emergency)
-    };
-    is_emergency(node) || graph.preorder(node).into_iter().any(is_emergency)
-}
-
 fn parent<'g>(graph: &'g Graph, node: &Node) -> Option<&'g Node> {
     graph.get(node.parent_id.as_deref()?)
 }
 
-/// The listed system a circuit belongs to: its own (a panel's) or the nearest panel's above,
-/// except that anything below a critical operations data panel stays under 6.45.1.27, which
-/// has no series Exception, whatever a panel between them is marked.
-fn system_of(graph: &Graph, node: &Node) -> Option<System> {
-    let mut nearest = None;
-    let mut current = Some(node);
-    while let Some(n) = current {
-        let system = System::of(n.panel_data.as_ref().and_then(|p| p.system.as_deref()));
-        if system == Some(System::CriticalOperationsData) {
-            return system;
-        }
-        nearest = nearest.or(system);
-        current = parent(graph, n);
+fn device_cached<'g>(
+    graph: &'g Graph,
+    node: &'g Node,
+    rows: &mut LoadMemo,
+    cache: &mut HashMap<&'g str, Device>,
+) -> Device {
+    if let Some(device) = cache.get(node.id.as_str()) {
+        return device.clone();
     }
-    nearest
+    let device = device(graph, node, rows);
+    cache.insert(node.id.as_str(), device.clone());
+    device
 }
 
-/// Whether `node` is the only load on `panel`'s device: every panel from `panel` down to
-/// `node` feeds just the next one, so nothing is connected in parallel with it.
-fn in_series(graph: &Graph, panel: &Node, node: &Node) -> bool {
-    let mut current = node;
-    while let Some(up) = parent(graph, current) {
-        if graph.children(&up.id).count() != 1 {
-            return false;
-        }
-        if up.id == panel.id {
-            return true;
-        }
-        current = up;
-    }
-    false
-}
-
-fn device(graph: &Graph, node: &Node, rows: &mut HashMap<String, LoadRow>) -> Device {
-    let row = load_row(graph, node, rows);
+fn device(graph: &Graph, node: &Node, rows: &mut LoadMemo) -> Device {
+    let row = load_row_cow(graph, node, rows);
     Device {
         id: node.id.clone(),
         name: node
