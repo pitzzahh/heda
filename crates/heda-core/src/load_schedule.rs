@@ -11,7 +11,8 @@ use crate::phases::{self, CircuitTotal, LineCurrent, PairVa, PhaseVa, Supply};
 use crate::sizing::{self, ConductorInput, Conduit, Egc, Rating, Sizing};
 use crate::tables;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 /// What the engine adds to a node for one load-schedule row.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -339,23 +340,91 @@ fn egc(node: &Node, at: f64, conductor_size: f64, minimum: f64) -> Egc {
     }
 }
 
-/// One load-schedule row, memoized per node. A panel's row totals its circuits.
-pub fn load_row<'g>(
+/// Cached load rows plus the derived graph facts a schedule pass shares. Rows are kept
+/// across edits; derived facts depend only on the graph and are cleared when it changes.
+/// Dwelling-unit subtree areas are the exception: they persist across edits (a
+/// recompute would re-walk the whole unit subtree) until the session invalidates the
+/// roots an edit touched.
+#[derive(Debug, Default, Clone)]
+pub struct LoadMemo {
+    rows: HashMap<String, LoadRow>,
+    dwelling_areas: HashMap<String, f64>,
+    derived: Derived,
+}
+
+impl LoadMemo {
+    pub fn remove(&mut self, id: &str) {
+        self.rows.remove(id);
+    }
+
+    /// Drops graph-derived facts after an edit; cached rows stay until recomputed.
+    pub fn clear_derived(&mut self) {
+        self.derived = Derived::default();
+    }
+
+    /// Drops the cached dwelling-unit area of each `root` (the unit roots an edit
+    /// touched), leaving every other unit's area intact.
+    pub fn invalidate_dwelling_areas(&mut self, roots: &[String]) {
+        for root in roots {
+            self.dwelling_areas.remove(root);
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct Derived {
+    small_dwelling: Option<bool>,
+    parents: HashMap<String, ParentSummary>,
+    panel_decisions: HashMap<String, Option<bool>>,
+    unit_panels: HashMap<String, bool>,
+    top_dwelling_root: HashMap<String, Option<String>>,
+    service_ratings: HashMap<String, Option<f64>>,
+    first_panels: HashMap<String, Option<String>>,
+    single_dwelling: Option<Option<String>>,
+}
+
+/// Per-parent facts the schedule helpers read repeatedly: the children of one panel are
+/// scanned once per graph state instead of once per row.
+#[derive(Debug, Default, Clone, Copy)]
+struct ParentSummary {
+    marked: bool,
+    dwelling_or_hotel_lighting: bool,
+    any_lighting: bool,
+    all_lighting_dwelling_or_hotel: bool,
+    dwelling_lighting: bool,
+    other_lighting: bool,
+    office_receptacles: f64,
+    has_dwelling_area: bool,
+}
+
+/// `load_row` without cloning a cached row: borrowed on a hit, owned only when the
+/// row had to be computed. Leaf consumers read a few fields and drop the row before
+/// the next memo call, so they never hold the borrow across one.
+pub fn load_row_cow<'g, 'm>(
     graph: &'g Graph,
     node: &'g Node,
-    memo: &mut HashMap<String, LoadRow>,
-) -> LoadRow {
-    if let Some(row) = memo.get(&node.id) {
+    memo: &'m mut LoadMemo,
+) -> Cow<'m, LoadRow> {
+    if memo.rows.contains_key(&node.id) {
+        Cow::Borrowed(&memo.rows[&node.id])
+    } else {
+        Cow::Owned(load_row(graph, node, memo))
+    }
+}
+
+/// One load-schedule row, memoized per node. A panel's row totals its circuits.
+pub fn load_row<'g>(graph: &'g Graph, node: &'g Node, memo: &mut LoadMemo) -> LoadRow {
+    if let Some(row) = memo.rows.get(&node.id) {
         return row.clone();
     }
     let circuit = Circuit::of(graph, node);
     let supply = circuit.supply;
     let mut row = match &node.panel_data {
         Some(panel_data) => panel_row(graph, panel_data, circuit, memo),
-        None => own_row(graph, circuit),
+        None => own_row(graph, circuit, memo),
     };
     row.phase_loads = phase_loads(supply, &row);
-    memo.insert(node.id.clone(), row.clone());
+    memo.rows.insert(node.id.clone(), row.clone());
     row
 }
 
@@ -445,27 +514,38 @@ fn panel_row<'g>(
     graph: &'g Graph,
     panel_data: &'g PanelData,
     circuit: Circuit<'g>,
-    memo: &mut HashMap<String, LoadRow>,
+    memo: &mut LoadMemo,
 ) -> LoadRow {
     let node = circuit.node;
     let panel_supply = Supply::of(node.panel_phase());
-    let circuits: Vec<(&Node, LoadRow)> = graph
-        .children(&node.id)
-        .map(|child| (child, load_row(graph, child, memo)))
-        .collect();
-    let totals = phases::panel_totals(
-        node,
-        &circuits
+    let children: Vec<&Node> = graph.children(&node.id).collect();
+    // Populate every child's row first (each computes and caches its subtree), then
+    // borrow them: cloning each owned row here would copy every circuit's strings
+    // for every ancestor panel recomputed.
+    for child in &children {
+        drop(load_row_cow(graph, child, memo));
+    }
+    let unit_over_150 = dwelling_unit_over_150(graph, node, memo);
+    let (totals, feeder) = {
+        let circuits: Vec<(&Node, &LoadRow)> = children
             .iter()
-            .map(|(_, row)| CircuitTotal {
-                va: row.va,
-                current: row.current_exact,
-                phase: &row.phase,
-                split: split(panel_supply, row.phase_va, row.pair_va),
-            })
-            .collect::<Vec<_>>(),
-    );
-    let feeder = feeder_load(node, &circuits, dwelling_unit_over_150(graph, node));
+            .map(|child| (*child, &memo.rows[&child.id]))
+            .collect();
+        let totals = phases::panel_totals(
+            node,
+            &circuits
+                .iter()
+                .map(|(_, row)| CircuitTotal {
+                    va: row.va,
+                    current: row.current_exact,
+                    phase: &row.phase,
+                    split: split(panel_supply, row.phase_va, row.pair_va),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let feeder = feeder_load(node, &circuits, unit_over_150);
+        (totals, feeder)
+    };
     let motors = feeder.share.has_motor();
     let motor_only = motors && !feeder.share.others;
     let trip = sizing::feeder_trip(feeder.load, feeder.ceiling, motor_only);
@@ -513,7 +593,6 @@ fn panel_row<'g>(
     // transformer modeled) says why instead of sizing silently.
     let supply_warning = {
         let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
-        let children: Vec<Node> = circuits.iter().map(|(child, _)| (*child).clone()).collect();
         phases::supply_error(node, parent, &children).map(str::to_owned)
     };
     let overridden_size = sizing::overridden(node.overrided_conductor_size);
@@ -626,7 +705,7 @@ fn panel_row<'g>(
 }
 
 /// A load's row: its own VA and current, and its branch breaker and conductors.
-fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
+fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>, memo: &mut LoadMemo) -> LoadRow {
     let node = circuit.node;
     let load_type = node.load_type();
     let load_data = node.load_data.as_ref();
@@ -639,7 +718,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
     let dwelling_circuit = load_data
         .and_then(|d| d.dwelling_circuit.as_deref())
         .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c))
-        || single_dwelling_circuit(graph).is_some_and(|only| only.id == node.id);
+        || single_dwelling_id(graph, memo) == Some(node.id.as_str());
     let outlets = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
     let motor = sizing::is_motor(load_type);
     // A motor row is that many motors on one branch circuit (4.30.4.3); a quantity that is
@@ -872,7 +951,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
             &[],
         )
         .map(str::to_owned)
-        .or_else(|| load_warning(graph, node, va, at)),
+        .or_else(|| load_warning(graph, node, va, at, memo)),
         min_poles: circuit.min_poles,
         feeder_load: None,
         feeder: if motor {
@@ -887,7 +966,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>) -> LoadRow {
                 ..motor_share(va, current, motors, share_at, circuit.label)
             }
         } else {
-            load_share(graph, node, va, current, continuous)
+            load_share(graph, node, va, current, continuous, memo)
         },
     }
 }
@@ -953,12 +1032,19 @@ fn motor_share(va: f64, current: f64, motors: f64, at: f64, label: &'static str)
 }
 
 /// Any other load's feeder share, its demand group's VA kept apart.
-fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: bool) -> FeederShare {
+fn load_share(
+    graph: &Graph,
+    node: &Node,
+    va: f64,
+    current: f64,
+    continuous: bool,
+    memo: &mut LoadMemo,
+) -> FeederShare {
     let load_data = node.load_data.as_ref();
     // An unknown load type has no factor; it adds its VA as it is.
     let factor = sizing::load_factor(node.load_type(), continuous).unwrap_or(1.0);
     let mut lighting: [Lighting; GROUPS] = Default::default();
-    if let Some(class) = demand_group(graph, node) {
+    if let Some(class) = demand_group(graph, node, memo) {
         let units = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
         lighting[class] = Lighting {
             connected: va,
@@ -994,7 +1080,13 @@ fn load_share(graph: &Graph, node: &Node, va: f64, current: f64, continuous: boo
 /// which (J) leaves out for dwellings); and a dwelling's general-use receptacle of 20 A or
 /// less given a load next to the general lighting load that already holds it
 /// (2.20.2.5(J)(1)), which only adds to the feeder.
-fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> {
+fn load_warning(
+    graph: &Graph,
+    node: &Node,
+    va: f64,
+    at: f64,
+    memo: &mut LoadMemo,
+) -> Option<String> {
     let data = node.load_data.as_ref()?;
     let varies = num::stored(data.varies.as_ref()).unwrap_or(0.0);
     match node.load_type()? {
@@ -1005,14 +1097,14 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
             if varies < *unit_load {
                 return Some(format!("PEC 2017 Table 2.20.2.3 sets at least {unit_load} VA/m² for {label} (2.20.2.3): this load is {} VA/m²", num::display(varies)));
             }
-            office_receptacle_warning(graph, node)
+            office_receptacle_warning(graph, node, memo)
         }
         CONVENIENCE_OUTLET => {
             // (J)(1) counts dwelling receptacles in the dwelling lighting load; on a
             // mixed panel (a shop-house's store beside its dwelling) the store's
             // receptacles are their own required load, so warn only when every
             // lighting row on the panel is a dwelling's or a hotel's.
-            let lighting = all_lighting_dwelling_or_hotel(graph, node);
+            let lighting = all_lighting_dwelling_or_hotel(graph, node, memo);
             // Small-appliance and laundry circuits are added at 1500 VA (2.20.3.13).
             let general_use = !matches!(
                 data.dwelling_circuit.as_deref(),
@@ -1021,7 +1113,7 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
             if lighting && general_use && va > 0.0 && at <= 20.0 {
                 return Some("PEC 2017 2.20.2.5(J)(1) puts a dwelling's general-use receptacles of 20 A or less in its general lighting load, with no additional load: this load counts them again".into());
             }
-            let dwelling = in_dwelling(graph, node);
+            let dwelling = in_dwelling(graph, node, memo);
             (!dwelling && varies < RECEPTACLE_VA).then(|| {
                 format!("PEC 2017 2.20.2.5(I) calculates a receptacle outlet at no less than {RECEPTACLE_VA} VA for each single or multiple receptacle on one yoke (90 VA a receptacle for four or more): this load is {} VA an outlet", num::display(varies))
             })
@@ -1033,7 +1125,7 @@ fn load_warning(graph: &Graph, node: &Node, va: f64, at: f64) -> Option<String> 
 /// PEC 2017 2.20.2.5(K): the receptacle load of a bank or office is the larger of
 /// 2.20.2.5(I)'s and 11 VA/m² of its floor area, the quantity of its general lighting load.
 // shortcut: counts the receptacle outlets on the lighting load's own panel only.
-fn office_receptacle_warning(graph: &Graph, node: &Node) -> Option<String> {
+fn office_receptacle_warning(graph: &Graph, node: &Node, memo: &mut LoadMemo) -> Option<String> {
     let data = node.load_data.as_ref()?;
     let bank_or_office = matches!(
         data.occupancy.as_deref(),
@@ -1041,12 +1133,7 @@ fn office_receptacle_warning(graph: &Graph, node: &Node) -> Option<String> {
     );
     let area = data.quantity.filter(|_| bank_or_office)?;
     let least = OFFICE_RECEPTACLE_VA_PER_M2 * area;
-    let receptacles: f64 = graph
-        .children(node.parent_id.as_deref()?)
-        .filter(|sibling| sibling.load_type() == Some(CONVENIENCE_OUTLET))
-        .filter_map(|sibling| sibling.load_data.as_ref())
-        .map(|d| d.quantity.unwrap_or(0.0) * num::stored(d.varies.as_ref()).unwrap_or(0.0))
-        .sum();
+    let receptacles = parent_summary(graph, node.parent_id.as_deref()?, memo).office_receptacles;
     (receptacles < least).then(|| {
         format!("PEC 2017 2.20.2.5(K) calculates the receptacle load of a bank or office at the larger of 180 VA an outlet and {OFFICE_RECEPTACLE_VA_PER_M2} VA/m², {} VA for {} m²: the receptacle outlets on this panel add {} VA", num::display(least), num::display(area), num::display(receptacles))
     })
@@ -1057,13 +1144,67 @@ const OFFICE_RECEPTACLE_VA_PER_M2: f64 = 11.0;
 /// PEC 2017 2.20.2.5(I): the least load of a receptacle outlet, VA a yoke.
 const RECEPTACLE_VA: f64 = 180.0;
 
+fn marked_dwelling(node: &Node) -> bool {
+    node.load_data
+        .as_ref()
+        .is_some_and(|d| d.dwelling_circuit.is_some())
+}
+
+/// The children of `parent` summarized once per graph state: sibling scans are asked
+/// for on every load row, so scanning them per row is quadratic on a wide panel.
+fn parent_summary(graph: &Graph, parent: &str, memo: &mut LoadMemo) -> ParentSummary {
+    if let Some(summary) = memo.derived.parents.get(parent) {
+        return *summary;
+    }
+    let mut summary = ParentSummary {
+        all_lighting_dwelling_or_hotel: true,
+        ..Default::default()
+    };
+    for child in graph.children(parent) {
+        let data = child.load_data.as_ref();
+        if data.is_some_and(|d| d.dwelling_circuit.is_some()) {
+            summary.marked = true;
+        }
+        if child.load_type() == Some(GENERAL_LIGHTING) {
+            summary.any_lighting = true;
+            let occupancy = data.and_then(|d| d.occupancy.as_deref());
+            if matches!(occupancy, Some(occupancies::DWELLING | occupancies::HOTELS)) {
+                summary.dwelling_or_hotel_lighting = true;
+            } else {
+                summary.all_lighting_dwelling_or_hotel = false;
+            }
+            if occupancy == Some(occupancies::DWELLING) {
+                summary.dwelling_lighting = true;
+            } else {
+                summary.other_lighting = true;
+            }
+        }
+        if child.load_type() == Some(CONVENIENCE_OUTLET) {
+            if let Some(data) = data {
+                summary.office_receptacles +=
+                    data.quantity.unwrap_or(0.0) * num::stored(data.varies.as_ref()).unwrap_or(0.0);
+            }
+        }
+        if dwelling_area(child).is_some() {
+            summary.has_dwelling_area = true;
+        }
+    }
+    memo.derived.parents.insert(parent.to_owned(), summary);
+    summary
+}
+
 /// Whether the project is a dwelling unit of at most 50 m² (`small_dwelling`).
-fn small_dwelling(graph: &Graph) -> bool {
-    graph
+fn small_dwelling(graph: &Graph, memo: &mut LoadMemo) -> bool {
+    if let Some(value) = memo.derived.small_dwelling {
+        return value;
+    }
+    let value = graph
         .root()
         .and_then(|root| root.highest_unit_form.as_ref())
         .and_then(|form| form.small_dwelling)
-        == Some(true)
+        == Some(true);
+    memo.derived.small_dwelling = Some(value);
+    value
 }
 
 /// Whether a load is in a dwelling unit, as far as heda can tell: it or a load on the same
@@ -1071,19 +1212,15 @@ fn small_dwelling(graph: &Graph) -> bool {
 /// dwelling's or hotel's general lighting (`has_dwelling_lighting`), or the project is a
 /// small dwelling. Hotels count here: 2.20.2.5(J) puts a hotel's receptacles in its
 /// lighting load. The demand factors instead read `in_dwelling_unit`.
-fn in_dwelling(graph: &Graph, node: &Node) -> bool {
-    let marked = |n: &Node| {
-        n.load_data
-            .as_ref()
-            .is_some_and(|d| d.dwelling_circuit.is_some())
+fn in_dwelling(graph: &Graph, node: &Node, memo: &mut LoadMemo) -> bool {
+    if marked_dwelling(node) || small_dwelling(graph, memo) {
+        return true;
+    }
+    let Some(parent) = node.parent_id.as_deref() else {
+        return false;
     };
-    marked(node)
-        || node
-            .parent_id
-            .as_deref()
-            .is_some_and(|parent| graph.children(parent).any(marked))
-        || has_dwelling_lighting(graph, node)
-        || small_dwelling(graph)
+    let summary = parent_summary(graph, parent, memo);
+    summary.marked || summary.dwelling_or_hotel_lighting
 }
 
 /// Whether a load is in a dwelling unit for Article 2.20 Part III's dwelling-only demand
@@ -1096,95 +1233,80 @@ fn in_dwelling(graph: &Graph, node: &Node) -> bool {
 /// carrying general lighting decides: a shop-house panel with a dwelling row and a
 /// store's range on it is mixed, not a dwelling unit, so the store's appliances keep
 /// 100 % (the safe side) unless the load itself is a dwelling circuit.
-fn in_dwelling_unit(graph: &Graph, node: &Node) -> bool {
-    let marked = |n: &Node| {
-        n.load_data
-            .as_ref()
-            .is_some_and(|d| d.dwelling_circuit.is_some())
-    };
-    if marked(node) || small_dwelling(graph) {
+fn in_dwelling_unit(graph: &Graph, node: &Node, memo: &mut LoadMemo) -> bool {
+    if marked_dwelling(node) || small_dwelling(graph, memo) {
         return true;
     }
-    let mut panel = node.parent_id.clone();
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = panel {
-        if !seen.insert(id.clone()) {
+    let Some(parent) = node.parent_id.as_deref() else {
+        return false;
+    };
+    resolved_unit_panel(graph, parent, memo)
+}
+
+/// What one panel says about `in_dwelling_unit`: its own gates decide, or `None` to keep
+/// walking up to its parent panel.
+fn panel_decision(graph: &Graph, panel: &str, memo: &mut LoadMemo) -> Option<bool> {
+    if let Some(decision) = memo.derived.panel_decisions.get(panel) {
+        return *decision;
+    }
+    let summary = parent_summary(graph, panel, memo);
+    let dwelling = summary.marked || summary.dwelling_lighting;
+    let decision = if summary.any_lighting {
+        Some(dwelling && !summary.other_lighting)
+    } else if dwelling {
+        Some(true)
+    } else {
+        None
+    };
+    memo.derived
+        .panel_decisions
+        .insert(panel.to_owned(), decision);
+    decision
+}
+
+/// Resolves `in_dwelling_unit` from `start` up its panel chain, memoizing every panel on
+/// the path so each node is walked once per graph state.
+fn resolved_unit_panel(graph: &Graph, start: &str, memo: &mut LoadMemo) -> bool {
+    if let Some(&answer) = memo.derived.unit_panels.get(start) {
+        return answer;
+    }
+    let mut path: Vec<String> = Vec::new();
+    let mut in_path: HashSet<String> = HashSet::new();
+    let mut current = Some(start.to_owned());
+    let mut answer = false;
+    while let Some(id) = current {
+        if let Some(&known) = memo.derived.unit_panels.get(&id) {
+            answer = known;
             break;
         }
-        let mut dwelling = false;
-        let mut other_lighting = false;
-        let mut any_lighting = false;
-        for child in graph.children(&id) {
-            if marked(child) {
-                dwelling = true;
-            }
-            if child.load_type() == Some(GENERAL_LIGHTING) {
-                any_lighting = true;
-                if child
-                    .load_data
-                    .as_ref()
-                    .and_then(|d| d.occupancy.as_deref())
-                    == Some(occupancies::DWELLING)
-                {
-                    dwelling = true;
-                } else {
-                    // Another occupancy's, or none known: counts against dwelling.
-                    other_lighting = true;
-                }
-            }
+        if !in_path.insert(id.clone()) {
+            answer = false;
+            break;
         }
-        if any_lighting {
-            return dwelling && !other_lighting;
+        if let Some(decision) = panel_decision(graph, &id, memo) {
+            answer = decision;
+            path.push(id);
+            break;
         }
-        if dwelling {
-            return true;
-        }
-        panel = graph.get(&id).and_then(|n| n.parent_id.clone());
+        path.push(id.clone());
+        current = graph.get(&id).and_then(|node| node.parent_id.clone());
     }
-    false
+    for id in path {
+        memo.derived.unit_panels.insert(id, answer);
+    }
+    answer
 }
 
 /// Whether the panel has general lighting and every general lighting load on it is a
 /// dwelling unit's or a hotel's: only then does 2.20.2.5(J)(1) count the panel's
 /// receptacles in that lighting load. A lighting row with no occupancy known counts
 /// against it, so the warning stays silent where heda cannot tell.
-fn all_lighting_dwelling_or_hotel(graph: &Graph, node: &Node) -> bool {
+fn all_lighting_dwelling_or_hotel(graph: &Graph, node: &Node, memo: &mut LoadMemo) -> bool {
     let Some(parent) = node.parent_id.as_deref() else {
         return false;
     };
-    let mut any = false;
-    for sibling in graph.children(parent) {
-        if sibling.load_type() != Some(GENERAL_LIGHTING) {
-            continue;
-        }
-        any = true;
-        let dwelling_or_hotel = sibling
-            .load_data
-            .as_ref()
-            .and_then(|d| d.occupancy.as_deref())
-            .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o));
-        if !dwelling_or_hotel {
-            return false;
-        }
-    }
-    any
-}
-
-/// Whether a general lighting load on the same panel is a dwelling unit's or a hotel's,
-/// whose receptacles 2.20.2.5(J) puts in that load (Table 2.20.2.3 note a).
-// shortcut: heda knows occupancies per general lighting load only; a dwelling panel with
-// its lighting on another panel is not seen; add a panel occupancy if that shows up.
-fn has_dwelling_lighting(graph: &Graph, node: &Node) -> bool {
-    node.parent_id.as_deref().is_some_and(|parent| {
-        graph.children(parent).any(|sibling| {
-            sibling.load_type() == Some(GENERAL_LIGHTING)
-                && sibling
-                    .load_data
-                    .as_ref()
-                    .and_then(|d| d.occupancy.as_deref())
-                    .is_some_and(|o| [occupancies::DWELLING, occupancies::HOTELS].contains(&o))
-        })
-    })
+    let summary = parent_summary(graph, parent, memo);
+    summary.any_lighting && summary.all_lighting_dwelling_or_hotel
 }
 
 /// What a circuit puts on each phase (3P-Y) or line pair (delta) of its supply, in the
@@ -1210,7 +1332,7 @@ fn phase_loads(supply: Supply, row: &LoadRow) -> Option<[Option<f64>; 3]> {
 pub fn balance_circuits(
     graph: &Graph,
     panel_id: &str,
-    memo: &mut HashMap<String, LoadRow>,
+    memo: &mut LoadMemo,
 ) -> (Supply, Vec<(String, LoadRow)>) {
     let supply = phases::supply_of(graph.get(panel_id));
     let rows = graph
@@ -1254,7 +1376,7 @@ struct Feeder {
 /// `None` without a motor.
 fn line_extra(
     supply: Supply,
-    circuits: &[(&Node, LoadRow)],
+    circuits: &[(&Node, &LoadRow)],
     pick: impl Fn(&FeederShare) -> [Option<Motor>; 3],
     key: impl Fn(&Motor) -> f64,
     factor: impl Fn(&Motor) -> f64,
@@ -1310,7 +1432,7 @@ fn line_extra(
 /// ceiling the largest motor branch breaker in place of that motor's full-load current
 /// (4.30.5.2(A); App. D Ex. D10). Two motors with the same largest rating count one of
 /// them on a line.
-fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)], unit_over_150: bool) -> Feeder {
+fn feeder_load(panel: &Node, circuits: &[(&Node, &LoadRow)], unit_over_150: bool) -> Feeder {
     let supply = Supply::of(panel.panel_phase());
     let breaker = line_winners(supply, circuits, |share| share.largest_breaker, |m| m.at);
     // 2.20.3.23: a dwelling unit over 150 m² keeps its lighting at 100 %. Each occupant has
@@ -1478,11 +1600,87 @@ fn feeder_load(panel: &Node, circuits: &[(&Node, LoadRow)], unit_over_150: bool)
 }
 
 /// The floor area, m², of a dwelling general lighting row (2.20.3.23), `None` for any other.
-fn dwelling_area(node: &Node) -> Option<f64> {
+pub(crate) fn dwelling_area(node: &Node) -> Option<f64> {
     let data = node.load_data.as_ref()?;
     (node.load_type() == Some(GENERAL_LIGHTING)
         && data.occupancy.as_deref() == Some(occupancies::DWELLING))
     .then(|| data.quantity.unwrap_or(0.0))
+}
+
+/// The highest strict ancestor of `node` with a dwelling general lighting child: the
+/// unit root whose subtree area `dwelling_unit_over_150` sums. Memoized along the path.
+fn top_dwelling_root(graph: &Graph, node_id: &str, memo: &mut LoadMemo) -> Option<String> {
+    if let Some(cached) = memo.derived.top_dwelling_root.get(node_id) {
+        return cached.clone();
+    }
+    let mut path: Vec<String> = Vec::new();
+    let mut in_path: HashSet<String> = HashSet::new();
+    let mut current = node_id.to_owned();
+    let mut answer: Option<String>;
+    let mut cycle = false;
+    loop {
+        if let Some(cached) = memo.derived.top_dwelling_root.get(&current) {
+            answer = cached.clone();
+            break;
+        }
+        if !in_path.insert(current.clone()) {
+            cycle = true;
+            answer = None;
+            break;
+        }
+        let parent = graph
+            .get(&current)
+            .and_then(|node| node.parent_id.as_ref())
+            .cloned();
+        match parent {
+            Some(parent) => {
+                path.push(current);
+                current = parent;
+            }
+            None => {
+                memo.derived.top_dwelling_root.insert(current, None);
+                answer = None;
+                break;
+            }
+        }
+    }
+    if cycle {
+        // A tampered file can loop a parent chain; walk it once, bounded by `seen`.
+        let mut root = None;
+        let mut seen = HashSet::new();
+        let mut above = graph.get(node_id).and_then(|node| node.parent_id.clone());
+        while let Some(id) = above {
+            if !seen.insert(id.clone()) {
+                break;
+            }
+            if graph
+                .children(&id)
+                .any(|child| dwelling_area(child).is_some())
+            {
+                root = Some(id.clone());
+            }
+            above = graph.get(&id).and_then(|node| node.parent_id.clone());
+        }
+        return root;
+    }
+    while let Some(id) = path.pop() {
+        let top = match &answer {
+            Some(top) => Some(top.clone()),
+            None => {
+                let parent = graph
+                    .get(&id)
+                    .and_then(|node| node.parent_id.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                parent_summary(graph, &parent, memo)
+                    .has_dwelling_area
+                    .then_some(parent)
+            }
+        };
+        memo.derived.top_dwelling_root.insert(id, top.clone());
+        answer = top;
+    }
+    answer
 }
 
 /// Whether `panel` sits inside a dwelling unit over 150 m² (2.20.3.23): the highest panel
@@ -1490,25 +1688,16 @@ fn dwelling_area(node: &Node) -> Option<f64> {
 /// its sub-panels, 2.40.2.4(B)), and the unit's area is all the dwelling lighting in that
 /// panel's subtree. The verdict then holds on every feeder inside the unit, not only the
 /// root's.
-fn dwelling_unit_over_150(graph: &Graph, panel: &Node) -> bool {
-    let mut root: Option<String> = None;
-    let mut above = panel.parent_id.clone();
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = above {
-        if !seen.insert(id.clone()) {
-            break;
-        }
-        if graph.children(&id).any(|c| dwelling_area(c).is_some()) {
-            root = Some(id.clone());
-        }
-        above = graph.get(&id).and_then(|n| n.parent_id.clone());
-    }
-    let Some(root) = root else {
+fn dwelling_unit_over_150(graph: &Graph, panel: &Node, memo: &mut LoadMemo) -> bool {
+    let Some(root) = top_dwelling_root(graph, &panel.id, memo) else {
         return false;
     };
+    if let Some(&area) = memo.dwelling_areas.get(&root) {
+        return area > 150.0;
+    }
     let mut area = 0.0;
-    let mut seen = std::collections::HashSet::from([root.clone()]);
-    let mut stack = vec![root];
+    let mut seen = HashSet::from([root.clone()]);
+    let mut stack = vec![root.clone()];
     while let Some(id) = stack.pop() {
         for child in graph.children(&id) {
             if seen.insert(child.id.clone()) {
@@ -1517,6 +1706,7 @@ fn dwelling_unit_over_150(graph: &Graph, panel: &Node) -> bool {
             }
         }
     }
+    memo.dwelling_areas.insert(root, area);
     area > 150.0
 }
 
@@ -1524,7 +1714,7 @@ fn dwelling_unit_over_150(graph: &Graph, panel: &Node) -> bool {
 /// 2.20's demand factors on all of them together and 25 % of the largest motor
 /// (`Feeder::calculated_va`), as a feeder over them takes it. PEC 2017 7.2.1.4(B) sizes a
 /// standby generator on it, and the service transformer carries it.
-pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
+pub fn calculated_va(circuits: &[(&Node, &LoadRow)]) -> f64 {
     feeder_load(&Node::default(), circuits, false).calculated_va
 }
 
@@ -1542,7 +1732,7 @@ pub fn calculated_va(circuits: &[(&Node, LoadRow)]) -> f64 {
 ///   `load_warning`'s for 2.20.2.5(I).
 // shortcut: 2.20.3.15's "twice the maximum number connected between any two phases" for
 // single-phase dryers on a 3-phase 4-wire feeder is not applied: heda counts them all.
-fn demand_group(graph: &Graph, node: &Node) -> Option<usize> {
+fn demand_group(graph: &Graph, node: &Node, memo: &mut LoadMemo) -> Option<usize> {
     let data = node.load_data.as_ref()?;
     let load_type = node.load_type()?;
     if load_type == GENERAL_LIGHTING {
@@ -1555,16 +1745,17 @@ fn demand_group(graph: &Graph, node: &Node) -> Option<usize> {
         return None;
     }
     match data.appliance.as_deref() {
-        Some(appliances::DRYER) => in_dwelling_unit(graph, node).then_some(DRYERS),
+        Some(appliances::DRYER) => in_dwelling_unit(graph, node, memo).then_some(DRYERS),
         Some(appliances::COOKING) => {
             let rating = num::stored(data.varies.as_ref()).unwrap_or(0.0);
-            (rating > 1750.0 && rating <= 27_000.0 && in_dwelling_unit(graph, node))
+            (rating > 1750.0 && rating <= 27_000.0 && in_dwelling_unit(graph, node, memo))
                 .then_some(COOKING)
         }
         Some(appliances::FIXED) => {
-            (load_type != HEATING_EQUIPMENT && in_dwelling_unit(graph, node)).then_some(FIXED)
+            (load_type != HEATING_EQUIPMENT && in_dwelling_unit(graph, node, memo)).then_some(FIXED)
         }
-        _ => (load_type == CONVENIENCE_OUTLET && !in_dwelling(graph, node)).then_some(RECEPTACLES),
+        _ => (load_type == CONVENIENCE_OUTLET && !in_dwelling(graph, node, memo))
+            .then_some(RECEPTACLES),
     }
 }
 
@@ -1610,7 +1801,7 @@ fn lighting_demand(class: usize, va: f64) -> f64 {
 /// line. A single-phase panel has one line: its largest motor overall, in the first slot.
 fn line_winners(
     supply: Supply,
-    circuits: &[(&Node, LoadRow)],
+    circuits: &[(&Node, &LoadRow)],
     pick: impl Fn(&FeederShare) -> [Option<Motor>; 3],
     key: impl Fn(&Motor) -> f64,
 ) -> [Option<Motor>; 3] {
@@ -1652,36 +1843,78 @@ pub fn single_dwelling_circuit(graph: &Graph) -> Option<&Node> {
             .and_then(|f| f.small_dwelling)
             == Some(true)
     })?;
+    // Walked from the root, so a load outside its tree (a missing parent, a loop, a
+    // second root) never counts; it stops at the second load.
     let mut loads = graph
-        .preorder(root)
-        .into_iter()
-        .filter(|n| n.load_data.is_some() && n.panel_data.is_none());
+        .preorder_iter(root)
+        .filter(|node| node.load_data.is_some() && node.panel_data.is_none());
     match (loads.next(), loads.next()) {
         (Some(only), None) => Some(only),
         _ => None,
     }
 }
 
+/// `single_dwelling_circuit`'s id, once per graph state: every load row asks for it.
+fn single_dwelling_id<'m>(graph: &Graph, memo: &'m mut LoadMemo) -> Option<&'m str> {
+    memo.derived
+        .single_dwelling
+        .get_or_insert_with(|| single_dwelling_circuit(graph).map(|node| node.id.clone()))
+        .as_deref()
+}
+
 /// The least rating of `panel`'s main when it is the service disconnecting means: the
 /// first panel the utility service feeds. 2.30.6.11 lets every disconnect on the service
 /// count toward `service_minimum_rating`, so this one makes up what the others lack, as
 /// the next standard rating. 0 for any other panel.
-fn service_minimum(graph: &Graph, panel: &Node, memo: &mut HashMap<String, LoadRow>) -> f64 {
-    let Some(supply) = panel.parent_id.as_deref().and_then(|id| graph.get(id)) else {
+fn service_minimum(graph: &Graph, panel: &Node, memo: &mut LoadMemo) -> f64 {
+    let Some(supply_id) = panel.parent_id.as_deref() else {
         return 0.0;
     };
-    let is_first_panel = graph
-        .children(&supply.id)
-        .find(|child| child.panel_data.is_some())
-        .is_some_and(|first| first.id == panel.id);
-    let Some(minimum) = service_minimum_rating(graph, supply).filter(|_| is_first_panel) else {
+    let Some(supply) = graph.get(supply_id) else {
         return 0.0;
     };
-    let others: f64 = graph
-        .children(&supply.id)
+    let first = match memo.derived.first_panels.get(supply_id) {
+        Some(first) => first.clone(),
+        None => {
+            let first = graph
+                .children(supply_id)
+                .find(|child| child.panel_data.is_some())
+                .map(|child| child.id.clone());
+            memo.derived
+                .first_panels
+                .insert(supply_id.to_owned(), first.clone());
+            first
+        }
+    };
+    if first.as_deref() != Some(panel.id.as_str()) {
+        return 0.0;
+    }
+    let minimum = match memo.derived.service_ratings.get(&supply.id) {
+        Some(&rating) => rating,
+        None => {
+            let rating = service_minimum_rating(graph, supply);
+            memo.derived
+                .service_ratings
+                .insert(supply.id.clone(), rating);
+            rating
+        }
+    };
+    let Some(minimum) = minimum else {
+        return 0.0;
+    };
+    // Peek, don't clone: only `at` is read. Every `at` is a standard rating, 0, or a
+    // positive override, so once the siblings already reach the minimum the rest
+    // cannot change the answer.
+    let mut others = 0.0;
+    for child in graph
+        .children(supply_id)
         .filter(|child| child.id != panel.id)
-        .map(|child| load_row(graph, child, memo).at)
-        .sum();
+    {
+        others += load_row_cow(graph, child, memo).at;
+        if others >= minimum {
+            return 0.0;
+        }
+    }
     let needed = minimum - others;
     if needed <= 0.0 {
         return 0.0;
@@ -1702,21 +1935,29 @@ pub fn service_minimum_rating(graph: &Graph, supply: &Node) -> Option<f64> {
     if !is_service {
         return None;
     }
-    let branch_circuits: Vec<&Node> = graph
-        .preorder(supply)
-        .into_iter()
+    // Walked from the supply, so a load outside its tree (a missing parent, a loop, a
+    // second root) never counts; only the first three loads decide.
+    let mut count = 0usize;
+    let mut all_two = true;
+    for node in graph
+        .preorder_iter(supply)
         .filter(|node| node.load_data.is_some() && node.panel_data.is_none())
-        .collect();
+    {
+        count += 1;
+        if count > 2 {
+            all_two = false;
+            break;
+        }
+        all_two &= node.conductor_qty == Some(2.0);
+    }
     let form = supply.highest_unit_form.as_ref();
-    Some(if branch_circuits.len() <= 1 {
+    Some(if count <= 1 {
         if form.and_then(|f| f.small_dwelling) == Some(true) {
             20.0
         } else {
             15.0
         }
-    } else if branch_circuits.len() == 2
-        && branch_circuits.iter().all(|c| c.conductor_qty == Some(2.0))
-    {
+    } else if count == 2 && all_two {
         30.0
     } else {
         60.0

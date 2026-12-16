@@ -13,6 +13,7 @@ use crate::model::Node;
 use crate::num;
 use crate::phases::{self, LineCurrent, Supply};
 use crate::tables;
+use std::collections::{HashMap, HashSet};
 
 /// One motor circuit's items of 1.3.2.1(E)(1) and (G)(2).
 #[derive(Debug, Clone, PartialEq)]
@@ -160,21 +161,27 @@ pub fn warnings(row: &LoadRow) -> impl Iterator<Item = &str> {
 /// The numbered notes under one exported table: the warnings and voltage drop notes its
 /// cells cannot show, each distinct text once, numbered in the order the rows first give it.
 #[derive(Debug, Default)]
-pub struct Notes(Vec<String>);
+pub struct Notes {
+    texts: Vec<String>,
+    numbers: HashMap<String, usize>,
+}
 
 impl Notes {
     /// A row's note numbers, "1, 3", numbering the texts not seen yet; empty for none.
     pub fn refs<'a>(&mut self, texts: impl IntoIterator<Item = &'a str>) -> String {
         let mut numbers: Vec<usize> = Vec::new();
+        let mut seen_numbers: HashSet<usize> = HashSet::new();
         for text in texts {
-            let number = match self.0.iter().position(|seen| seen == text) {
-                Some(index) => index + 1,
+            let number = match self.numbers.get(text) {
+                Some(&number) => number,
                 None => {
-                    self.0.push(text.to_owned());
-                    self.0.len()
+                    self.texts.push(text.to_owned());
+                    let number = self.texts.len();
+                    self.numbers.insert(text.to_owned(), number);
+                    number
                 }
             };
-            if !numbers.contains(&number) {
+            if seen_numbers.insert(number) {
                 numbers.push(number);
             }
         }
@@ -186,12 +193,12 @@ impl Notes {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.texts.is_empty()
     }
 
     /// "1. text", one line a note.
     pub fn lines(&self) -> Vec<String> {
-        self.0
+        self.texts
             .iter()
             .enumerate()
             .map(|(i, text)| format!("{}. {text}", i + 1))

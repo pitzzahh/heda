@@ -107,21 +107,43 @@ impl Metrics {
             .collect()
     }
 
+    fn em_width(&self, text: &str, bold: bool) -> f32 {
+        self.glyphs(text, bold).map(|(.., advance)| advance).sum()
+    }
+
     fn wrap_at(&self, text: &str, sep: &str, width: f64, size: f64, bold: bool) -> Vec<String> {
         let mut lines = vec![];
         let mut line = String::new();
+        // The current line's width in ems, summed glyph by glyph in reading order —
+        // the same order `width` sums a whole candidate line, so the break points are
+        // unchanged. Tracking it (and appending in place) keeps wrapping linear in the
+        // text instead of rebuilding and re-measuring the line for every word.
+        let mut line_em = 0.0_f32;
         let trail = sep.trim_end();
         for word in text.split(sep) {
-            let next = if line.is_empty() {
-                word.to_string()
+            let candidate_em = if line.is_empty() {
+                self.em_width(word, bold)
             } else {
-                format!("{line}{sep}{word}")
+                let mut em = line_em;
+                for advance in self.glyphs(sep, bold).map(|(.., advance)| advance) {
+                    em += advance;
+                }
+                for advance in self.glyphs(word, bold).map(|(.., advance)| advance) {
+                    em += advance;
+                }
+                em
             };
-            if !line.is_empty() && self.width(&next, size, bold) > width {
+            if !line.is_empty() && f64::from(candidate_em) * size > width {
                 // A list keeps its comma at the end of the broken line.
                 lines.push(std::mem::replace(&mut line, word.to_string()) + trail);
+                // Summed from zero, as a fresh line's own measure is.
+                line_em = self.em_width(word, bold);
             } else {
-                line = next;
+                if !line.is_empty() {
+                    line.push_str(sep);
+                }
+                line.push_str(word);
+                line_em = candidate_em;
             }
         }
         if !line.is_empty() {

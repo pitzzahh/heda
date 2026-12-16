@@ -57,6 +57,24 @@ fn counts_branch_breakers_by_rating_largest_first() {
 }
 
 #[test]
+fn counts_branch_breakers_with_f64_equality() {
+    // `-0.0 == 0.0` merges into one group; `NaN` equals nothing, so each stays its own.
+    let summary = branch_summary(&[-0.0, 0.0, f64::NAN, f64::NAN, 20.0]);
+    assert_eq!(summary[0], "Branch CBs:");
+    let groups: Vec<&str> = summary[1].split(", ").collect();
+    assert_eq!(groups.len(), 4);
+    assert!(groups.contains(&"2 × 0 AT"));
+    assert!(groups.contains(&"1 × 20 AT"));
+    assert_eq!(
+        groups
+            .iter()
+            .filter(|group| group.ends_with("NaN AT"))
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn every_box_line_fits_inside_the_box() {
     // Issue #367: "1 × 150 AT, 2 × 125 AT, 1 × 90 AT, 1 × 50 AT" crossed the border.
     let mut nodes = vec![

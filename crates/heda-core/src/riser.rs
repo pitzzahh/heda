@@ -7,7 +7,7 @@
 
 use crate::cells;
 use crate::graph::Graph;
-use crate::load_schedule::{self, load_row, LoadRow, Motor};
+use crate::load_schedule::{self, load_row, LoadMemo, LoadRow, Motor};
 use crate::model::load_types::{CONVENIENCE_OUTLET, GENERAL_LIGHTING, LIGHTING_LOAD};
 use crate::model::{phases, HighestUnitForm, Node};
 use crate::num;
@@ -17,7 +17,7 @@ use crate::solar;
 use crate::text::Metrics;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const COLUMN: f64 = 300.0;
 pub const BOX_WIDTH: f64 = 240.0;
@@ -144,11 +144,11 @@ pub struct RiserTree<'a> {
 pub fn riser_tree<'a>(
     graph: &'a Graph,
     docs: &'a HashMap<String, Value>,
-    rows: &mut HashMap<String, LoadRow>,
+    rows: &mut LoadMemo,
     id: &str,
 ) -> Option<RiserTree<'a>> {
     let node = graph.get(id)?;
-    let circuit = |node: &'a Node, rows: &mut HashMap<String, LoadRow>| Circuit {
+    let circuit = |node: &'a Node, rows: &mut LoadMemo| Circuit {
         node,
         doc: docs.get(&node.id),
         row: load_row(graph, node, rows),
@@ -253,10 +253,24 @@ pub fn phase_label(phase: Option<&str>) -> String {
 /// Branch breakers by rating, largest first: "6 × 20 AT", as one list the box wraps.
 pub fn branch_summary(ats: &[f64]) -> Vec<String> {
     let mut counts: Vec<(f64, usize)> = Vec::new();
+    let mut index: HashMap<u64, usize> = HashMap::new();
     for &at in ats {
-        match counts.iter_mut().find(|(rating, _)| *rating == at) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((at, 1)),
+        // `==` treats ±0.0 as equal and NaN as unequal to everything.
+        if at.is_nan() {
+            counts.push((at, 1));
+            continue;
+        }
+        let key = if at == 0.0 {
+            0.0_f64.to_bits()
+        } else {
+            at.to_bits()
+        };
+        match index.get(&key).copied() {
+            Some(position) => counts[position].1 += 1,
+            None => {
+                index.insert(key, counts.len());
+                counts.push((at, 1));
+            }
         }
     }
     counts.sort_by(|(a, _), (b, _)| b.total_cmp(a));
@@ -452,11 +466,11 @@ fn transformer_lines(
     primary_over_1000_v: bool,
     tree: &RiserTree,
 ) -> Vec<String> {
-    let circuits: Vec<(&Node, LoadRow)> = tree
+    let circuits: Vec<(&Node, &LoadRow)> = tree
         .panels
         .iter()
-        .map(|p| (p.circuit.node, p.circuit.row.clone()))
-        .chain(tree.branches.iter().cloned())
+        .map(|p| (p.circuit.node, &p.circuit.row))
+        .chain(tree.branches.iter().map(|(node, row)| (*node, row)))
         .collect();
     let load_kva = load_schedule::calculated_va(&circuits) / 1000.0;
     let over = |exceeded: bool| if exceeded { ", OVER" } else { "" };
@@ -484,13 +498,21 @@ fn transformer_lines(
 /// a single 20 A 2-wire circuit, which heda sizes as one, whose total load does not
 /// exceed 3680 VA.
 fn single_circuit_line(tree: &RiserTree) -> Option<String> {
-    fn ats(tree: &RiserTree) -> Vec<f64> {
-        let below = tree.panels.iter().flat_map(ats);
-        tree.branch_ats.iter().copied().chain(below).collect()
+    fn branch_count(tree: &RiserTree) -> usize {
+        let mut count = 0;
+        let mut stack = vec![tree];
+        while let Some(node) = stack.pop() {
+            count += node.branch_ats.len();
+            if count > 1 {
+                return count;
+            }
+            stack.extend(node.panels.iter());
+        }
+        count
     }
-    let [_] = ats(tree)[..] else {
+    if branch_count(tree) != 1 {
         return None;
-    };
+    }
     let va = tree.panels.iter().map(|p| p.circuit.row.va).sum::<f64>() + tree.branch_va;
     (va > 3680.0).then(|| format!("Single circuit: {} VA, over 3680", num(va)))
 }
@@ -553,7 +575,7 @@ fn find_panel<'t, 'a>(tree: &'t RiserTree<'a>, id: &str) -> Option<&'t RiserTree
     })
 }
 
-fn standby_panels(source: &HighestUnitForm) -> Vec<&str> {
+fn standby_panels(source: &HighestUnitForm) -> HashSet<&str> {
     source
         .standby_panels
         .iter()
@@ -568,17 +590,20 @@ fn standby_panels(source: &HighestUnitForm) -> Vec<&str> {
 /// transferred source carry all of it. 4.45.1.13(A) gives its conductors' least ampacity.
 fn generator_lines(source: &HighestUnitForm, phase: Option<&str>, tree: &RiserTree) -> Vec<String> {
     /// The chosen panels (a panel under a chosen one comes with it), with their rows.
-    fn standby_circuits<'t>(tree: &'t RiserTree, standby: &[&str]) -> Vec<(&'t Node, LoadRow)> {
-        tree.panels
-            .iter()
-            .flat_map(|panel| {
-                if standby.contains(&panel.circuit.node.id.as_str()) {
-                    vec![(panel.circuit.node, panel.circuit.row.clone())]
-                } else {
-                    standby_circuits(panel, standby)
-                }
-            })
-            .collect()
+    fn standby_circuits<'t>(
+        tree: &'t RiserTree,
+        standby: &HashSet<&str>,
+    ) -> Vec<(&'t Node, &'t LoadRow)> {
+        let mut circuits = Vec::new();
+        let mut stack: Vec<&'t RiserTree> = tree.panels.iter().rev().collect();
+        while let Some(panel) = stack.pop() {
+            if standby.contains(panel.circuit.node.id.as_str()) {
+                circuits.push((panel.circuit.node, &panel.circuit.row));
+            } else {
+                stack.extend(panel.panels.iter().rev());
+            }
+        }
+        circuits
     }
     let standby = standby_panels(source);
     let kva = num::positive(source.generator_kva);
@@ -614,12 +639,17 @@ fn box_height(lines: usize) -> f64 {
     PADDING * 2.0 + LINE * (lines as f64 + 1.0)
 }
 
-fn leaves(tree: &RiserTree) -> f64 {
-    if tree.panels.is_empty() {
+fn collect_leaves<'a>(tree: &RiserTree<'a>, counts: &mut HashMap<&'a str, f64>) -> f64 {
+    let leaves = if tree.panels.is_empty() {
         1.0
     } else {
-        tree.panels.iter().map(leaves).sum()
-    }
+        tree.panels
+            .iter()
+            .map(|panel| collect_leaves(panel, counts))
+            .sum()
+    };
+    counts.insert(tree.circuit.node.id.as_str(), leaves);
+    leaves
 }
 
 /// Places the panels top-down, each centred over the panels it feeds. With a `source`,
@@ -637,6 +667,8 @@ pub fn layout_riser(
         .map(|s| source_lines(s, tree, service_fault))
         .unwrap_or_default();
     let standby = source.map(standby_panels).unwrap_or_default();
+    let mut leaf_counts = HashMap::new();
+    let total_leaves = collect_leaves(tree, &mut leaf_counts);
     let metrics = Metrics::new();
     // Each line wraps to the box, so a long list (Branch CBs) never crosses its border.
     let fit = |(title, lines): (String, Vec<String>)| {
@@ -707,15 +739,16 @@ pub fn layout_riser(
         bottom += height + BUS + DROP;
     }
 
-    struct Placer<'l, 'b> {
+    struct Placer<'l, 'b, 'k> {
         layout: &'l mut RiserLayout,
         level_y: &'l [f64],
         box_of: &'b BoxOf<'b>,
+        leaves: &'l HashMap<&'k str, f64>,
         source: bool,
         has_transformer: bool,
     }
 
-    impl Placer<'_, '_> {
+    impl Placer<'_, '_, '_> {
         /// A feeder from `top` down to its panel at `bottom`: breaker, wire count, label.
         fn feeder(&mut self, circuit: &Circuit, x: f64, top: f64, bottom: f64) {
             let breaker_top = top + BREAKER_AT;
@@ -740,7 +773,7 @@ pub fn layout_riser(
         }
 
         fn place(&mut self, node: &RiserTree, depth: usize, left: f64) -> f64 {
-            let cx = left + leaves(node) * COLUMN / 2.0;
+            let cx = left + self.leaves[node.circuit.node.id.as_str()] * COLUMN / 2.0;
             let top = self.level_y[depth];
             let (title, lines) = (self.box_of)(node, depth);
             let height = box_height(lines.len());
@@ -769,7 +802,7 @@ pub fn layout_riser(
                 .iter()
                 .map(|panel| {
                     let child_cx = self.place(panel, depth + 1, child_left);
-                    child_left += leaves(panel) * COLUMN;
+                    child_left += self.leaves[panel.circuit.node.id.as_str()] * COLUMN;
                     child_cx
                 })
                 .collect();
@@ -793,12 +826,13 @@ pub fn layout_riser(
         layout: &mut layout,
         level_y: &level_y,
         box_of: &box_of,
+        leaves: &leaf_counts,
         source: source.is_some(),
         has_transformer,
     }
     .place(tree, 0, MARGIN);
 
-    layout.width = leaves(tree) * COLUMN + MARGIN * 2.0 + LABEL_OVERHANG;
+    layout.width = total_leaves * COLUMN + MARGIN * 2.0 + LABEL_OVERHANG;
     layout.height = bottom - BUS - DROP + MARGIN;
     if source.is_some() {
         let service = &layout.boxes[0];

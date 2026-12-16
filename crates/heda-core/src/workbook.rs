@@ -9,7 +9,7 @@
 use crate::bom::{self, Bom, WireUse};
 use crate::cells::{self, is_three_phase, phase_labels, supply_description};
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, LoadMemo, LoadRow};
 use crate::model::{phases, Node};
 use crate::num;
 use crate::phases::{supply_phase_of, ALL_PHASES};
@@ -249,7 +249,7 @@ pub struct Layout {
 pub struct Inputs<'a> {
     pub graph: &'a Graph,
     pub docs: &'a HashMap<String, Value>,
-    pub rows: &'a mut HashMap<String, LoadRow>,
+    pub rows: &'a mut LoadMemo,
 }
 
 impl Inputs<'_> {
@@ -283,6 +283,7 @@ pub fn layout(
             let depth = input.graph.ancestors_and_self(node_id).len();
             let mut writer = Schedules {
                 sheets: Vec::new(),
+                sheet_index: HashMap::new(),
                 seen: HashSet::new(),
                 root_phase: phase,
             };
@@ -393,6 +394,8 @@ pub fn render(layout: &Layout, date: &str) -> Result<Vec<u8>, String> {
 
 struct Schedules<'p> {
     sheets: Vec<Sheet>,
+    /// Each depth's sheet index, so a panel does not scan every sheet by name.
+    sheet_index: HashMap<usize, usize>,
     /// Panels written, so a looping parent chain in a tampered file cannot recurse forever.
     seen: HashSet<String>,
     root_phase: Option<&'p str>,
@@ -427,12 +430,13 @@ impl Schedules<'_> {
                 .unwrap_or_else(|| "--".into())
         };
 
-        let sheet_name = ordinal(depth);
-        let index = match self.sheets.iter().position(|s| s.name == sheet_name) {
+        let index = match self.sheet_index.get(&depth).copied() {
             Some(index) => index,
             None => {
-                self.sheets.push(Sheet::new(&sheet_name));
-                self.sheets.len() - 1
+                let index = self.sheets.len();
+                self.sheets.push(Sheet::new(&ordinal(depth)));
+                self.sheet_index.insert(depth, index);
+                index
             }
         };
         let sheet = &mut self.sheets[index];

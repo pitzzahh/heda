@@ -3,15 +3,21 @@
 //! (ties keep insertion order, as Array.prototype.sort is stable).
 
 use crate::model::Node;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Default, Clone)]
 pub struct Graph {
     nodes: HashMap<String, Node>,
     /// Insertion order: an update keeps a node's place, a re-insert goes last.
     order: HashMap<String, u64>,
+    /// The same insertion order indexed for `ids_in_order`, kept incrementally so a
+    /// snapshot does not sort every node.
+    by_order: BTreeMap<u64, String>,
     next_order: u64,
     children: HashMap<String, Vec<String>>,
+    /// The roots in insertion order, so `root()` is O(1) and root changes are
+    /// incremental instead of scanning every node on each edit.
+    roots: BTreeMap<u64, String>,
     /// The first root in insertion order, kept here so `root()` is O(1): the schedule
     /// pass asks for it once per node, and a scan per node is quadratic.
     root: Option<String>,
@@ -21,12 +27,27 @@ impl Graph {
     pub fn new(nodes: Vec<Node>) -> Self {
         let mut graph = Graph::default();
         for node in nodes {
-            graph.order.insert(node.id.clone(), graph.next_order);
+            let id = node.id.clone();
+            let order = graph.next_order;
             graph.next_order += 1;
-            graph.nodes.insert(node.id.clone(), node);
+            if let Some(old_order) = graph.order.insert(id.clone(), order) {
+                graph.by_order.remove(&old_order);
+                if graph
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|old| old.node_type == "root")
+                {
+                    graph.roots.remove(&old_order);
+                }
+            }
+            graph.by_order.insert(order, id.clone());
+            if node.node_type == "root" {
+                graph.roots.insert(order, id.clone());
+            }
+            graph.nodes.insert(id, node);
         }
+        graph.root = graph.roots.values().next().cloned();
         graph.index_children();
-        graph.refresh_root();
         graph
     }
 
@@ -44,28 +65,12 @@ impl Graph {
 
     /// Every node id in insertion order.
     pub fn ids_in_order(&self) -> Vec<&str> {
-        let mut ids: Vec<(u64, &str)> = self
-            .order
-            .iter()
-            .map(|(id, order)| (*order, id.as_str()))
-            .collect();
-        ids.sort_unstable();
-        ids.into_iter().map(|(_, id)| id).collect()
+        self.by_order.values().map(String::as_str).collect()
     }
 
     /// The first root in insertion order.
     pub fn root(&self) -> Option<&Node> {
         self.root.as_deref().and_then(|id| self.nodes.get(id))
-    }
-
-    /// Recomputes the cached first root; every change to the node set calls it.
-    fn refresh_root(&mut self) {
-        self.root = self
-            .nodes
-            .values()
-            .filter(|node| node.node_type == "root")
-            .min_by_key(|node| self.order[&node.id])
-            .map(|node| node.id.clone());
     }
 
     pub fn children<'a>(
@@ -82,74 +87,254 @@ impl Graph {
     /// Ids of `id` and every ancestor, nearest first. Bounded by the node count, so a
     /// looping parent chain in a tampered file cannot spin forever.
     pub fn ancestors_and_self(&self, id: &str) -> Vec<String> {
+        self.ancestors_and_self_all(&[id.to_owned()])
+    }
+
+    /// Every id and ancestor of `ids`, nearest first per chain, stopping where another
+    /// chain was already walked. One edit touching many nodes shares the ancestor walk
+    /// instead of repeating it up to the root for each node.
+    pub fn ancestors_and_self_all(&self, ids: &[String]) -> Vec<String> {
         let mut chain = Vec::new();
-        let mut current = Some(id.to_owned());
-        while let Some(id) = current {
-            if chain.len() > self.nodes.len() || chain.contains(&id) {
-                break;
+        let mut seen = HashSet::new();
+        for id in ids {
+            let mut current = Some(id.as_str());
+            while let Some(id) = current {
+                if !seen.insert(id) {
+                    break;
+                }
+                chain.push(id.to_owned());
+                current = self
+                    .nodes
+                    .get(id)
+                    .and_then(|node| node.parent_id.as_deref());
             }
-            current = self.nodes.get(&id).and_then(|node| node.parent_id.clone());
-            chain.push(id);
         }
         chain
     }
 
     /// Inserts or replaces nodes. An edit or an added node updates only its parent's
-    /// child list; a move rebuilds the whole index (moves are what can loop a chain).
+    /// child list, and only when the change can affect that list's order (a new node,
+    /// or a changed circuit number). A single move between anchored parents re-links
+    /// just the old and new parents' lists; interacting moves and moves that loop a
+    /// chain fall back to rebuilding the whole index.
     pub fn upsert(&mut self, nodes: Vec<Node>) {
-        let mut moved = false;
+        if nodes.is_empty() {
+            return;
+        }
+        let mut moved_count = 0usize;
+        let mut moved_id: Option<String> = None;
+        let mut moved_old_parent: Option<String> = None;
+        let mut moved_was_anchored = false;
         let mut added = Vec::new();
-        let mut parents = std::collections::HashSet::new();
+        let mut dirty_parents: HashSet<String> = HashSet::new();
         for node in nodes {
-            match self.nodes.get(&node.id) {
-                Some(old) => moved |= old.parent_id != node.parent_id,
+            let id = node.id.clone();
+            match self.nodes.get(&id).map(|old| {
+                (
+                    old.node_type.clone(),
+                    old.parent_id.clone(),
+                    old.circuit_number,
+                )
+            }) {
+                Some((old_type, old_parent, old_circuit)) => {
+                    if old_parent != node.parent_id {
+                        moved_count += 1;
+                        if moved_count == 1 {
+                            moved_id = Some(id.clone());
+                            moved_old_parent = old_parent.clone();
+                            moved_was_anchored = self.is_anchored(&id, &mut HashMap::new());
+                        }
+                    } else if old_circuit != node.circuit_number {
+                        // Only a circuit change reorders a list; a patch that touches
+                        // nothing order-relevant leaves its parent's list alone.
+                        if let Some(parent) = parent_of(&node) {
+                            if self
+                                .children
+                                .get(parent)
+                                .is_some_and(|list| list.iter().any(|child| child == &id))
+                            {
+                                dirty_parents.insert(parent.to_owned());
+                            }
+                        }
+                    }
+                    let order = self.order[&id];
+                    let is_root = node.node_type == "root";
+                    let was_root = old_type == "root";
+                    if was_root && !is_root {
+                        self.roots.remove(&order);
+                        if self.root.as_deref() == Some(id.as_str()) {
+                            self.root = self.roots.values().next().cloned();
+                        }
+                    } else if !was_root && is_root {
+                        self.roots.insert(order, id.clone());
+                        let earlier = match self.root.as_deref() {
+                            Some(current) => order < self.order[current],
+                            None => true,
+                        };
+                        if earlier {
+                            self.root = Some(id.clone());
+                        }
+                    }
+                }
                 None => {
-                    self.order.insert(node.id.clone(), self.next_order);
+                    let order = self.next_order;
                     self.next_order += 1;
-                    added.push(node.id.clone());
+                    self.order.insert(id.clone(), order);
+                    self.by_order.insert(order, id.clone());
+                    if node.node_type == "root" {
+                        self.roots.insert(order, id.clone());
+                        if self.root.is_none() {
+                            self.root = Some(id.clone());
+                        }
+                    }
+                    added.push(id.clone());
                 }
             }
-            parents.extend(parent_of(&node).map(str::to_owned));
-            self.nodes.insert(node.id.clone(), node);
+            self.nodes.insert(id, node);
         }
-        self.refresh_root();
-        if moved {
-            return self.index_children();
+        if moved_count > 0 {
+            // One anchored move whose new chain stays anchored: only the moved node's
+            // entry in its old/new parents' lists changes (its subtree's lists do
+            // not), so re-link those two lists instead of rebuilding every list.
+            // Anything interacting or loop-forming rebuilds, as before.
+            let fast = moved_count == 1
+                && moved_was_anchored
+                && moved_id.as_ref().is_some_and(|mid| {
+                    let new_parent = self.nodes.get(mid).and_then(parent_of).map(str::to_owned);
+                    self.chain_ends_without(new_parent.as_deref(), mid)
+                        && match &moved_old_parent {
+                            None => true,
+                            Some(old) => self
+                                .children
+                                .get(old)
+                                .is_some_and(|list| list.iter().any(|child| child == mid)),
+                        }
+                });
+            if !fast {
+                return self.index_children();
+            }
+            let mid = moved_id.expect("one moved node");
+            if let Some(old) = &moved_old_parent {
+                if let Some(list) = self.children.get_mut(old) {
+                    if let Some(position) = list.iter().position(|child| child == &mid) {
+                        list.remove(position);
+                    }
+                }
+            }
+            if let Some(new_parent) = self.nodes.get(&mid).and_then(parent_of).map(str::to_owned) {
+                self.insert_child_sorted(&new_parent, &mid);
+            }
         }
         let mut anchored = HashMap::new();
-        let links: Vec<(String, String)> = added
-            .iter()
-            .filter_map(|id| {
-                let parent = parent_of(&self.nodes[id])?;
-                self.is_anchored(id, &mut anchored)
-                    .then(|| (parent.to_owned(), id.clone()))
-            })
-            .collect();
-        for (parent, id) in links {
-            self.children.entry(parent).or_default().push(id);
+        let mut links: HashMap<String, Vec<String>> = HashMap::new();
+        for id in &added {
+            if let Some(parent) = parent_of(&self.nodes[id]) {
+                if self.is_anchored(id, &mut anchored) {
+                    links.entry(parent.to_owned()).or_default().push(id.clone());
+                }
+            }
         }
-        for parent in parents {
+        for (parent, ids) in links {
+            dirty_parents.remove(&parent);
+            if ids.len() == 1 {
+                // One addition: binary-insert it (the common add-one-circuit edit)
+                // instead of re-sorting the parent's whole list.
+                self.insert_child_sorted(&parent, &ids[0]);
+            } else {
+                self.children.entry(parent.clone()).or_default().extend(ids);
+                self.sort_children(&parent);
+            }
+        }
+        for parent in dirty_parents {
             self.sort_children(&parent);
         }
     }
 
+    /// Whether the parent chain from `start` (inclusive) ends without passing through
+    /// `forbidden` or repeating a node.
+    fn chain_ends_without(&self, start: Option<&str>, forbidden: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut current = start;
+        while let Some(id) = current {
+            if id == forbidden || !seen.insert(id) {
+                return false;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                return true;
+            };
+            current = node
+                .parent_id
+                .as_deref()
+                .filter(|parent| !parent.is_empty());
+        }
+        true
+    }
+
+    /// Inserts `id` into `parent`'s child list at its sorted place (the same
+    /// `(circuit_number, insertion order)` key `sort_children` uses).
+    fn insert_child_sorted(&mut self, parent: &str, id: &str) {
+        let (circuit, order) = (self.nodes[id].circuit_number.unwrap_or(0.0), self.order[id]);
+        let list = self.children.entry(parent.to_owned()).or_default();
+        let position = list.partition_point(|existing| {
+            let other = self.nodes[existing].circuit_number.unwrap_or(0.0);
+            match other
+                .partial_cmp(&circuit)
+                .unwrap_or(std::cmp::Ordering::Equal)
+            {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => self.order[existing] < order,
+            }
+        });
+        list.insert(position, id.to_owned());
+    }
+
     pub fn remove(&mut self, ids: &[String]) {
-        let mut unlinked = false;
+        if ids.is_empty() {
+            return;
+        }
+        let mut removed: HashSet<&str> = HashSet::new();
+        let mut parents: HashMap<String, usize> = HashMap::new();
         for id in ids {
-            self.order.remove(id);
+            if !removed.insert(id.as_str()) {
+                continue;
+            }
+            let order = self.order.remove(id);
             let Some(node) = self.nodes.remove(id) else {
+                if let Some(order) = order {
+                    self.by_order.remove(&order);
+                    self.roots.remove(&order);
+                }
                 continue;
             };
-            let siblings = parent_of(&node).and_then(|parent| self.children.get_mut(parent));
-            match siblings.and_then(|list| Some((list.iter().position(|c| c == id)?, list))) {
-                Some((index, list)) => {
-                    list.remove(index);
+            if let Some(order) = order {
+                self.by_order.remove(&order);
+                if node.node_type == "root" {
+                    self.roots.remove(&order);
+                    if self.root.as_deref() == Some(id.as_str()) {
+                        self.root = self.roots.values().next().cloned();
+                    }
                 }
-                // Not linked: it sat on a loop, whose other nodes may now be anchored.
-                None => unlinked |= parent_of(&node).is_some(),
+            }
+            if let Some(parent) = parent_of(&node) {
+                *parents.entry(parent.to_owned()).or_default() += 1;
             }
         }
-        self.refresh_root();
+        // Removing them from their parents' lists in one pass keeps each touched list
+        // scanned once. A removed node absent from its parent's list sat on a loop, whose
+        // other nodes may now be anchored, so the index is rebuilt.
+        let mut unlinked = false;
+        for (parent, expected) in parents {
+            let removed_here = match self.children.get_mut(&parent) {
+                Some(list) => {
+                    let before = list.len();
+                    list.retain(|id| !removed.contains(id.as_str()));
+                    before - list.len()
+                }
+                None => 0,
+            };
+            unlinked |= removed_here != expected;
+        }
         if unlinked {
             self.index_children();
         }
@@ -204,13 +389,14 @@ impl Graph {
     /// missing one) instead of looping. Answers are memoized in `known`.
     fn is_anchored<'a>(&'a self, id: &'a str, known: &mut HashMap<&'a str, bool>) -> bool {
         let mut chain: Vec<&str> = Vec::new();
+        let mut in_chain: HashSet<&str> = HashSet::new();
         let mut current = Some(id);
         let answer = loop {
             let Some(id) = current else { break true };
             if let Some(&answer) = known.get(id) {
                 break answer;
             }
-            if chain.contains(&id) {
+            if !in_chain.insert(id) {
                 break false;
             }
             chain.push(id);
@@ -228,13 +414,20 @@ impl Graph {
 
     /// Every node below the root, each before its subtree, children in order.
     pub fn preorder(&self, root: &Node) -> Vec<&Node> {
-        let mut order = Vec::new();
-        let mut stack: Vec<&Node> = self.children(&root.id).rev().collect();
-        while let Some(node) = stack.pop() {
-            order.push(node);
-            stack.extend(self.children(&node.id).rev());
-        }
-        order
+        self.preorder_iter(root).collect()
+    }
+
+    /// The same preorder, lazily: a consumer that stops after the first few nodes
+    /// (the service-minimum count, the A3 load scan) does not pay for the whole
+    /// subtree vec.
+    pub fn preorder_iter<'a>(&'a self, root: &Node) -> impl Iterator<Item = &'a Node> + 'a {
+        let graph = self;
+        let mut stack: Vec<&Node> = graph.children(&root.id).rev().collect();
+        std::iter::from_fn(move || {
+            let node = stack.pop()?;
+            stack.extend(graph.children(&node.id).rev());
+            Some(node)
+        })
     }
 }
 
@@ -285,5 +478,205 @@ mod tests {
         // ...and one that becomes a root is found again.
         graph.upsert(vec![node("other", "root")]);
         assert_eq!(root_id(&graph), Some("other"));
+    }
+
+    #[test]
+    fn root_switches_in_insertion_order_when_a_node_changes_type() {
+        let mut graph = Graph::new(vec![
+            node("first", "panel"),
+            node("second", "root"),
+            node("third", "root"),
+        ]);
+        assert_eq!(root_id(&graph), Some("second"));
+
+        // An earlier node becomes a root: it takes the place its insertion order gives.
+        graph.upsert(vec![node("first", "root")]);
+        assert_eq!(root_id(&graph), Some("first"));
+
+        // Demoting the current root falls to the next root in insertion order.
+        graph.upsert(vec![node("second", "panel")]);
+        assert_eq!(root_id(&graph), Some("first"));
+        graph.upsert(vec![node("first", "panel")]);
+        assert_eq!(root_id(&graph), Some("third"));
+    }
+
+    #[test]
+    fn ids_in_order_follows_updates_reinserts_and_removals() {
+        let mut graph = Graph::new(vec![
+            node("a", "panel"),
+            node("b", "load"),
+            node("c", "panel"),
+        ]);
+        assert_eq!(graph.ids_in_order(), ["a", "b", "c"]);
+
+        // An update keeps the node's place.
+        graph.upsert(vec![node("a", "panel")]);
+        assert_eq!(graph.ids_in_order(), ["a", "b", "c"]);
+
+        // A removed id that is inserted again goes last.
+        graph.remove(&["b".to_owned()]);
+        assert_eq!(graph.ids_in_order(), ["a", "c"]);
+        graph.upsert(vec![node("b", "load")]);
+        assert_eq!(graph.ids_in_order(), ["a", "c", "b"]);
+
+        // Duplicate and unknown removals are harmless.
+        graph.remove(&["a".to_owned(), "a".to_owned(), "missing".to_owned()]);
+        assert_eq!(graph.ids_in_order(), ["c", "b"]);
+    }
+
+    #[test]
+    fn empty_upserts_and_removals_leave_the_graph_as_it_was() {
+        let root = node("root", "root");
+        let child: Node =
+            serde_json::from_value(json!({ "id": "p", "node_type": "panel", "parent_id": "root" }))
+                .unwrap();
+        let mut graph = Graph::new(vec![root, child]);
+        graph.upsert(Vec::new());
+        graph.remove(&[]);
+        assert_eq!(root_id(&graph), Some("root"));
+        assert_eq!(graph.ids_in_order(), ["root", "p"]);
+        assert_eq!(
+            graph
+                .children("root")
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["p"]
+        );
+    }
+
+    #[test]
+    fn removing_many_children_keeps_the_other_children_in_order() {
+        let root = node("root", "root");
+        let child = |id: &str, circuit: f64| -> Node {
+            serde_json::from_value(json!({
+                "id": id, "node_type": "panel", "parent_id": "root", "circuit_number": circuit
+            }))
+            .unwrap()
+        };
+        let mut graph = Graph::new(vec![
+            root,
+            child("a", 1.0),
+            child("b", 2.0),
+            child("c", 3.0),
+            child("d", 4.0),
+        ]);
+        graph.remove(&["a".to_owned(), "c".to_owned()]);
+        assert_eq!(
+            graph
+                .children("root")
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "d"]
+        );
+    }
+
+    #[test]
+    fn breaking_a_parent_loop_relinks_the_nodes_below_it() {
+        let parented = |id: &str, parent: &str| -> Node {
+            serde_json::from_value(json!({
+                "id": id, "node_type": "panel", "parent_id": parent
+            }))
+            .unwrap()
+        };
+        let mut graph = Graph::new(vec![
+            node("root", "root"),
+            parented("a", "b"),
+            parented("b", "a"),
+            parented("c", "b"),
+        ]);
+        assert!(graph.children("a").next().is_none());
+        assert!(graph.children("b").next().is_none());
+
+        graph.remove(&["a".to_owned()]);
+        assert_eq!(
+            graph
+                .children("b")
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["c"]
+        );
+    }
+
+    #[test]
+    fn moving_one_panel_relinks_only_its_old_and_new_parents() {
+        let circuit = |id: &str, parent: &str, number: f64| -> Node {
+            serde_json::from_value(json!({
+                "id": id, "node_type": "panel", "parent_id": parent, "circuit_number": number
+            }))
+            .unwrap()
+        };
+        fn ids<'a>(graph: &'a Graph, parent: &str) -> Vec<&'a str> {
+            graph
+                .children(parent)
+                .map(|node| node.id.as_str())
+                .collect()
+        }
+        let mut graph = Graph::new(vec![
+            node("root", "root"),
+            circuit("a", "root", 1.0),
+            circuit("b", "root", 2.0),
+            circuit("x", "a", 2.0),
+            circuit("y", "a", 1.0),
+            circuit("w", "x", 1.0),
+            circuit("z", "b", 1.0),
+        ]);
+        assert_eq!(ids(&graph, "a"), ["y", "x"]);
+
+        // Move x (with its subtree) from a to b: only a's and b's lists change.
+        graph.upsert(vec![circuit("x", "b", 2.0)]);
+        assert_eq!(ids(&graph, "a"), ["y"]);
+        assert_eq!(ids(&graph, "b"), ["z", "x"]);
+        assert_eq!(ids(&graph, "x"), ["w"]);
+
+        // A circuit-number change re-sorts its parent; the fast move path is not used.
+        graph.upsert(vec![circuit("z", "b", 9.0)]);
+        assert_eq!(ids(&graph, "b"), ["x", "z"]);
+    }
+
+    #[test]
+    fn moving_a_panel_below_itself_unlinks_the_loop() {
+        let parented = |id: &str, parent: &str| -> Node {
+            serde_json::from_value(json!({
+                "id": id, "node_type": "panel", "parent_id": parent
+            }))
+            .unwrap()
+        };
+        let mut graph = Graph::new(vec![
+            node("root", "root"),
+            parented("a", "root"),
+            parented("x", "a"),
+        ]);
+        graph.upsert(vec![parented("a", "x")]);
+        assert!(graph.children("root").next().is_none());
+        assert!(graph.children("a").next().is_none());
+        assert!(graph.children("x").next().is_none());
+    }
+
+    #[test]
+    fn batch_ancestors_walk_each_shared_chain_once() {
+        let parented = |id: &str, parent: &str| -> Node {
+            serde_json::from_value(json!({
+                "id": id, "node_type": "panel", "parent_id": parent
+            }))
+            .unwrap()
+        };
+        let graph = Graph::new(vec![
+            node("root", "root"),
+            parented("a", "root"),
+            parented("b", "a"),
+            parented("c", "a"),
+            parented("x", "y"),
+            parented("y", "x"),
+        ]);
+        // b and c share a and root: each appears once, after the first chain that reaches it.
+        assert_eq!(
+            graph.ancestors_and_self_all(&["b".to_owned(), "c".to_owned(), "b".to_owned()]),
+            ["b", "a", "root", "c"]
+        );
+        // A looping chain stops at the repeat instead of spinning.
+        assert_eq!(
+            graph.ancestors_and_self_all(&["x".to_owned(), "y".to_owned()]),
+            ["x", "y"]
+        );
     }
 }

@@ -15,7 +15,7 @@
 //! - Panelboards, with their main rating and how many circuits they hold.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row, LoadMemo};
 use crate::model::Node;
 use crate::num;
 use crate::riser::phase_label;
@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireUse {
     /// Phase and neutral conductors.
@@ -90,7 +90,7 @@ pub struct Bom {
 pub fn bill_of_materials(
     graph: &Graph,
     docs: &HashMap<String, Value>,
-    rows: &mut HashMap<String, LoadRow>,
+    rows: &mut LoadMemo,
     node_id: &str,
 ) -> Result<Bom, String> {
     let top = graph.get(node_id).ok_or("Node not found")?;
@@ -103,6 +103,9 @@ pub fn bill_of_materials(
     let mut wires: Vec<Wire> = Vec::new();
     let mut breakers: Vec<Breaker> = Vec::new();
     let mut conduits: Vec<ConduitRun> = Vec::new();
+    let mut wire_index: HashMap<(WireUse, u64, String), usize> = HashMap::new();
+    let mut breaker_index: HashMap<(u64, u64, String), usize> = HashMap::new();
+    let mut conduit_index: HashMap<(u64, String), usize> = HashMap::new();
 
     let mut panels: Vec<&Node> = Vec::new();
     if is_panel(top) {
@@ -114,7 +117,13 @@ pub fn bill_of_materials(
     for node in &circuits {
         let row = load_row(graph, node, rows);
         let poles = text(&node.id, "pole").unwrap_or_default();
-        add_breaker(&mut breakers, row.at, row.ampere_frames, poles);
+        add_breaker(
+            &mut breakers,
+            &mut breaker_index,
+            row.at,
+            row.ampere_frames,
+            poles,
+        );
 
         let Some(length) = sizing::overridden(node.overrided_length)
             .or(node.length)
@@ -128,6 +137,7 @@ pub fn bill_of_materials(
         if row.conductor_size.is_finite() && row.conductor_size > 0.0 {
             add_wire(
                 &mut wires,
+                &mut wire_index,
                 WireUse::Conductor,
                 row.conductor_size,
                 node.conductor_insulation.clone().unwrap_or_default(),
@@ -139,6 +149,7 @@ pub fn bill_of_materials(
         match row.egc_size {
             Egc::Size(size) if size > 0.0 => add_wire(
                 &mut wires,
+                &mut wire_index,
                 WireUse::Egc,
                 size,
                 text(&node.id, "egc_insulation").unwrap_or_default(),
@@ -149,16 +160,18 @@ pub fn bill_of_materials(
         match row.conduit_size {
             Conduit::Size(size) if size > 0.0 => {
                 let conduit_type = node.conduit_type.clone().unwrap_or_default();
-                match conduits
-                    .iter_mut()
-                    .find(|c| c.size == size && c.conduit_type == conduit_type)
-                {
-                    Some(run) => run.length += length,
-                    None => conduits.push(ConduitRun {
-                        size,
-                        conduit_type,
-                        length,
-                    }),
+                let key = (size.to_bits(), conduit_type.clone());
+                match conduit_index.get(&key).copied() {
+                    Some(position) => conduits[position].length += length,
+                    None => {
+                        let position = conduits.len();
+                        conduit_index.insert(key, position);
+                        conduits.push(ConduitRun {
+                            size,
+                            conduit_type,
+                            length,
+                        });
+                    }
                 }
             }
             _ => sized = false,
@@ -177,7 +190,13 @@ pub fn bill_of_materials(
         // A top panel fed from the supply is not among `circuits`, so its main is counted here.
         if fed_by_panel || panel.id == top.id {
             let poles = text(&panel.id, "pole").unwrap_or_default();
-            add_breaker(&mut breakers, row.at, row.ampere_frames, poles);
+            add_breaker(
+                &mut breakers,
+                &mut breaker_index,
+                row.at,
+                row.ampere_frames,
+                poles,
+            );
         }
         bom.panelboards.push(Panelboard {
             name: panel
@@ -223,36 +242,64 @@ fn is_panel(node: &Node) -> bool {
     node.node_type == "panel"
 }
 
-fn add_wire(wires: &mut Vec<Wire>, use_: WireUse, size: f64, insulation: String, length: f64) {
-    match wires
-        .iter_mut()
-        .find(|w| w.use_ == use_ && w.size == size && w.insulation == insulation)
-    {
-        Some(wire) => wire.length += length,
-        None => wires.push(Wire {
-            use_,
-            size,
-            insulation,
-            length,
-        }),
+fn add_wire(
+    wires: &mut Vec<Wire>,
+    index: &mut HashMap<(WireUse, u64, String), usize>,
+    use_: WireUse,
+    size: f64,
+    insulation: String,
+    length: f64,
+) {
+    let key = (use_, size.to_bits(), insulation.clone());
+    match index.get(&key).copied() {
+        Some(position) => wires[position].length += length,
+        None => {
+            let position = wires.len();
+            index.insert(key, position);
+            wires.push(Wire {
+                use_,
+                size,
+                insulation,
+                length,
+            });
+        }
     }
 }
 
-fn add_breaker(breakers: &mut Vec<Breaker>, at: f64, af: f64, poles: String) {
+fn add_breaker(
+    breakers: &mut Vec<Breaker>,
+    index: &mut HashMap<(u64, u64, String), usize>,
+    at: f64,
+    af: f64,
+    poles: String,
+) {
     if !(at.is_finite() && at > 0.0) {
         return;
     }
-    match breakers
-        .iter_mut()
-        .find(|b| b.at == at && b.af == af && b.poles == poles)
-    {
-        Some(breaker) => breaker.count += 1,
-        None => breakers.push(Breaker {
+    // `==` treats ±0.0 as equal and NaN as unequal to everything; keep that keying.
+    let key = if af.is_nan() {
+        None
+    } else {
+        let af_bits = if af == 0.0 {
+            0.0_f64.to_bits()
+        } else {
+            af.to_bits()
+        };
+        Some((at.to_bits(), af_bits, poles.clone()))
+    };
+    if let Some(position) = key.as_ref().and_then(|key| index.get(key).copied()) {
+        breakers[position].count += 1;
+    } else {
+        let position = breakers.len();
+        if let Some(key) = key {
+            index.insert(key, position);
+        }
+        breakers.push(Breaker {
             at,
             af,
             poles,
             count: 1,
-        }),
+        });
     }
 }
 

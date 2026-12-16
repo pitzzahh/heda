@@ -18,6 +18,7 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use std::collections::HashSet;
 
 pub const ITERATIONS: u32 = 1000;
 
@@ -75,12 +76,11 @@ pub fn is_envelope(raw: &str) -> bool {
 /// Tries each salt in order; the first whose HMAC matches decides the outcome.
 pub fn decrypt(raw: &str, passphrase: &str, salts: &[String]) -> Result<Plain, Refusal> {
     let envelope = decode_envelope(raw)?;
-    let mut tried: Vec<&str> = Vec::new();
+    let mut tried: HashSet<&str> = HashSet::new();
     for salt in salts {
-        if salt.is_empty() || tried.contains(&salt.as_str()) {
+        if salt.is_empty() || !tried.insert(salt) {
             continue;
         }
-        tried.push(salt);
         let key = derive_key_hex(passphrase, salt);
         let mut mac = HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC takes any key");
         mac.update(envelope.signed.as_bytes());

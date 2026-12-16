@@ -253,9 +253,11 @@ fn supply_error_takes_single_phase_circuits_anywhere() {
 #[test]
 fn supply_error_keeps_a_panel_wye_while_it_feeds_three_phase_circuits() {
     let (wye, one) = (panel(names::THREE_PHASE_WYE), panel(names::ONE_PHASE));
-    let error = supply_error(&one, Some(&wye), &[load(THREE_P_MOTOR_RATED_CURRENT)]);
+    let motor = load(THREE_P_MOTOR_RATED_CURRENT);
+    let error = supply_error(&one, Some(&wye), &[&motor]);
     assert!(error.unwrap().contains("stay three-phase"));
-    assert_eq!(supply_error(&one, Some(&wye), &[load(LIGHTING_LOAD)]), None);
+    let lighting = load(LIGHTING_LOAD);
+    assert_eq!(supply_error(&one, Some(&wye), &[&lighting]), None);
 }
 
 #[test]

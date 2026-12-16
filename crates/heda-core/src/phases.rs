@@ -407,7 +407,11 @@ pub fn panel_totals(panel: &Node, circuits: &[CircuitTotal]) -> PanelTotals {
 /// and a delta panel a 230 V delta one, since heda models no transformer between them;
 /// a single-phase panel (230 V, on a phase or a line pair) goes anywhere but has only
 /// one phase to give its circuits.
-pub fn supply_error(node: &Node, parent: Option<&Node>, children: &[Node]) -> Option<&'static str> {
+pub fn supply_error(
+    node: &Node,
+    parent: Option<&Node>,
+    children: &[&Node],
+) -> Option<&'static str> {
     let supply = supply_of(parent);
     match Supply::of(node.panel_phase()) {
         Supply::Wye if supply != Supply::Wye => {
@@ -421,7 +425,9 @@ pub fn supply_error(node: &Node, parent: Option<&Node>, children: &[Node]) -> Op
     if is_three_phase_circuit(node) && supply == Supply::OnePhase {
         return Some("A three-phase circuit needs a three-phase supply.");
     }
-    if supply_of(Some(node)) == Supply::OnePhase && children.iter().any(is_three_phase_circuit) {
+    if supply_of(Some(node)) == Supply::OnePhase
+        && children.iter().copied().any(is_three_phase_circuit)
+    {
         return Some("This panel feeds three-phase circuits, so it must stay three-phase.");
     }
     None

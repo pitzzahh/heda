@@ -2,7 +2,7 @@
 //! `src/lib/db/queries/voltage-drop-core.ts`.
 
 use crate::graph::Graph;
-use crate::load_schedule::{load_row, LoadRow};
+use crate::load_schedule::{load_row_cow, LoadMemo, LoadRow};
 use crate::num;
 use crate::sizing::{SQRT_3, WYE_LINE_VOLTAGE, WYE_PHASE_VOLTAGE};
 use crate::tables::{effective_z_at, Conduit};
@@ -35,7 +35,7 @@ pub struct VoltageDropRow {
 }
 
 /// One row per node in preorder (each node, then its subtree).
-pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<VoltageDropRow> {
+pub fn voltage_drops(graph: &Graph, memo: &mut LoadMemo) -> Vec<VoltageDropRow> {
     let Some(root) = graph.root() else {
         return Vec::new();
     };
@@ -45,7 +45,7 @@ pub fn voltage_drops(graph: &Graph, memo: &mut HashMap<String, LoadRow>) -> Vec<
     let mut end_fraction: HashMap<&str, (f64, Option<String>)> = HashMap::new();
     let mut rows = Vec::new();
     for node in graph.preorder(root) {
-        let computed = load_row(graph, node, memo);
+        let computed = load_row_cow(graph, node, memo);
         let parent = node.parent_id.as_deref().and_then(|id| graph.get(id));
         // Parents come first in preorder; the root adds nothing.
         let (parent_end_fraction, parent_unknown) = node
