@@ -121,9 +121,8 @@ impl Metrics {
         let mut line_em = 0.0_f32;
         let trail = sep.trim_end();
         for word in text.split(sep) {
-            let word_em = self.em_width(word, bold);
             let candidate_em = if line.is_empty() {
-                word_em
+                self.em_width(word, bold)
             } else {
                 let mut em = line_em;
                 for advance in self.glyphs(sep, bold).map(|(.., advance)| advance) {
@@ -137,7 +136,8 @@ impl Metrics {
             if !line.is_empty() && f64::from(candidate_em) * size > width {
                 // A list keeps its comma at the end of the broken line.
                 lines.push(std::mem::replace(&mut line, word.to_string()) + trail);
-                line_em = word_em;
+                // Summed from zero, as a fresh line's own measure is.
+                line_em = self.em_width(word, bold);
             } else {
                 if !line.is_empty() {
                     line.push_str(sep);
