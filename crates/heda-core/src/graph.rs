@@ -21,10 +21,6 @@ pub struct Graph {
     /// The first root in insertion order, kept here so `root()` is O(1): the schedule
     /// pass asks for it once per node, and a scan per node is quadratic.
     root: Option<String>,
-    /// Load nodes (`load_data` without `panel_data`), kept incrementally so the
-    /// schedule's single-dwelling and service-minimum checks do not walk the tree per
-    /// row or per edit.
-    loads: HashSet<String>,
 }
 
 impl Graph {
@@ -36,21 +32,17 @@ impl Graph {
             graph.next_order += 1;
             if let Some(old_order) = graph.order.insert(id.clone(), order) {
                 graph.by_order.remove(&old_order);
-                if let Some(old) = graph.nodes.get(&id) {
-                    if old.node_type == "root" {
-                        graph.roots.remove(&old_order);
-                    }
-                    if is_load(old) {
-                        graph.loads.remove(&id);
-                    }
+                if graph
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|old| old.node_type == "root")
+                {
+                    graph.roots.remove(&old_order);
                 }
             }
             graph.by_order.insert(order, id.clone());
             if node.node_type == "root" {
                 graph.roots.insert(order, id.clone());
-            }
-            if is_load(&node) {
-                graph.loads.insert(id.clone());
             }
             graph.nodes.insert(id, node);
         }
@@ -79,11 +71,6 @@ impl Graph {
     /// The first root in insertion order.
     pub fn root(&self) -> Option<&Node> {
         self.root.as_deref().and_then(|id| self.nodes.get(id))
-    }
-
-    /// Every load node (`load_data` without `panel_data`), in no particular order.
-    pub fn loads(&self) -> impl Iterator<Item = &Node> + '_ {
-        self.loads.iter().filter_map(|id| self.nodes.get(id))
     }
 
     pub fn children<'a>(
@@ -147,10 +134,9 @@ impl Graph {
                     old.node_type.clone(),
                     old.parent_id.clone(),
                     old.circuit_number,
-                    is_load(old),
                 )
             }) {
-                Some((old_type, old_parent, old_circuit, old_load)) => {
+                Some((old_type, old_parent, old_circuit)) => {
                     if old_parent != node.parent_id {
                         moved_count += 1;
                         if moved_count == 1 {
@@ -189,14 +175,6 @@ impl Graph {
                             self.root = Some(id.clone());
                         }
                     }
-                    let new_load = is_load(&node);
-                    if old_load != new_load {
-                        if new_load {
-                            self.loads.insert(id.clone());
-                        } else {
-                            self.loads.remove(&id);
-                        }
-                    }
                 }
                 None => {
                     let order = self.next_order;
@@ -208,9 +186,6 @@ impl Graph {
                         if self.root.is_none() {
                             self.root = Some(id.clone());
                         }
-                    }
-                    if is_load(&node) {
-                        self.loads.insert(id.clone());
                     }
                     added.push(id.clone());
                 }
@@ -341,9 +316,6 @@ impl Graph {
                     }
                 }
             }
-            if is_load(&node) {
-                self.loads.remove(id);
-            }
             if let Some(parent) = parent_of(&node) {
                 *parents.entry(parent.to_owned()).or_default() += 1;
             }
@@ -463,10 +435,6 @@ fn parent_of(node: &Node) -> Option<&str> {
     node.parent_id.as_deref().filter(|id| !id.is_empty())
 }
 
-fn is_load(node: &Node) -> bool {
-    node.load_data.is_some() && node.panel_data.is_none()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,44 +542,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["p"]
         );
-    }
-
-    fn load_node(id: &str) -> Node {
-        serde_json::from_value(json!({
-            "id": id, "node_type": "load", "parent_id": "root", "circuit_number": 1.0,
-            "load_data": { "load_type": "convenience_outlet", "quantity": 1, "varies": 180.0 }
-        }))
-        .unwrap()
-    }
-
-    fn panel_node(id: &str) -> Node {
-        serde_json::from_value(json!({
-            "id": id, "node_type": "panel", "parent_id": "root", "circuit_number": 1.0,
-            "panel_data": { "name": id, "phase": "one_phase", "ambient_temperature": 30 }
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn load_index_follows_upserts_and_removals() {
-        let mut graph = Graph::new(vec![node("root", "root"), load_node("l")]);
-        let loads = |graph: &Graph| {
-            let mut ids: Vec<String> = graph.loads().map(|node| node.id.clone()).collect();
-            ids.sort_unstable();
-            ids
-        };
-        assert_eq!(loads(&graph), ["l"]);
-
-        // Replacing the node with a panel takes it out of the load index.
-        graph.upsert(vec![panel_node("l")]);
-        assert!(loads(&graph).is_empty());
-
-        // And turning it back into a load puts it back.
-        graph.upsert(vec![load_node("l")]);
-        assert_eq!(loads(&graph), ["l"]);
-
-        graph.remove(&["l".to_owned()]);
-        assert!(loads(&graph).is_empty());
     }
 
     #[test]

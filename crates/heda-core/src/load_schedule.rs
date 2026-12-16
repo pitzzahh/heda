@@ -380,6 +380,7 @@ struct Derived {
     top_dwelling_root: HashMap<String, Option<String>>,
     service_ratings: HashMap<String, Option<f64>>,
     first_panels: HashMap<String, Option<String>>,
+    single_dwelling: Option<Option<String>>,
 }
 
 /// Per-parent facts the schedule helpers read repeatedly: the children of one panel are
@@ -717,7 +718,7 @@ fn own_row<'g>(graph: &'g Graph, circuit: Circuit<'g>, memo: &mut LoadMemo) -> L
     let dwelling_circuit = load_data
         .and_then(|d| d.dwelling_circuit.as_deref())
         .is_some_and(|c| sizing::DWELLING_CIRCUITS.contains(&c))
-        || single_dwelling_circuit(graph).is_some_and(|only| only.id == node.id);
+        || single_dwelling_id(graph, memo) == Some(node.id.as_str());
     let outlets = load_data.and_then(|d| d.quantity).unwrap_or(0.0);
     let motor = sizing::is_motor(load_type);
     // A motor row is that many motors on one branch circuit (4.30.4.3); a quantity that is
@@ -1842,27 +1843,23 @@ pub fn single_dwelling_circuit(graph: &Graph) -> Option<&Node> {
             .and_then(|f| f.small_dwelling)
             == Some(true)
     })?;
-    let mut loads = graph.loads().filter(|node| node.id != root.id);
-    let only = loads.next()?;
-    if loads.next().is_some() {
-        return None;
+    // Walked from the root, so a load outside its tree (a missing parent, a loop, a
+    // second root) never counts; it stops at the second load.
+    let mut loads = graph
+        .preorder_iter(root)
+        .filter(|node| node.load_data.is_some() && node.panel_data.is_none());
+    match (loads.next(), loads.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
     }
-    // Verify the one load is in the root's tree, not merely elsewhere in the graph.
-    let mut seen = HashSet::new();
-    let mut current = only;
-    loop {
-        let parent = current
-            .parent_id
-            .as_deref()
-            .filter(|parent| !parent.is_empty())?;
-        if parent == root.id {
-            return Some(only);
-        }
-        if !seen.insert(parent) {
-            return None;
-        }
-        current = graph.get(parent)?;
-    }
+}
+
+/// `single_dwelling_circuit`'s id, once per graph state: every load row asks for it.
+fn single_dwelling_id<'m>(graph: &Graph, memo: &'m mut LoadMemo) -> Option<&'m str> {
+    memo.derived
+        .single_dwelling
+        .get_or_insert_with(|| single_dwelling_circuit(graph).map(|node| node.id.clone()))
+        .as_deref()
 }
 
 /// The least rating of `panel`'s main when it is the service disconnecting means: the
@@ -1938,32 +1935,20 @@ pub fn service_minimum_rating(graph: &Graph, supply: &Node) -> Option<f64> {
     if !is_service {
         return None;
     }
-    // The first root's loads are all its descendants in a well-formed project, so the
-    // maintained load index answers this without walking the tree per panel row.
-    let first_root = graph.root().is_some_and(|root| root.id == supply.id);
+    // Walked from the supply, so a load outside its tree (a missing parent, a loop, a
+    // second root) never counts; only the first three loads decide.
     let mut count = 0usize;
     let mut all_two = true;
-    if first_root {
-        for node in graph.loads().filter(|node| node.id != supply.id) {
-            count += 1;
-            if count > 2 {
-                all_two = false;
-                break;
-            }
-            all_two &= node.conductor_qty == Some(2.0);
+    for node in graph
+        .preorder_iter(supply)
+        .filter(|node| node.load_data.is_some() && node.panel_data.is_none())
+    {
+        count += 1;
+        if count > 2 {
+            all_two = false;
+            break;
         }
-    } else {
-        for node in graph
-            .preorder_iter(supply)
-            .filter(|node| node.load_data.is_some() && node.panel_data.is_none())
-        {
-            count += 1;
-            if count > 2 {
-                all_two = false;
-                break;
-            }
-            all_two &= node.conductor_qty == Some(2.0);
-        }
+        all_two &= node.conductor_qty == Some(2.0);
     }
     let form = supply.highest_unit_form.as_ref();
     Some(if count <= 1 {

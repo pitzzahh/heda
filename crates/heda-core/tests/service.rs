@@ -97,6 +97,50 @@ fn a_one_circuit_dwelling_needs_20_a() {
     assert_eq!(main_at(nodes, "SP"), 30.0);
 }
 
+/// Loads outside the service's tree: two whose parent is missing (a tampered or broken
+/// file), or two under a second root.
+fn strays() -> [Vec<Value>; 2] {
+    [
+        vec![
+            load("x", "missing", 1.0, 2.0),
+            load("y", "missing", 2.0, 2.0),
+        ],
+        vec![
+            json!({ "id": "r2", "node_type": "root" }),
+            load("x", "r2", 1.0, 2.0),
+            load("y", "r2", 2.0, 2.0),
+        ],
+    ]
+}
+
+#[test]
+fn loads_outside_the_service_tree_do_not_count_toward_its_minimum() {
+    // (A): the service still feeds one branch circuit, so 15 A, not (E)'s 60 A.
+    for stray in strays() {
+        let mut nodes = vec![root(None), panel("SP", 1.0), load("a", "SP", 1.0, 3.0)];
+        nodes.extend(stray);
+        assert_eq!(main_at(nodes, "SP"), 15.0);
+    }
+}
+
+#[test]
+fn loads_outside_the_tree_leave_a_small_dwelling_on_its_single_circuit() {
+    // (B) and 2.10.1.11(C)(5): the dwelling's one circuit stays its single circuit.
+    let mut dwelling = root(None);
+    dwelling["highest_unit_form"]["small_dwelling"] = json!(true);
+    let base = vec![dwelling, panel("SP", 1.0), load("a", "SP", 1.0, 2.0)];
+    let mut session = Session::default();
+    let alone = session.open(json!({}), base.clone()).unwrap().rows;
+    for stray in strays() {
+        let mut nodes = base.clone();
+        nodes.extend(stray);
+        let rows = session.open(json!({}), nodes).unwrap().rows;
+        assert_eq!(rows["SP"].at, 20.0);
+        assert_eq!(rows["SP"], alone["SP"]);
+        assert_eq!(rows["a"], alone["a"]);
+    }
+}
+
 #[test]
 fn a_supply_that_is_not_the_service_keeps_the_feeder_rating() {
     let nodes = vec![
